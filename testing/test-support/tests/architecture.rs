@@ -57,7 +57,7 @@ fn role_of(name: &str) -> Option<Role> {
         "application" => Some(Role::Application),
         "client-core" => Some(Role::Client),
         n if n.starts_with("ui-") => Some(Role::Ui),
-        n if n.starts_with("backend-") => Some(Role::Backend),
+        n if n.starts_with("backend-") || n == "protocol" => Some(Role::Backend),
         "app" | "wiring" => Some(Role::App),
         "test-support" => Some(Role::TestSupport),
         n if n.starts_with("db-")

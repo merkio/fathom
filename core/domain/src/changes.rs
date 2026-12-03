@@ -5,9 +5,10 @@
 //! `application`; nothing here is SQL.
 
 use crate::Value;
+use serde::{Deserialize, Serialize};
 
 /// One staged change to one row.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum RowChange {
     Update {
         /// Primary key column and value pairs that identify the row.
@@ -21,7 +22,7 @@ pub enum RowChange {
 }
 
 /// Changes for one table, applied together.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TableChanges {
     pub schema: Option<String>,
     pub table: String,
@@ -41,7 +42,7 @@ impl TableChanges {
 }
 
 /// What a batch did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApplyOutcome {
     /// Statements that ran.
     pub applied: usize,

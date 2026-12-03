@@ -21,7 +21,7 @@ pub trait ConnectionRepository: Send + Sync {
     async fn delete(&self, id: ConnectionId) -> Result<(), StorageError>;
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct HistoryEntry {
     pub connection_id: ConnectionId,
     pub text: String,

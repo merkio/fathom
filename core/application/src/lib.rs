@@ -5,6 +5,7 @@ pub mod error_text;
 pub mod export;
 pub mod llm;
 pub mod redact;
+pub mod secret_wire;
 pub mod usecases;
 
 // Ports live in the `ports` crate; these re-exports keep one import path for the UI and `app`.

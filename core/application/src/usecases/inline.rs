@@ -33,7 +33,7 @@ const MAX_TOKENS: u32 = 64;
 const SCHEMA_TOKEN_BUDGET: usize = 800;
 
 /// The user's inline-suggestion settings. `Default` is off.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct InlineSettings {
     pub enabled: bool,
     /// A small, fast model is recommended (a local Ollama model).
@@ -87,7 +87,7 @@ pub struct InlineRequest<'a> {
 }
 
 /// A suggestion with the safety label of the statement it would complete.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct InlineCompletion {
     pub suggestion: Suggestion,
     /// Labelling only: suggestions never run, so this just informs the UI.

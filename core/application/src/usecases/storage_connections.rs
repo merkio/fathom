@@ -108,7 +108,7 @@ pub fn form_for(kind: &str) -> (&'static str, Vec<FieldSpec>) {
 }
 
 /// What the form submits.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct ConnectionDraft {
     /// The name the connection had before this edit (`None` for a new one).
     pub original_name: Option<String>,
@@ -116,6 +116,7 @@ pub struct ConnectionDraft {
     pub kind: String,
     pub settings: BTreeMap<String, String>,
     /// Secrets typed in the form. An empty value on an edit keeps the stored one.
+    #[serde(with = "crate::secret_wire::map")]
     pub secrets: BTreeMap<String, SecretString>,
 }
 

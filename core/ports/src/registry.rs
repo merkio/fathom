@@ -135,7 +135,7 @@ impl DestinationRegistry {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct DestinationInfo {
     pub name: String,
     pub kind: String,

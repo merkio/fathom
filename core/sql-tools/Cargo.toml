@@ -11,4 +11,5 @@ workspace = true
 [dependencies]
 domain = { path = "../domain" }
 sqlparser = "0.64"
+serde = { version = "1", features = ["derive"] }
 thiserror = "2"

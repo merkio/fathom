@@ -22,7 +22,7 @@ impl Default for SavedQueryId {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SavedQuery {
     pub id: SavedQueryId,
     pub name: String,

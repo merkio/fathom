@@ -178,7 +178,7 @@ fn notify_is_called_for_every_event() {
 use application::ports::{LlmChunk, LlmProvider, LlmRequest, LlmResponse, ModelInfo};
 use application::usecases::AiSettings;
 use client_core::{AiAsk, AiId, AiTask};
-use domain::{ChatMessage, Dialect};
+use domain::ChatMessage;
 use futures::stream::{self, BoxStream};
 use secrecy::SecretString;
 use test_support::FakeLlm;
@@ -238,10 +238,7 @@ fn ask(id: u64, provider: &str, task: AiTask, rows: Option<QueryResult>) -> AiAs
         id: AiId(id),
         provider: domain::ProviderId::new(provider),
         model: domain::ModelId::new("m"),
-        dialect: Dialect {
-            name: "postgres",
-            ..Dialect::ANSI
-        },
+        driver: domain::DriverKind::new("postgres"),
         schema: SchemaTree::default(),
         task,
         sample_rows: rows,
