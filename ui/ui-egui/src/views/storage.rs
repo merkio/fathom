@@ -1,7 +1,7 @@
 use eframe::egui::{self, Frame, Margin, RichText, Stroke};
 
-use crate::presenter::{Presenter, StorageForm, TestState};
 use crate::theme;
+use client_core::presenter::{Presenter, StorageForm, TestState};
 
 use super::export::kind_label;
 

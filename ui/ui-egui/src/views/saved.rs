@@ -1,8 +1,8 @@
 use eframe::egui::{self, Frame, Margin, RichText, Stroke};
 
-use crate::keymap::Action;
-use crate::presenter::Presenter;
 use crate::theme;
+use client_core::keymap::Action;
+use client_core::presenter::Presenter;
 
 /// The "Saved queries" list at the bottom of the sidebar.
 pub fn sidebar(ui: &mut egui::Ui, p: &mut Presenter) {

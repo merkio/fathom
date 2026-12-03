@@ -1,7 +1,7 @@
 use eframe::egui::{self, Color32, CornerRadius, Frame, Key, Margin, RichText, Sense, Stroke};
 
-use crate::presenter::{PaletteAction, PaletteItem, Presenter};
 use crate::theme;
+use client_core::presenter::{PaletteAction, PaletteItem, Presenter};
 
 const WIDTH: f32 = 640.0;
 

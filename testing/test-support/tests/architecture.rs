@@ -40,7 +40,11 @@ enum Role {
     Ports,
     Application,
     Adapter,
+    /// Everything a front end needs except drawing (`client-core`): no UI framework, no runtime.
+    Client,
     Ui,
+    /// Runs commands for a front end through the `Gateway` seam (in this process or remote).
+    Backend,
     App,
     TestSupport,
 }
@@ -51,7 +55,9 @@ fn role_of(name: &str) -> Option<Role> {
         "sql-tools" => Some(Role::Toolkit),
         "ports" => Some(Role::Ports),
         "application" => Some(Role::Application),
-        "ui-egui" => Some(Role::Ui),
+        "client-core" => Some(Role::Client),
+        n if n.starts_with("ui-") => Some(Role::Ui),
+        n if n.starts_with("backend-") => Some(Role::Backend),
         "app" => Some(Role::App),
         "test-support" => Some(Role::TestSupport),
         n if n.starts_with("db-")
@@ -78,7 +84,8 @@ fn expected_group(role: &Role) -> &'static str {
     match role {
         Role::Domain | Role::Toolkit | Role::Ports | Role::Application => "core",
         Role::Adapter => "integrations",
-        Role::Ui => "ui",
+        Role::Client | Role::Ui => "ui",
+        Role::Backend => "backends",
         Role::App => "apps",
         Role::TestSupport => "testing",
     }
@@ -93,7 +100,9 @@ fn allowed_workspace_deps(role: &Role) -> Option<&'static [&'static str]> {
         Role::Application => Some(&["domain", "ports", "sql-tools"]),
         // Integrations implement `ports`; they never see the use cases.
         Role::Adapter | Role::TestSupport => Some(&["domain", "ports", "sql-tools"]),
-        Role::Ui => Some(&["domain", "application", "sql-tools"]),
+        Role::Client => Some(&["domain", "application", "sql-tools"]),
+        Role::Ui => Some(&["domain", "application", "client-core", "sql-tools"]),
+        Role::Backend => Some(&["domain", "application", "client-core"]),
         Role::App => None, // anything
     }
 }
@@ -104,7 +113,9 @@ fn forbidden_external(role: &Role) -> Vec<&'static str> {
     match role {
         Role::Domain | Role::Toolkit => join(&[DB_AND_HTTP, UI, RUNTIME]),
         Role::Ports | Role::Application => join(&[DB_AND_HTTP, UI]),
+        Role::Client => join(&[DB_AND_HTTP, UI, RUNTIME]),
         Role::Ui => join(&[DB_AND_HTTP]),
+        Role::Backend => join(&[DB_AND_HTTP, UI]),
         Role::Adapter => join(&[UI]),
         Role::TestSupport | Role::App => vec![],
     }
@@ -299,11 +310,24 @@ fn valid_graph() -> Vec<Package> {
             &[("ports", Normal), ("rusqlite", Normal), ("keyring", Normal)],
         ),
         pkg(
+            "client-core",
+            &[("application", Normal), ("domain", Normal)],
+        ),
+        pkg(
             "ui-egui",
             &[
                 ("application", Normal),
+                ("client-core", Normal),
                 ("domain", Normal),
                 ("eframe", Normal),
+            ],
+        ),
+        pkg(
+            "backend-local",
+            &[
+                ("application", Normal),
+                ("client-core", Normal),
+                ("tokio", Normal),
             ],
         ),
         pkg("test-support", &[("ports", Normal), ("domain", Normal)]),
@@ -313,6 +337,7 @@ fn valid_graph() -> Vec<Package> {
                 ("db-postgres", Normal),
                 ("db-mysql", Normal),
                 ("ui-egui", Normal),
+                ("backend-local", Normal),
             ],
         ),
     ]
@@ -442,6 +467,33 @@ fn a_crate_in_the_wrong_directory_is_rejected() {
         p.group = Some("core".into());
     }
     assert_eq!(check(&graph).len(), 1);
+}
+
+#[test]
+fn client_core_has_no_ui_framework_and_no_runtime() {
+    for bad in ["egui", "eframe", "tokio", "reqwest"] {
+        assert_eq!(
+            check(&with_extra_dep("client-core", bad, Kind::Normal)).len(),
+            1,
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn front_ends_reach_a_backend_only_through_client_core() {
+    assert_eq!(
+        check(&with_extra_dep("ui-egui", "backend-local", Kind::Normal)).len(),
+        1
+    );
+    assert_eq!(
+        check(&with_extra_dep("backend-local", "ui-egui", Kind::Normal)).len(),
+        1
+    );
+    assert_eq!(
+        check(&with_extra_dep("backend-local", "eframe", Kind::Normal)).len(),
+        1
+    );
 }
 
 #[test]

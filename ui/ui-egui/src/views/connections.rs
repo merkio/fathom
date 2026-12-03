@@ -1,7 +1,7 @@
 use eframe::egui;
 
-use crate::presenter::Presenter;
 use crate::theme;
+use client_core::presenter::Presenter;
 
 /// The create/edit dialog: a Connection tab and an Advanced / TLS tab.
 pub fn show_form(ctx: &egui::Context, p: &mut Presenter) {
@@ -102,7 +102,7 @@ fn field(ui: &mut egui::Ui, label: &str, pal: &theme::Palette) {
 
 fn connection_tab(
     ui: &mut egui::Ui,
-    form: &mut crate::form::ConnectionForm,
+    form: &mut client_core::form::ConnectionForm,
     kinds: &[String],
     editing: bool,
     pal: &theme::Palette,
@@ -176,7 +176,11 @@ fn connection_tab(
     });
 }
 
-fn advanced_tab(ui: &mut egui::Ui, form: &mut crate::form::ConnectionForm, pal: &theme::Palette) {
+fn advanced_tab(
+    ui: &mut egui::Ui,
+    form: &mut client_core::form::ConnectionForm,
+    pal: &theme::Palette,
+) {
     field(ui, "Driver options (one key=value per line)", pal);
     ui.add(
         egui::TextEdit::multiline(&mut form.extra_options)

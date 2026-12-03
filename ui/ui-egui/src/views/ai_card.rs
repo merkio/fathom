@@ -6,10 +6,10 @@
 
 use eframe::egui::{self, Frame, Key, Margin, RichText, Stroke};
 
-use crate::ai::{AiMode, AiRunState};
-use crate::keymap::Action;
-use crate::presenter::Presenter;
 use crate::theme;
+use client_core::ai::{AiMode, AiRunState};
+use client_core::keymap::Action;
+use client_core::presenter::Presenter;
 
 const INPUT_ID: &str = "ai_card_input";
 

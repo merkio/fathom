@@ -5,8 +5,8 @@ use application::llm::StatementKind;
 use application::usecases::AssistReply;
 use eframe::egui::{self, Color32, RichText};
 
-use crate::ai::{AiMode, AiRunState, ModelsState};
-use crate::presenter::Presenter;
+use client_core::ai::{AiMode, AiRunState, ModelsState};
+use client_core::presenter::Presenter;
 
 pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
     egui::ScrollArea::vertical()

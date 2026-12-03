@@ -1,8 +1,8 @@
 use eframe::egui::{self, Frame, Margin, RichText, Stroke};
 
-use crate::keymap::{Action, Keymap, format_shortcut};
-use crate::presenter::Presenter;
 use crate::theme;
+use client_core::keymap::{Action, Keymap, format_shortcut};
+use client_core::presenter::Presenter;
 
 /// The "Keyboard shortcuts" dialog: every action, its current binding and the id to use in the
 /// `[keys]` table of `fathom.toml`. Read-only; the bindings are changed in the file.

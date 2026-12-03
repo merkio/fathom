@@ -8,6 +8,8 @@ use std::time::Duration;
 use application::ports::SystemClock;
 use application::registry::{DriverRegistry, LlmRegistry};
 use application::usecases::{ExecuteOptions, Ports, UseCases};
+use backend_local::Backend;
+use client_core::{Command, Event, SessionId, TabId};
 use domain::{
     Catalog, ConnectionProfile, DriverKind, QueryResult, ResultColumn, Schema, SchemaTree, Table,
     TableKind, Value,
@@ -16,7 +18,6 @@ use test_support::{
     FakeDriver, InMemoryConnections, InMemoryHistory, InMemorySavedQueries, InMemorySecrets,
     InMemorySettings,
 };
-use ui_egui::{Backend, Command, Event, SessionId, TabId};
 
 fn setup() -> (Backend, Receiver<Event>, FakeDriver) {
     let schema = SchemaTree {
@@ -176,11 +177,11 @@ fn notify_is_called_for_every_event() {
 
 use application::ports::{LlmChunk, LlmProvider, LlmRequest, LlmResponse, ModelInfo};
 use application::usecases::AiSettings;
+use client_core::{AiAsk, AiId, AiTask};
 use domain::{ChatMessage, Dialect};
 use futures::stream::{self, BoxStream};
 use secrecy::SecretString;
 use test_support::FakeLlm;
-use ui_egui::{AiAsk, AiId, AiTask};
 
 /// A provider whose reply never finishes: one chunk, then silence. Used to test stopping.
 struct HangingLlm;
@@ -996,7 +997,7 @@ fn explorer_visibility_round_trips_per_connection_through_the_backend() {
 
 use application::export::ExportFormat;
 use application::usecases::ExportOptions;
-use ui_egui::ExportDone;
+use client_core::ExportDone;
 
 /// An export destination that keeps files in memory and, like every real one, never overwrites.
 #[derive(Default)]
@@ -1161,7 +1162,7 @@ impl ExportEnv {
             tab: TabId(1),
             session: s.0,
             connection: s.1,
-            source: ui_egui::ExportSource::Query(sql.into()),
+            source: client_core::ExportSource::Query(sql.into()),
             destination: destination.into(),
             folder: folder.into(),
             name: name.into(),
@@ -1278,7 +1279,7 @@ fn selected_rows_are_exported_as_given_without_touching_the_database() {
         tab: TabId(1),
         session: s.0,
         connection: s.1,
-        source: ui_egui::ExportSource::Rows(rows),
+        source: client_core::ExportSource::Rows(rows),
         destination: "Memory".into(),
         folder: String::new(),
         name: "picked".into(),

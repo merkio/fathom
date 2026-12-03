@@ -4,6 +4,7 @@ members = [
     "core/*",
     "integrations/*/*",
     "ui/*",
+    "backends/*",
     "apps/*",
     "testing/*",
 ]

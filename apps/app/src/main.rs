@@ -201,9 +201,18 @@ fn main() -> anyhow::Result<()> {
     .with_encoders(export_encoders())
     .with_destinations(storage);
 
-    let keymap = ui_egui::Keymap::with_overrides(&config.keys);
+    let keymap = client_core::Keymap::with_overrides(&config.keys);
     for problem in keymap.problems() {
         tracing::warn!(problem = %problem, "keyboard shortcut configuration");
     }
-    ui_egui::run(Arc::new(use_cases), keymap).map_err(|e| anyhow!("{e}"))
+    // The front end (egui) and the backend (use cases in this process) meet in `client-core`.
+    let use_cases = Arc::new(use_cases);
+    ui_egui::run(move |notify| {
+        let mut presenter =
+            client_core::Presenter::new(use_cases.dialects(), use_cases.llm_providers());
+        presenter.set_keymap(keymap);
+        let gateway = backend_local::LocalGateway::spawn(use_cases, notify);
+        client_core::Client::new(presenter, Box::new(gateway))
+    })
+    .map_err(|e| anyhow!("{e}"))
 }

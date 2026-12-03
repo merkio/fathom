@@ -1,10 +1,10 @@
 use eframe::egui::{self, Panel, RichText, Stroke};
 
-use crate::keymap::Action;
+use client_core::keymap::Action;
 
-use crate::bridge::TabId;
-use crate::presenter::{Presenter, TabState};
 use crate::theme;
+use client_core::bridge::TabId;
+use client_core::presenter::{Presenter, TabState};
 
 pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
     tab_bar(ui, p);

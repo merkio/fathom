@@ -1,19 +1,9 @@
-//! Presentation layer. Screens follow State / Presenter / View; the UI thread never blocks and
-//! talks to use cases only through the command/event bridge.
+//! egui front end: the views, the theme and the eframe glue. Screen state and behaviour live in
+//! `client-core`; this crate only draws and feeds it input.
 
-pub mod ai;
 pub mod app;
-pub mod backend;
-pub mod bridge;
-pub mod form;
-pub mod inline;
-pub mod keymap;
-pub mod presenter;
+mod keys;
 pub mod theme;
 mod views;
 
 pub use app::{FathomApp, run};
-pub use backend::Backend;
-pub use bridge::{AiAsk, AiId, AiTask, Command, Event, ExportDone, ExportSource, SessionId, TabId};
-pub use keymap::{Action, Keymap};
-pub use presenter::Presenter;

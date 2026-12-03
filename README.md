@@ -203,7 +203,9 @@ integrations/      db-*, llm-*, export-*, storage-sqlite, secrets-* (each implem
 db-*          database adapters (postgres, mysql/mariadb, sqlite)   -> implement DatabaseDriver
 llm-*         LLM adapters (anthropic, openai, ollama) -> implement LlmProvider
 storage       SQLite repositories, OS keychain
-ui-egui       presentation: presenters, views, command/event bridge
+ui/client-core    presenter, command/event messages, keymap model, the Gateway seam (no UI framework)
+ui/ui-egui        egui views and theme: draws client-core's presenter
+backends/         backend-local: runs the use cases for a front end in-process (implements Gateway)
 app           composition root: the only crate that knows concrete types
 test-support  fakes and the shared contract suites every adapter must pass
 ```

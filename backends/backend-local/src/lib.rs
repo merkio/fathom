@@ -15,7 +15,9 @@ use domain::{Dialect, QueryRequest, SchemaTree};
 use futures::StreamExt;
 use tokio::sync::{Mutex, mpsc, oneshot};
 
-use crate::bridge::{AiAsk, AiId, Command, Event, ExportDone, ExportSource, SessionId};
+use client_core::{
+    AiAsk, AiId, Command, Event, ExportDone, ExportSource, Gateway, Notify, SessionId,
+};
 
 const HISTORY_LIMIT: usize = 200;
 
@@ -716,4 +718,28 @@ async fn run_export(sh: &Arc<Shared>, req: ExportRequest) -> Result<ExportDone, 
         rows: rows.rows.len(),
         truncated,
     })
+}
+
+/// A [`Gateway`] that runs the use cases in this process, on a background runtime.
+pub struct LocalGateway {
+    backend: Backend,
+    events: Receiver<Event>,
+}
+
+impl LocalGateway {
+    /// Starts the runtime thread. `notify` is called after every event.
+    pub fn spawn(use_cases: Arc<UseCases>, notify: Notify) -> Self {
+        let (backend, events) = Backend::spawn(use_cases, move || notify());
+        Self { backend, events }
+    }
+}
+
+impl Gateway for LocalGateway {
+    fn send(&self, command: Command) {
+        self.backend.send(command);
+    }
+
+    fn try_recv(&self) -> Option<Event> {
+        self.events.try_recv().ok()
+    }
 }
