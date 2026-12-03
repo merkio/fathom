@@ -1,0 +1,24 @@
+[package]
+name = "server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "fathom-server"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+wiring = { path = "../wiring" }
+server-http = { path = "../../backends/server-http" }
+anyhow = "1"
+secrecy = "0.10"
+tracing = "0.1"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "signal"] }
+# Random access token when none is configured.
+uuid = { version = "1", features = ["v4"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }

@@ -1,0 +1,30 @@
+[package]
+name = "server-http"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+domain = { path = "../../core/domain" }
+application = { path = "../../core/application" }
+client-core = { path = "../../ui/client-core" }
+protocol = { path = "../protocol" }
+backend-local = { path = "../backend-local" }
+secrecy = "0.10"
+tracing = "0.1"
+# HTTP and WebSocket server (the wire protocol runs over one WebSocket per front end).
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net"] }
+# Serves the web front end's files (`ServeDir`).
+tower-http = { version = "0.6", default-features = false, features = ["fs"] }
+
+[dev-dependencies]
+test-support = { path = "../../testing/test-support" }
+# A WebSocket client for the tests.
+tokio-tungstenite = "0.28"
+futures = "0.3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "net"] }
