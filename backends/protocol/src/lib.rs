@@ -1,0 +1,213 @@
+//! The wire protocol between a front end and a remote backend.
+//!
+//! The messages themselves are `client_core::Command` and `client_core::Event`; this crate adds
+//! what a connection needs around them: a handshake (version and access token), the data a front
+//! end needs before it can draw anything (database dialects, LLM providers), and a JSON codec.
+//!
+//! Secrets cross the wire in one direction only: a password or API key the user typed travels
+//! inside a `Command` to the backend that stores it. Events never contain one. The connection
+//! must be local or protected by the transport (TLS, an SSH tunnel); the server binds to
+//! localhost by default.
+
+use application::secret_wire;
+use client_core::{Command, Event};
+use domain::{Dialect, DriverKind, LimitStyle, ProviderId};
+use secrecy::SecretString;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+
+/// Bumped on any incompatible change to a message. Client and server must match exactly.
+pub const VERSION: u32 = 1;
+
+/// What the front end sends.
+#[derive(Debug, Serialize, Deserialize)]
+pub enum ClientFrame {
+    /// First frame of a connection.
+    Hello {
+        version: u32,
+        #[serde(with = "secret_wire::one")]
+        token: SecretString,
+    },
+    Command(Box<Command>),
+}
+
+/// What the backend sends.
+#[derive(Debug, Serialize, Deserialize)]
+pub enum ServerFrame {
+    /// Answer to an accepted `Hello`.
+    Welcome(Welcome),
+    /// The connection is refused (wrong version or token); the server then closes it.
+    Rejected {
+        reason: String,
+    },
+    Event(Box<Event>),
+}
+
+/// What a front end needs to construct its presenter.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Welcome {
+    pub version: u32,
+    pub dialects: Vec<DialectInfo>,
+    /// Each LLM provider, and whether it needs an API key.
+    pub llm_providers: Vec<(ProviderId, bool)>,
+}
+
+/// A database dialect with owned data, so it can cross the wire.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DialectInfo {
+    pub kind: DriverKind,
+    pub name: String,
+    pub identifier_quote: char,
+    pub quote_mixed_case: bool,
+    pub limit_style: LimitStyle,
+    pub keywords: Vec<String>,
+    pub functions: Vec<String>,
+}
+
+impl DialectInfo {
+    pub fn new(kind: DriverKind, dialect: &Dialect) -> Self {
+        Self {
+            kind,
+            name: dialect.name.to_owned(),
+            identifier_quote: dialect.identifier_quote,
+            quote_mixed_case: dialect.quote_mixed_case,
+            limit_style: dialect.limit_style,
+            keywords: dialect.keywords.iter().map(|k| (*k).to_owned()).collect(),
+            functions: dialect.functions.iter().map(|k| (*k).to_owned()).collect(),
+        }
+    }
+
+    /// The dialect for the front end. `Dialect` holds `&'static` data, so each distinct dialect
+    /// is leaked once and reused afterwards: memory is bounded by the number of distinct
+    /// dialects the backend ever announces (a handful), not by the number of connections.
+    pub fn into_dialect(self) -> (DriverKind, Dialect) {
+        use std::sync::{Mutex, PoisonError};
+        static KNOWN: Mutex<Vec<(DialectInfo, Dialect)>> = Mutex::new(Vec::new());
+
+        let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, dialect)) = known.iter().find(|(info, _)| *info == self) {
+            return (self.kind, *dialect);
+        }
+        fn leak_all(items: &[String]) -> &'static [&'static str] {
+            let items: Vec<&'static str> = items
+                .iter()
+                .map(|s| &*Box::leak(s.clone().into_boxed_str()))
+                .collect();
+            Box::leak(items.into_boxed_slice())
+        }
+        let dialect = Dialect {
+            name: Box::leak(self.name.clone().into_boxed_str()),
+            identifier_quote: self.identifier_quote,
+            quote_mixed_case: self.quote_mixed_case,
+            limit_style: self.limit_style,
+            keywords: leak_all(&self.keywords),
+            functions: leak_all(&self.functions),
+        };
+        known.push((self.clone(), dialect));
+        (self.kind, dialect)
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum CodecError {
+    #[error("malformed message: {0}")]
+    Malformed(String),
+}
+
+/// One frame as a JSON text message.
+pub fn encode<T: Serialize>(frame: &T) -> Result<String, CodecError> {
+    serde_json::to_string(frame).map_err(|e| CodecError::Malformed(e.to_string()))
+}
+
+pub fn decode<T: DeserializeOwned>(text: &str) -> Result<T, CodecError> {
+    serde_json::from_str(text).map_err(|e| CodecError::Malformed(e.to_string()))
+}
+
+/// Largest frame either side accepts. Query results are paged by the row limit, so this bounds a
+/// misbehaving peer, not normal use.
+pub const MAX_FRAME_BYTES: usize = 64 * 1024 * 1024;
+
+#[cfg(test)]
+mod tests {
+    use client_core::{SessionId, TabId};
+    use secrecy::ExposeSecret;
+
+    use super::*;
+
+    #[test]
+    fn a_command_with_a_password_round_trips_and_stays_redacted_in_debug() {
+        let profile = domain::ConnectionProfile::new("db", DriverKind::new("postgres"), "h");
+        let frame = ClientFrame::Command(Box::new(Command::SaveConnection {
+            profile,
+            password: Some(SecretString::from("hunter2")),
+        }));
+        assert!(!format!("{frame:?}").contains("hunter2"));
+        let text = encode(&frame).expect("encode");
+        let ClientFrame::Command(command) = decode(&text).expect("decode") else {
+            panic!("wrong frame");
+        };
+        let Command::SaveConnection { password, .. } = *command else {
+            panic!("wrong command");
+        };
+        assert_eq!(password.expect("password").expose_secret(), "hunter2");
+    }
+
+    #[test]
+    fn plain_commands_and_events_round_trip() {
+        let text = encode(&ClientFrame::Command(Box::new(Command::Execute {
+            tab: TabId(3),
+            session: SessionId(4),
+            connection: domain::ConnectionId::new(),
+            text: "select 1".into(),
+        })))
+        .expect("encode");
+        let Ok(ClientFrame::Command(command)) = decode::<ClientFrame>(&text) else {
+            panic!("wrong frame");
+        };
+        assert!(matches!(*command, Command::Execute { ref text, .. } if text == "select 1"));
+
+        let text = encode(&ServerFrame::Event(Box::new(Event::Disconnected(
+            SessionId(9),
+        ))))
+        .expect("encode");
+        let Ok(ServerFrame::Event(event)) = decode::<ServerFrame>(&text) else {
+            panic!("wrong frame");
+        };
+        assert!(matches!(*event, Event::Disconnected(SessionId(9))));
+    }
+
+    #[test]
+    fn events_never_carry_secrets_by_construction() {
+        // The only serde adapters for secrets are applied to Command fields (see secret_wire).
+        let text = encode(&ServerFrame::Event(Box::new(Event::ApiKeyStatus {
+            provider: ProviderId::new("openai"),
+            set: Some(true),
+        })))
+        .expect("encode");
+        assert!(text.contains("\"set\":true"));
+    }
+
+    #[test]
+    fn dialects_cross_the_wire_and_are_shared_afterwards() {
+        let info = DialectInfo::new(DriverKind::new("postgres"), &Dialect::ANSI);
+        let welcome = Welcome {
+            version: VERSION,
+            dialects: vec![info.clone()],
+            llm_providers: vec![(ProviderId::new("ollama"), false)],
+        };
+        let back: Welcome = decode(&encode(&welcome).expect("encode")).expect("decode");
+        assert_eq!(back, welcome);
+
+        let (kind, first) = back.dialects[0].clone().into_dialect();
+        assert_eq!(kind, DriverKind::new("postgres"));
+        assert_eq!(first, Dialect::ANSI);
+        let (_, second) = info.into_dialect();
+        // Same leaked data: nothing grows on a second connection.
+        assert!(std::ptr::eq(first.name, second.name));
+    }
+
+    #[test]
+    fn garbage_is_a_codec_error_not_a_panic() {
+        assert!(decode::<ClientFrame>("{\"nope\":1}").is_err());
+        assert!(decode::<ClientFrame>("").is_err());
+    }
+}

@@ -8,25 +8,26 @@ use application::usecases::{
     AiSettings, AssistReply, AssistTask, InlineCompletion, InlineSettings, PromptPreview, UiPrefs,
 };
 use domain::{
-    ChatMessage, ConnectionId, ConnectionProfile, Dialect, ModelId, ProviderId, QueryResult,
+    ChatMessage, ConnectionId, ConnectionProfile, DriverKind, ModelId, ProviderId, QueryResult,
     SchemaTree,
 };
 use secrecy::SecretString;
+use serde::{Deserialize, Serialize};
 
 /// An open database session, as known to the UI.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct SessionId(pub u64);
 
 /// An editor tab.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct TabId(pub u64);
 
 /// One AI request, from the click on "Ask" to its finished reply.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct AiId(pub u64);
 
 /// What the user asked the assistant to do, with owned data so it can cross threads.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AiTask {
     Generate {
         question: String,
@@ -68,28 +69,31 @@ impl AiTask {
 
 /// Everything a request needs. The schema is metadata only; `sample_rows` is `Some` only when
 /// the user opted in for this single request.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AiAsk {
     pub id: AiId,
     pub provider: ProviderId,
     pub model: ModelId,
-    pub dialect: Dialect,
+    /// The kind of database the query is for; the backend resolves its dialect.
+    pub driver: DriverKind,
     pub schema: SchemaTree,
     pub task: AiTask,
     pub sample_rows: Option<QueryResult>,
 }
 
 /// UI to backend. `Debug` is safe: `SecretString` redacts itself.
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 pub enum Command {
     LoadConnections,
     SaveConnection {
         profile: ConnectionProfile,
+        #[serde(with = "application::secret_wire::option")]
         password: Option<SecretString>,
     },
     DeleteConnection(ConnectionId),
     TestConnection {
         profile: ConnectionProfile,
+        #[serde(with = "application::secret_wire::option")]
         password: Option<SecretString>,
     },
     Connect(ConnectionId),
@@ -113,6 +117,7 @@ pub enum Command {
     SaveAiSettings(AiSettings),
     SaveApiKey {
         provider: ProviderId,
+        #[serde(with = "application::secret_wire::one")]
         key: SecretString,
     },
     ClearApiKey(ProviderId),
@@ -180,7 +185,7 @@ pub enum Command {
 }
 
 /// Which rows an export holds.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ExportSource {
     /// Run this statement again, up to the export row cap (may hold more than the grid).
     Query(String),
@@ -207,7 +212,7 @@ impl Command {
 }
 
 /// A finished export.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExportDone {
     /// Where the file ended up (a path, an `s3://` URL, ...), for display.
     pub location: String,
@@ -217,7 +222,7 @@ pub struct ExportDone {
 }
 
 /// Backend to UI.
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 pub enum Event {
     Connections(Result<Vec<ConnectionProfile>, String>),
     Saved(Result<ConnectionProfile, String>),

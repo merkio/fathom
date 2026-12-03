@@ -14,7 +14,7 @@ use domain::{Dialect, SchemaTree, Table, TableKind};
 use super::lexer::{KeywordSet, Token, TokenKind, identifier_text, tokenize};
 use super::scope::{TableRef, resolve, table_refs};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum SuggestionKind {
     Keyword,
     Function,
@@ -28,7 +28,7 @@ pub enum SuggestionKind {
     Inline,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SuggestionSource {
     /// Computed on this machine from the cached schema.
     Local,
@@ -37,7 +37,7 @@ pub enum SuggestionSource {
 }
 
 /// One completion. Editors replace `range` with `text`; both completion sources share this type.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Suggestion {
     /// Byte range of the input to replace.
     pub range: Range<usize>,

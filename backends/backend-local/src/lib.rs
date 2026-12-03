@@ -276,7 +276,8 @@ async fn handle(sh: Arc<Shared>, command: Command) {
             }
         }
         Command::AiPreview(ask) => {
-            let req = assist_request(&ask);
+            let dialect = uc.dialect_for(&ask.driver);
+            let req = assist_request(&ask, &dialect);
             sh.emit(Event::AiPreview(uc.assistant.preview(&req)));
         }
         Command::LoadAiSettings => {
@@ -509,11 +510,11 @@ fn emit_destinations(sh: &Arc<Shared>) {
     });
 }
 
-fn assist_request(ask: &AiAsk) -> AssistRequest<'_> {
+fn assist_request<'a>(ask: &'a AiAsk, dialect: &'a Dialect) -> AssistRequest<'a> {
     AssistRequest {
         provider: ask.provider.clone(),
         model: ask.model.clone(),
-        dialect: &ask.dialect,
+        dialect,
         schema: &ask.schema,
         task: ask.task.as_task(),
         sample_rows: ask.sample_rows.as_ref(),
@@ -532,7 +533,9 @@ async fn run_ai(sh: &Arc<Shared>, ask: AiAsk) {
         model = ask.model.as_str(),
         "ai request started"
     );
-    let req = assist_request(&ask);
+    // The backend knows the dialects; the front end only names the database kind.
+    let dialect = uc.dialect_for(&ask.driver);
+    let req = assist_request(&ask, &dialect);
     let mut stream = match uc.assistant.stream(&req) {
         Ok(s) => s,
         Err(e) => {
@@ -577,7 +580,7 @@ async fn run_ai(sh: &Arc<Shared>, ask: AiAsk) {
     let result = match failure {
         Some(e) => Err(e),
         None => {
-            let mut finished = uc.assistant.finish(&reply, &ask.dialect, usage);
+            let mut finished = uc.assistant.finish(&reply, &dialect, usage);
             if stopped {
                 let note = "Stopped by you; the reply is incomplete.";
                 finished.warning = Some(match finished.warning.take() {

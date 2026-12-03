@@ -13,7 +13,7 @@ const RESULTS_KEY: &str = "ui.panel.results";
 const SIDE_PANEL_KEY: &str = "ui.panel.side";
 
 /// Which colour scheme to use. `System` follows the operating system.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ThemePreference {
     Light,
     Dark,
@@ -42,7 +42,7 @@ impl ThemePreference {
 
 /// The saved layout and appearance. `Default` shows the explorer and the results panel; the
 /// History/AI side panel is opt-in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct UiPrefs {
     pub theme: ThemePreference,
     pub explorer: bool,

@@ -10,7 +10,7 @@ use crate::ports::{Clock, SavedQueryRepository};
 const MAX_NAME_CHARS: usize = 100;
 
 /// What the user typed when saving.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SaveDraft {
     /// `Some` to update an existing saved query (rename or new text), `None` for a new one.
     pub id: Option<SavedQueryId>,

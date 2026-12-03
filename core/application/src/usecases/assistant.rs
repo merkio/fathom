@@ -50,11 +50,11 @@ pub struct AssistRequest<'a> {
 }
 
 /// Exactly what a request will send, for the privacy preview.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PromptPreview {
     pub provider: ProviderId,
     pub model: ModelId,
-    pub template: &'static str,
+    pub template: String,
     pub system: String,
     pub messages: Vec<ChatMessage>,
     pub includes_sample_rows: bool,
@@ -63,7 +63,7 @@ pub struct PromptPreview {
 }
 
 /// A finished reply, parsed and classified.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AssistReply {
     pub text: String,
     pub sql: Option<String>,
@@ -134,7 +134,7 @@ impl Assistant {
         PromptPreview {
             provider: req.provider.clone(),
             model: req.model.clone(),
-            template: prompt.template,
+            template: prompt.template.to_owned(),
             system: prompt.system,
             messages: prompt.messages,
             includes_sample_rows: req.sample_rows.is_some(),

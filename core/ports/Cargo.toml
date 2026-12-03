@@ -13,6 +13,7 @@ domain = { path = "../domain" }
 # `From<ChangeError> for DbError`, so adapters can use `?` on statement building.
 sql-tools = { path = "../sql-tools" }
 async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
 futures = "0.3"
 secrecy = "0.10"
 thiserror = "2"

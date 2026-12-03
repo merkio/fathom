@@ -16,7 +16,7 @@ const PROVIDER_KEY: &str = "ai.provider";
 const MODEL_KEY: &str = "ai.model";
 
 /// The user's current choice.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AiSettings {
     pub provider: Option<ProviderId>,
     pub model: Option<ModelId>,

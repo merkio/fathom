@@ -13,7 +13,9 @@ use sqlparser::dialect::{GenericDialect, MySqlDialect, PostgreSqlDialect};
 use sqlparser::parser::Parser;
 
 /// Ordered by risk: later variants are more dangerous.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum StatementKind {
     /// Only reads data (`SELECT`, `SHOW`, `EXPLAIN` without `ANALYZE`, ...).
     Read,
@@ -39,7 +41,7 @@ impl StatementKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SafetyReport {
     /// One entry per statement, in order.
     pub statements: Vec<StatementKind>,

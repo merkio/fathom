@@ -72,6 +72,12 @@ impl Presenter {
             .iter()
             .find(|o| o.session == tab.session)
             .ok_or("The connection of this tab is closed.")?;
+        let driver = self
+            .connections
+            .iter()
+            .find(|p| p.id == open.connection)
+            .map(|p| p.driver_kind.clone())
+            .ok_or("The connection of this tab is no longer in the list.")?;
         let Load::Ready(schema) = &open.schema else {
             return Err("The schema is still loading; try again in a moment.".into());
         };
@@ -136,7 +142,7 @@ impl Presenter {
             id: self.ai.next_id(),
             provider,
             model,
-            dialect: open.dialect,
+            driver,
             schema: schema.clone(),
             task,
             sample_rows,
