@@ -13,31 +13,9 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
-domain = { path = "../../core/domain" }
-application = { path = "../../core/application" }
-storage-sqlite = { path = "../../integrations/storage/storage-sqlite" }
-secrets-keyring = { path = "../../integrations/secrets/secrets-keyring" }
-secrets-memory = { path = "../../integrations/secrets/secrets-memory" }
-db-mysql = { path = "../../integrations/db/db-mysql" }
-db-postgres = { path = "../../integrations/db/db-postgres" }
-db-sqlite = { path = "../../integrations/db/db-sqlite" }
-db-clickhouse = { path = "../../integrations/db/db-clickhouse" }
-export-local = { path = "../../integrations/export/export-local" }
-export-s3 = { path = "../../integrations/export/export-s3" }
-export-parquet = { path = "../../integrations/export/export-parquet" }
-llm-anthropic = { path = "../../integrations/llm/llm-anthropic" }
-llm-ollama = { path = "../../integrations/llm/llm-ollama" }
-llm-openai = { path = "../../integrations/llm/llm-openai" }
+wiring = { path = "../wiring" }
 ui-egui = { path = "../../ui/ui-egui" }
 client-core = { path = "../../ui/client-core" }
 backend-local = { path = "../../backends/backend-local" }
 anyhow = "1"
-directories = "6"
-futures = "0.3"
-secrecy = "0.10"
-toml = "1"
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-
-[dev-dependencies]
-tempfile = "3"

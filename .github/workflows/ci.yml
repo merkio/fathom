@@ -78,14 +78,14 @@ jobs:
         run: >-
           cargo llvm-cov --workspace --locked
           --features db-postgres/containers,db-mysql/containers,db-clickhouse/containers,export-s3/containers
-          --ignore-filename-regex '(ui/ui-egui/src/views/|apps/app/src/main\.rs|/tests/)'
+          --ignore-filename-regex '(ui/ui-egui/src/views/|apps/(app|wiring)/src/(main|lib)\.rs|/tests/)'
           --lcov --output-path lcov.info
       - name: Summary
         run: |
           {
             echo "### Coverage"
             echo '```'
-            cargo llvm-cov report --summary-only --ignore-filename-regex '(ui/ui-egui/src/views/|apps/app/src/main\.rs|/tests/)'
+            cargo llvm-cov report --summary-only --ignore-filename-regex '(ui/ui-egui/src/views/|apps/(app|wiring)/src/(main|lib)\.rs|/tests/)'
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: codecov/codecov-action@v7

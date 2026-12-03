@@ -1,0 +1,51 @@
+[package]
+name = "wiring"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Each integration is a feature, on by default; a shell that does not need one can drop it
+# (`default-features = false`). The OS keychain falls back to in-memory secrets without `keyring`.
+default = ["db-postgres", "db-mysql", "db-sqlite", "db-clickhouse", "llm-anthropic", "llm-openai", "llm-ollama", "export-s3", "keyring"]
+db-postgres = ["dep:db-postgres"]
+db-mysql = ["dep:db-mysql"]
+db-sqlite = ["dep:db-sqlite"]
+db-clickhouse = ["dep:db-clickhouse"]
+llm-anthropic = ["dep:llm-anthropic"]
+llm-openai = ["dep:llm-openai"]
+llm-ollama = ["dep:llm-ollama"]
+export-s3 = ["dep:export-s3"]
+keyring = ["dep:secrets-keyring"]
+
+[dependencies]
+domain = { path = "../../core/domain" }
+application = { path = "../../core/application" }
+storage-sqlite = { path = "../../integrations/storage/storage-sqlite" }
+secrets-keyring = { path = "../../integrations/secrets/secrets-keyring", optional = true }
+secrets-memory = { path = "../../integrations/secrets/secrets-memory" }
+db-mysql = { path = "../../integrations/db/db-mysql", optional = true }
+db-postgres = { path = "../../integrations/db/db-postgres", optional = true }
+db-sqlite = { path = "../../integrations/db/db-sqlite", optional = true }
+db-clickhouse = { path = "../../integrations/db/db-clickhouse", optional = true }
+export-local = { path = "../../integrations/export/export-local" }
+export-s3 = { path = "../../integrations/export/export-s3", optional = true }
+export-parquet = { path = "../../integrations/export/export-parquet" }
+llm-anthropic = { path = "../../integrations/llm/llm-anthropic", optional = true }
+llm-ollama = { path = "../../integrations/llm/llm-ollama", optional = true }
+llm-openai = { path = "../../integrations/llm/llm-openai", optional = true }
+anyhow = "1"
+directories = "6"
+futures = "0.3"
+secrecy = "0.10"
+toml = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+
+[dev-dependencies]
+tempfile = "3"

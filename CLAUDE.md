@@ -3,7 +3,7 @@
 Fathom is a desktop database client in Rust (egui) with LLM assistance. The roadmap is in `PLAN.md`. Work on one milestone at a time.
 
 ## Architecture (non-negotiable)
-Clean Architecture in a Cargo workspace. Dependencies point inward: `ui-egui` → `client-core` → `application` → `ports` → `domain`. A front end reaches use cases only through `client-core`'s `Gateway`; `backend-local` implements it in-process. Integrations (`db-*`, `llm-*`, `export-*`, `storage-*`, `secrets-*`) implement the traits in `ports` and depend on `domain` + `ports` only, never on `application`. `sql-tools` is a pure toolkit beside `domain`. Only `apps/app` wires concrete types.
+Clean Architecture in a Cargo workspace. Dependencies point inward: `ui-egui` → `client-core` → `application` → `ports` → `domain`. A front end reaches use cases only through `client-core`'s `Gateway`; `backend-local` implements it in-process. Integrations (`db-*`, `llm-*`, `export-*`, `storage-*`, `secrets-*`) implement the traits in `ports` and depend on `domain` + `ports` only, never on `application`. `sql-tools` is a pure toolkit beside `domain`. Only `apps/*` wires concrete types: `apps/wiring` registers every integration (each is a Cargo feature) and each shell (`apps/app` desktop, later `apps/server`) starts its own front end or transport.
 
 Directory layout (checked by the architecture test): `core/` (domain, ports, sql-tools, application), `integrations/{db,llm,export,storage,secrets}/<name>`, `ui/<name>` (`client-core` plus one crate per UI framework), `backends/<name>`, `apps/<name>`, `testing/`.
 
@@ -17,7 +17,7 @@ Directory layout (checked by the architecture test): `core/` (domain, ports, sql
 
 ## Rules
 - Run `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` before declaring work done.
-- Errors: `thiserror` in library crates, `anyhow` only in `apps/app`. No `unwrap`/`expect` outside tests.
+- Errors: `thiserror` in library crates, `anyhow` only in `apps/*`. No `unwrap`/`expect` outside tests.
 - Never block the UI thread. A front end talks to use cases only through `client-core`'s `Gateway` (command/event messages).
 - Secrets (DB passwords, API keys) only through `SecretStore`. Never log or persist them. Use `secrecy::SecretString`.
 - LLM-generated SQL is never executed automatically. It must go through `SqlSafetyGuard` and the user's explicit action.

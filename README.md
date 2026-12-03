@@ -212,7 +212,7 @@ test-support  fakes and the shared contract suites every adapter must pass
 
 **Adding a database:** create `integrations/db/db-<name>` implementing `DatabaseDriver`, run the shared
 contract suite from its tests, add it to the workspace, and add one `drivers.register(...)` line in
-`apps/app/src/main.rs`. Nothing in `domain`, `application` or `ui-egui` changes (the SQLite adapter
+`apps/wiring/src/lib.rs`. Nothing in `domain`, `application` or `ui-egui` changes (the SQLite adapter
 was added exactly this way). **Adding an LLM provider** is the same with `LlmProvider`.
 
 ## Quality gates (CI)

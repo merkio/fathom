@@ -218,31 +218,11 @@ name = "app"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "application",
  "backend-local",
  "client-core",
- "db-clickhouse",
- "db-mysql",
- "db-postgres",
- "db-sqlite",
- "directories",
- "domain",
- "export-local",
- "export-parquet",
- "export-s3",
- "futures",
- "llm-anthropic",
- "llm-ollama",
- "llm-openai",
- "secrecy",
- "secrets-keyring",
- "secrets-memory",
- "storage-sqlite",
- "tempfile",
- "toml",
  "tracing",
- "tracing-subscriber",
  "ui-egui",
+ "wiring",
 ]
 
 [[package]]
@@ -7996,6 +7976,35 @@ dependencies = [
  "serde_json",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "wiring"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "application",
+ "db-clickhouse",
+ "db-mysql",
+ "db-postgres",
+ "db-sqlite",
+ "directories",
+ "domain",
+ "export-local",
+ "export-parquet",
+ "export-s3",
+ "futures",
+ "llm-anthropic",
+ "llm-ollama",
+ "llm-openai",
+ "secrecy",
+ "secrets-keyring",
+ "secrets-memory",
+ "storage-sqlite",
+ "tempfile",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
