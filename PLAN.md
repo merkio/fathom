@@ -51,7 +51,7 @@ fathom/
 │   └── secrets/                # secrets-keyring, secrets-memory
 ├── ui/                         # client-core (presenter, messages, Gateway) + ui-egui (more frontends later)
 ├── backends/                   # backend-local (use cases in-process, implements Gateway)
-├── apps/                       # app: composition root / DI, config, logging
+├── apps/                       # wiring (composition root, config, logging) + app (desktop shell)
 └── testing/                    # test-support: contract suites, fakes
 ```
 
