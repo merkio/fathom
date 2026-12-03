@@ -47,7 +47,8 @@ fathom/
 │   ├── db/                     # db-postgres, db-mysql, db-sqlite, db-clickhouse
 │   ├── llm/                    # llm-anthropic, llm-openai, llm-ollama
 │   ├── export/                 # export-local, export-s3, export-parquet
-│   └── storage/                # SQLite repos, keyring SecretStore
+│   ├── storage/                # storage-sqlite (repositories)
+│   └── secrets/                # secrets-keyring, secrets-memory
 ├── ui/                         # ui-egui (more frontends later)
 ├── apps/                       # app: composition root / DI, config, logging
 └── testing/                    # test-support: contract suites, fakes

@@ -3,9 +3,9 @@
 Fathom is a desktop database client in Rust (egui) with LLM assistance. The roadmap is in `PLAN.md`. Work on one milestone at a time.
 
 ## Architecture (non-negotiable)
-Clean Architecture in a Cargo workspace. Dependencies point inward: `ui-egui` → `application` → `ports` → `domain`. Integrations (`db-*`, `llm-*`, `export-*`, `storage`) implement the traits in `ports` and depend on `domain` + `ports` only, never on `application`. `sql-tools` is a pure toolkit beside `domain`. Only `apps/app` wires concrete types.
+Clean Architecture in a Cargo workspace. Dependencies point inward: `ui-egui` → `application` → `ports` → `domain`. Integrations (`db-*`, `llm-*`, `export-*`, `storage-*`, `secrets-*`) implement the traits in `ports` and depend on `domain` + `ports` only, never on `application`. `sql-tools` is a pure toolkit beside `domain`. Only `apps/app` wires concrete types.
 
-Directory layout (checked by the architecture test): `core/` (domain, ports, sql-tools, application), `integrations/{db,llm,export,storage}/<name>`, `ui/<name>`, `apps/<name>`, `testing/`.
+Directory layout (checked by the architecture test): `core/` (domain, ports, sql-tools, application), `integrations/{db,llm,export,storage,secrets}/<name>`, `ui/<name>`, `apps/<name>`, `testing/`.
 
 - `domain`: no I/O, no async runtime, no `sqlx`/`reqwest`/`egui`.
 - `ports`: traits and plain data types that integrations implement (drivers, providers, repositories, secrets, export destinations/encoders), plus the registries. No use cases.
