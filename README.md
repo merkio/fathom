@@ -193,11 +193,14 @@ CA that signed the server certificate, and to an unrelated CA); without them the
 ## Architecture
 
 Clean Architecture in a Cargo workspace; dependencies point inward and a test enforces it
-(`crates/test-support/tests/architecture.rs`).
+(`testing/test-support/tests/architecture.rs`).
 
 ```
-domain        entities, value objects (no I/O)
-application   use cases and ports (traits), prompt building, SQL helpers
+core/domain        entities, value objects (no I/O)
+core/ports         traits integrations implement, registries
+core/sql-tools     pure SQL lexer, completion, edit statements
+core/application   use cases, prompt building
+integrations/      db-*, llm-*, export-*, storage (each implements ports; never each other)
 db-*          database adapters (postgres, mysql/mariadb, sqlite)   -> implement DatabaseDriver
 llm-*         LLM adapters (anthropic, openai, ollama) -> implement LlmProvider
 storage       SQLite repositories, OS keychain
@@ -206,9 +209,9 @@ app           composition root: the only crate that knows concrete types
 test-support  fakes and the shared contract suites every adapter must pass
 ```
 
-**Adding a database:** create `crates/db-<name>` implementing `DatabaseDriver`, run the shared
+**Adding a database:** create `integrations/db/db-<name>` implementing `DatabaseDriver`, run the shared
 contract suite from its tests, add it to the workspace, and add one `drivers.register(...)` line in
-`crates/app/src/main.rs`. Nothing in `domain`, `application` or `ui-egui` changes (the SQLite adapter
+`apps/app/src/main.rs`. Nothing in `domain`, `application` or `ui-egui` changes (the SQLite adapter
 was added exactly this way). **Adding an LLM provider** is the same with `LlmProvider`.
 
 ## Quality gates (CI)

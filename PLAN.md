@@ -38,18 +38,19 @@ fathom/
 ├── Cargo.toml                  # workspace
 ├── CLAUDE.md                   # rules for Claude Code
 ├── PLAN.md
-└── crates/
-    ├── domain/                 # entities & value objects. No I/O, no async, no framework deps
-    ├── application/            # use cases + ports (traits) + DTOs + prompt building
-    ├── db-postgres/            # adapter: implements DatabaseDriver
-    ├── db-mysql/               # adapter: implements DatabaseDriver
-    ├── llm-anthropic/          # adapter: implements LlmProvider
-    ├── llm-openai/             # adapter (also OpenAI-compatible base_url)
-    ├── llm-ollama/             # adapter
-    ├── storage/                # adapters: SQLite repos, keyring SecretStore
-    ├── ui-egui/                # presentation: views, presenters, widgets
-    ├── app/                    # binary: composition root / DI, config, logging
-    └── test-support/           # contract-test suites, fakes, testcontainers helpers
+├── core/
+│   ├── domain/                 # entities & value objects. No I/O, no async, no framework deps
+│   ├── ports/                  # traits implemented by integrations (+ registries)
+│   ├── sql-tools/              # pure SQL lexer, completion, row-edit statements
+│   └── application/            # use cases + prompt building
+├── integrations/
+│   ├── db/                     # db-postgres, db-mysql, db-sqlite, db-clickhouse
+│   ├── llm/                    # llm-anthropic, llm-openai, llm-ollama
+│   ├── export/                 # export-local, export-s3, export-parquet
+│   └── storage/                # SQLite repos, keyring SecretStore
+├── ui/                         # ui-egui (more frontends later)
+├── apps/                       # app: composition root / DI, config, logging
+└── testing/                    # test-support: contract suites, fakes
 ```
 
 ### Layer rules (enforced, see M0)

@@ -1,0 +1,19 @@
+[package]
+name = "export-parquet"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+domain = { path = "../../../core/domain" }
+ports = { path = "../../../core/ports" }
+# The Apache Arrow project's implementation; default features are off, so no Arrow, and `snap`
+# (pure Rust Snappy) is the only compressor.
+parquet = { version = "60", default-features = false, features = ["snap"] }
+
+[dev-dependencies]
+bytes = "1"
