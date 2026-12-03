@@ -196,6 +196,19 @@ jobs:
       # moto is an S3 emulator; the adapter itself uses the official AWS SDK.
       - run: cargo test -p export-s3 --features containers --locked
 
+  # The browser front end: the client crates and the web shell must compile for WebAssembly.
+  web-build:
+    name: Build (web, wasm32)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy -p web --target wasm32-unknown-unknown --locked -- -D warnings
+
   audit:
     name: Dependencies (cargo-deny)
     runs-on: ubuntu-latest

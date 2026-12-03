@@ -11,9 +11,10 @@ pub type Notify = Arc<dyn Fn() + Send + Sync>;
 
 /// Carries commands to a backend and events back. Never blocks.
 ///
-/// Implemented by `backend-local` (use cases in this process) and, later, by a remote backend
-/// speaking the wire protocol.
-pub trait Gateway: Send {
+/// Implemented by `backend-local` (use cases in this process) and `backend-remote` (a server
+/// speaking the wire protocol). Not `Send`: a browser's WebSocket handle cannot move threads, and a
+/// front end polls its gateway from its own thread anyway.
+pub trait Gateway {
     /// Queues a command for the backend.
     fn send(&self, command: Command);
     /// The next event from the backend, if one has arrived.
