@@ -171,21 +171,20 @@ It is a syntactic check; for a hard guarantee also use a database user with read
 cargo test --workspace          # fast; no database or network needed
 ```
 
-Integration tests against a real PostgreSQL are behind a feature flag:
+Every integration with a server behind it has a `containers` feature that starts that server with
+testcontainers (needs Docker or Podman). `FATHOM_TEST_IMAGE_TAG` picks the server version:
 
 ```sh
-FATHOM_TEST_PG_HOST=127.0.0.1 FATHOM_TEST_PG_PASSWORD=... \
-  cargo test -p db-postgres --features integration
-# or let testcontainers start one (needs Docker):
-cargo test -p db-postgres --features containers
+cargo test -p db-postgres   --features containers     # FATHOM_TEST_IMAGE_TAG=16 for PostgreSQL 16
+cargo test -p db-mysql      --features containers     # FATHOM_TEST_FLAVOR=mariadb, FATHOM_TEST_IMAGE_TAG=11
+cargo test -p db-clickhouse --features containers
+cargo test -p export-s3     --features containers     # moto S3 emulator
 ```
 
-MySQL/MariaDB: set `FATHOM_TEST_MYSQL_HOST` (and `_PORT`, `_USER`, `_PASSWORD`, `_DB`) and run
-`cargo test -p db-mysql --features integration`.
-
-ClickHouse: set `FATHOM_TEST_CLICKHOUSE_HOST` (and `_PORT`, `_USER`, `_PASSWORD`, `_DB`) and run
-`cargo test -p db-clickhouse --features integration`. Use a recent server: indexes and the
-rows-written header need ClickHouse 19+, and CI runs `latest` and the 25.8 LTS.
+To use a server you already run, set `FATHOM_TEST_PG_HOST`, `FATHOM_TEST_MYSQL_HOST`,
+`FATHOM_TEST_CLICKHOUSE_HOST` or `FATHOM_TEST_S3_ENDPOINT` (with `_PORT`, `_USER`, `_PASSWORD`, `_DB`)
+and use `--features integration` instead. ClickHouse needs 19+: CI runs `latest` and the 25.8 LTS.
+The LLM adapters are tested against wiremock, SQLite in process.
 
 TLS tests additionally need `FATHOM_TEST_PG_TLS_CA` and `FATHOM_TEST_PG_TLS_OTHER_CA` (paths to a
 CA that signed the server certificate, and to an unrelated CA); without them they skip.
@@ -224,7 +223,7 @@ Every push to any branch and every pull request runs the `CI` workflow; the badg
 | Lint | `cargo clippy --all-targets --all-features -D warnings` (no `unwrap`/`expect` outside tests) |
 | Tests | `cargo test --workspace`, including the architecture test that enforces the layer rules |
 | Coverage | `cargo llvm-cov` over the unit **and** database integration tests; uploaded to Codecov. egui drawing code and `main()` are excluded (not testable without a display) |
-| Integration | The shared driver contract against real PostgreSQL 18 and 16, MySQL 8.4 and 9, MariaDB 11 |
+| Integration | One job per integration, started with testcontainers: the shared driver contract against PostgreSQL 18 and 16, MySQL 8.4 and 9, MariaDB 11, ClickHouse latest and 25.8, and S3 (moto). On pull requests only the integrations whose crate changed run (changes to `core/`, `testing/` or the build files run all) |
 | Dependencies | `cargo-deny`: security advisories, licences, banned and unknown sources (also weekly) |
 | Build (macOS, Windows) | Informational until proven green |
 

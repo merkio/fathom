@@ -1,5 +1,9 @@
 #![allow(dead_code, clippy::expect_used)]
 //! Shared helpers for the integration tests.
+//!
+//! Point the tests at a server with `FATHOM_TEST_PG_HOST` (and `_PORT`, `_USER`, `_PASSWORD`,
+//! `_DB`), or enable the `containers` feature to start one through Docker
+//! (`FATHOM_TEST_IMAGE_TAG` selects the PostgreSQL version, default 18).
 
 use domain::{ConnectionProfile, DriverKind};
 use secrecy::SecretString;
@@ -30,8 +34,12 @@ pub async fn server() -> Server {
     #[cfg(feature = "containers")]
     {
         use testcontainers_modules::postgres::Postgres;
+        use testcontainers_modules::testcontainers::ImageExt;
         use testcontainers_modules::testcontainers::runners::AsyncRunner;
+        // `FATHOM_TEST_IMAGE_TAG` picks the server version (CI runs a matrix).
+        let tag = std::env::var("FATHOM_TEST_IMAGE_TAG").unwrap_or_else(|_| "18".into());
         let container = Postgres::default()
+            .with_tag(tag)
             .start()
             .await
             .expect("start postgres container");

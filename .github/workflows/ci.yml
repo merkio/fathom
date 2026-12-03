@@ -59,43 +59,10 @@ jobs:
   coverage:
     name: Coverage
     runs-on: ubuntu-latest
-    # Unit tests plus the database integration tests, so the adapters are measured too.
-    services:
-      postgres:
-        image: postgres:18
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s --health-timeout 5s --health-retries 10
-      mariadb:
-        image: mariadb:11
-        env:
-          MARIADB_ROOT_PASSWORD: test
-          MARIADB_DATABASE: test
-        ports: ["3306:3306"]
-        options: >-
-          --health-cmd "healthcheck.sh --connect --innodb_initialized"
-          --health-interval 5s --health-timeout 5s --health-retries 20
-      clickhouse:
-        image: clickhouse/clickhouse-server:latest
-        env:
-          CLICKHOUSE_PASSWORD: test
-          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
-        ports: ["8123:8123"]
-        options: >-
-          --health-cmd "wget --no-verbose --tries=1 --spider http://127.0.0.1:8123/ping || exit 1"
-          --health-interval 5s --health-timeout 5s --health-retries 20
+    # Unit tests plus the integration tests (testcontainers, so Docker on the runner), so the
+    # adapters are measured too.
     env:
-      FATHOM_TEST_CLICKHOUSE_HOST: 127.0.0.1
-      FATHOM_TEST_CLICKHOUSE_PASSWORD: test
-      FATHOM_TEST_PG_HOST: 127.0.0.1
-      FATHOM_TEST_PG_PASSWORD: postgres
-      FATHOM_TEST_MYSQL_HOST: 127.0.0.1
-      FATHOM_TEST_MYSQL_USER: root
-      FATHOM_TEST_MYSQL_PASSWORD: test
-      FATHOM_TEST_MYSQL_DB: test
+      FATHOM_TEST_FLAVOR: mariadb
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -110,7 +77,7 @@ jobs:
       - name: Collect coverage
         run: >-
           cargo llvm-cov --workspace --locked
-          --features db-postgres/integration,db-mysql/integration,db-clickhouse/integration
+          --features db-postgres/containers,db-mysql/containers,db-clickhouse/containers,export-s3/containers
           --ignore-filename-regex '(ui/ui-egui/src/views/|apps/app/src/main\.rs|/tests/)'
           --lcov --output-path lcov.info
       - name: Summary
@@ -127,108 +94,107 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
 
+  # Which integrations a pull request touches. Changes to `core/`, `testing/` or the build files
+  # run every integration; anything else runs everything too (push, tag, schedule, dispatch).
+  changes:
+    name: Changed integrations
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      all: ${{ steps.f.outputs.all }}
+      postgres: ${{ steps.f.outputs.postgres }}
+      mysql: ${{ steps.f.outputs.mysql }}
+      clickhouse: ${{ steps.f.outputs.clickhouse }}
+      s3: ${{ steps.f.outputs.s3 }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dorny/paths-filter@v3
+        id: f
+        if: github.event_name == 'pull_request'
+        with:
+          filters: |
+            all:
+              - 'core/**'
+              - 'testing/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - '.github/workflows/ci.yml'
+            postgres: ['integrations/db/db-postgres/**']
+            mysql: ['integrations/db/db-mysql/**']
+            clickhouse: ['integrations/db/db-clickhouse/**']
+            s3: ['integrations/export/export-s3/**']
+
+  # The integration jobs start their server with testcontainers (the `containers` feature), so
+  # they need nothing but Docker, which GitHub's Ubuntu runners have. FATHOM_TEST_IMAGE_TAG picks
+  # the server version.
   postgres-integration:
-    name: Integration (${{ matrix.image }})
+    name: Integration (postgres:${{ matrix.tag }})
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.all == 'true' || needs.changes.outputs.postgres == 'true'
     strategy:
       fail-fast: false
       matrix:
-        image: ["postgres:18", "postgres:16"]
+        tag: ["18", "16"]
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: ${{ matrix.image }}
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s --health-timeout 5s --health-retries 10
     env:
-      FATHOM_TEST_PG_HOST: 127.0.0.1
-      FATHOM_TEST_PG_PASSWORD: postgres
+      FATHOM_TEST_IMAGE_TAG: ${{ matrix.tag }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test -p db-postgres --features integration --locked
+      - run: cargo test -p db-postgres --features containers --locked
 
   mysql-integration:
-    name: Integration (${{ matrix.image }})
+    name: Integration (${{ matrix.flavor }}:${{ matrix.tag }})
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.all == 'true' || needs.changes.outputs.mysql == 'true'
     strategy:
       fail-fast: false
       matrix:
-        image: ["mysql:8.4", "mysql:9", "mariadb:11"]
+        include:
+          - { flavor: mysql, tag: "8.4" }
+          - { flavor: mysql, tag: "9" }
+          - { flavor: mariadb, tag: "11" }
     runs-on: ubuntu-latest
-    services:
-      db:
-        image: ${{ matrix.image }}
-        env:
-          MYSQL_ROOT_PASSWORD: test
-          MYSQL_DATABASE: test
-          MARIADB_ROOT_PASSWORD: test
-          MARIADB_DATABASE: test
-        ports: ["3306:3306"]
-        options: >-
-          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -ptest || mariadb-admin ping -h 127.0.0.1 -uroot -ptest"
-          --health-interval 5s --health-timeout 5s --health-retries 20
     env:
-      FATHOM_TEST_MYSQL_HOST: 127.0.0.1
-      FATHOM_TEST_MYSQL_USER: root
-      FATHOM_TEST_MYSQL_PASSWORD: test
-      FATHOM_TEST_MYSQL_DB: test
+      FATHOM_TEST_FLAVOR: ${{ matrix.flavor }}
+      FATHOM_TEST_IMAGE_TAG: ${{ matrix.tag }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test -p db-mysql --features integration --locked
+      - run: cargo test -p db-mysql --features containers --locked
 
   clickhouse-integration:
     name: Integration (clickhouse:${{ matrix.tag }})
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.all == 'true' || needs.changes.outputs.clickhouse == 'true'
     strategy:
       fail-fast: false
       matrix:
         tag: [latest, "25.8"]  # 25.8 is an LTS release
     runs-on: ubuntu-latest
-    services:
-      db:
-        image: clickhouse/clickhouse-server:${{ matrix.tag }}
-        env:
-          CLICKHOUSE_PASSWORD: test
-          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
-        ports: ["8123:8123"]
-        options: >-
-          --health-cmd "wget --no-verbose --tries=1 --spider http://127.0.0.1:8123/ping || exit 1"
-          --health-interval 5s --health-timeout 5s --health-retries 20
     env:
-      FATHOM_TEST_CLICKHOUSE_HOST: 127.0.0.1
-      FATHOM_TEST_CLICKHOUSE_PASSWORD: test
+      FATHOM_TEST_IMAGE_TAG: ${{ matrix.tag }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test -p db-clickhouse --features integration --locked
+      - run: cargo test -p db-clickhouse --features containers --locked
 
   s3-integration:
     name: Integration (S3, moto)
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.all == 'true' || needs.changes.outputs.s3 == 'true'
     runs-on: ubuntu-latest
-    env:
-      FATHOM_TEST_S3_ENDPOINT: http://127.0.0.1:5000
-      FATHOM_TEST_S3_BUCKET: fathom-test
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       # moto is an S3 emulator; the adapter itself uses the official AWS SDK.
-      - name: Start an S3 emulator
-        run: |
-          python3 -m venv "$RUNNER_TEMP/moto"
-          "$RUNNER_TEMP/moto/bin/pip" install --quiet "moto[server]"
-          nohup "$RUNNER_TEMP/moto/bin/moto_server" -p 5000 > "$RUNNER_TEMP/moto.log" 2>&1 &
-          for i in $(seq 1 30); do
-            curl -fs -X PUT "$FATHOM_TEST_S3_ENDPOINT/$FATHOM_TEST_S3_BUCKET" && break
-            sleep 1
-          done
-      - run: cargo test -p export-s3 --features integration --locked
+      - run: cargo test -p export-s3 --features containers --locked
 
   audit:
     name: Dependencies (cargo-deny)

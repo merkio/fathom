@@ -8,13 +8,15 @@ use db_mysql::MySqlDriver;
 use domain::{QueryLanguage, QueryRequest, Value};
 use ports::{DatabaseDriver, DbError, DbSession};
 
-async fn connect() -> Box<dyn DbSession> {
+/// The server is returned too: dropping it stops the container, so callers keep it alive.
+async fn connect() -> (Box<dyn DbSession>, common::Server) {
     let s = common::server().await;
     let (profile, password) = common::profile_for(&s);
-    MySqlDriver::new()
+    let session = MySqlDriver::new()
         .connect(&profile, Some(password))
         .await
-        .expect("connect")
+        .expect("connect");
+    (session, s)
 }
 
 async fn exec(s: &dyn DbSession, sql: &str) -> domain::QueryResult {
@@ -25,7 +27,7 @@ async fn exec(s: &dyn DbSession, sql: &str) -> domain::QueryResult {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn maps_mysql_types_to_domain_values() {
-    let s = connect().await;
+    let (s, _server) = connect().await;
     exec(s.as_ref(), "DROP TABLE IF EXISTS value_types").await;
     exec(
         s.as_ref(),
@@ -102,7 +104,7 @@ async fn maps_mysql_types_to_domain_values() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn json_and_timestamps_are_mapped() {
-    let s = connect().await;
+    let (s, _server) = connect().await;
     let r = exec(
         s.as_ref(),
         "SELECT JSON_OBJECT('a', 1) AS j, CAST('2024-02-29 13:14:15' AS DATETIME) AS d",
@@ -118,7 +120,7 @@ async fn json_and_timestamps_are_mapped() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn rejects_non_sql_languages() {
-    let s = connect().await;
+    let (s, _server) = connect().await;
     let mut req = QueryRequest::sql("db.users.find()");
     req.language = QueryLanguage::Mql;
     assert!(matches!(
@@ -129,7 +131,7 @@ async fn rejects_non_sql_languages() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_cancel_while_idle_does_not_disturb_the_next_statement() {
-    let s = connect().await;
+    let (s, _server) = connect().await;
     s.cancel().await.expect("cancel while idle");
     assert_eq!(
         exec(s.as_ref(), "SELECT 1 + 1").await.rows,

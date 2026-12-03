@@ -9,7 +9,8 @@ publish.workspace = true
 workspace = true
 
 [features]
-# Integration tests against a real PostgreSQL (env vars or testcontainers). Off by default.
+# Integration tests against a real PostgreSQL. `integration` reads FATHOM_TEST_PG_*; `containers`
+# starts the server through testcontainers (needs Docker). Both are off by default.
 integration = []
 containers = ["integration", "dep:testcontainers-modules"]
 
