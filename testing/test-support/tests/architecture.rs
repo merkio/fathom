@@ -45,6 +45,8 @@ enum Role {
     Ui,
     /// Runs commands for a front end through the `Gateway` seam (in this process or remote).
     Backend,
+    /// Hosts a backend for remote front ends (`server-http`).
+    Server,
     App,
     TestSupport,
 }
@@ -58,7 +60,8 @@ fn role_of(name: &str) -> Option<Role> {
         "client-core" => Some(Role::Client),
         n if n.starts_with("ui-") => Some(Role::Ui),
         n if n.starts_with("backend-") || n == "protocol" => Some(Role::Backend),
-        "app" | "wiring" => Some(Role::App),
+        n if n.starts_with("server-") => Some(Role::Server),
+        "app" | "wiring" | "server" => Some(Role::App),
         "test-support" => Some(Role::TestSupport),
         n if n.starts_with("db-")
             || n.starts_with("storage-")
@@ -85,7 +88,7 @@ fn expected_group(role: &Role) -> &'static str {
         Role::Domain | Role::Toolkit | Role::Ports | Role::Application => "core",
         Role::Adapter => "integrations",
         Role::Client | Role::Ui => "ui",
-        Role::Backend => "backends",
+        Role::Backend | Role::Server => "backends",
         Role::App => "apps",
         Role::TestSupport => "testing",
     }
@@ -102,7 +105,14 @@ fn allowed_workspace_deps(role: &Role) -> Option<&'static [&'static str]> {
         Role::Adapter | Role::TestSupport => Some(&["domain", "ports", "sql-tools"]),
         Role::Client => Some(&["domain", "application", "sql-tools"]),
         Role::Ui => Some(&["domain", "application", "client-core", "sql-tools"]),
-        Role::Backend => Some(&["domain", "application", "client-core"]),
+        Role::Backend => Some(&["domain", "application", "client-core", "protocol"]),
+        Role::Server => Some(&[
+            "domain",
+            "application",
+            "client-core",
+            "protocol",
+            "backend-local",
+        ]),
         Role::App => None, // anything
     }
 }
@@ -115,7 +125,7 @@ fn forbidden_external(role: &Role) -> Vec<&'static str> {
         Role::Ports | Role::Application => join(&[DB_AND_HTTP, UI]),
         Role::Client => join(&[DB_AND_HTTP, UI, RUNTIME]),
         Role::Ui => join(&[DB_AND_HTTP]),
-        Role::Backend => join(&[DB_AND_HTTP, UI]),
+        Role::Backend | Role::Server => join(&[DB_AND_HTTP, UI]),
         Role::Adapter => join(&[UI]),
         Role::TestSupport | Role::App => vec![],
     }

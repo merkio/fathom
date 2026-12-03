@@ -205,7 +205,7 @@ llm-*         LLM adapters (anthropic, openai, ollama) -> implement LlmProvider
 storage       SQLite repositories, OS keychain
 ui/client-core    presenter, command/event messages, keymap model, the Gateway seam (no UI framework)
 ui/ui-egui        egui views and theme: draws client-core's presenter
-backends/         backend-local: runs the use cases for a front end in-process (implements Gateway)
+backends/         backend-local (in-process Gateway), protocol (wire messages), server-http (serves the Gateway over WebSocket)
 app           composition root: the only crate that knows concrete types
 test-support  fakes and the shared contract suites every adapter must pass
 ```
@@ -214,6 +214,19 @@ test-support  fakes and the shared contract suites every adapter must pass
 contract suite from its tests, add it to the workspace, and add one `drivers.register(...)` line in
 `apps/wiring/src/lib.rs`. Nothing in `domain`, `application` or `ui-egui` changes (the SQLite adapter
 was added exactly this way). **Adding an LLM provider** is the same with `LlmProvider`.
+
+## Server mode
+
+`fathom-server` runs the same application behind a WebSocket, for web or remote front ends:
+
+```sh
+cargo run -p server            # http://127.0.0.1:8787/#token=<printed once on stderr>
+```
+
+It listens on localhost only and refuses other addresses unless `FATHOM_SERVER_ALLOW_REMOTE=1`
+(the connection is plain text and carries database passwords: put TLS in front). Every front end
+must present the access token (`FATHOM_SERVER_TOKEN`, random by default), and browsers must come
+from the server's own origin.
 
 ## Quality gates (CI)
 

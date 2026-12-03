@@ -50,7 +50,7 @@ fathom/
 │   ├── storage/                # storage-sqlite (repositories)
 │   └── secrets/                # secrets-keyring, secrets-memory
 ├── ui/                         # client-core (presenter, messages, Gateway) + ui-egui (more frontends later)
-├── backends/                   # backend-local (use cases in-process, implements Gateway)
+├── backends/                   # backend-local (use cases in-process, implements Gateway), protocol (wire messages), server-http (WebSocket host)
 ├── apps/                       # wiring (composition root, config, logging) + app (desktop shell)
 └── testing/                    # test-support: contract suites, fakes
 ```
