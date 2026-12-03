@@ -3,8 +3,8 @@
 //! Each line is a JSON object; text is in `message.content`; the last line has `done: true` and
 //! the token counts (`prompt_eval_count`, `eval_count`). A line with `error` reports a failure.
 
-use application::ports::{LlmChunk, LlmError, Usage};
-use application::streaming::{LineDecoder, StreamDecoder};
+use ports::streaming::{LineDecoder, StreamDecoder};
+use ports::{LlmChunk, LlmError, Usage};
 use serde_json::Value;
 
 pub(crate) struct OllamaDecoder {

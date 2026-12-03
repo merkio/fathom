@@ -1,12 +1,12 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use application::ports::{DbError, DbSession, IntrospectScope};
 use async_trait::async_trait;
 use domain::{
     ApplyOutcome, DataType, QueryLanguage, QueryRequest, QueryResult, ResultColumn, SchemaTree,
     TableChanges, Value,
 };
+use ports::{DbError, DbSession, IntrospectScope};
 use rusqlite::{Connection, InterruptHandle};
 use sql_tools::changes::{self, BuildOptions, ParamStyle};
 

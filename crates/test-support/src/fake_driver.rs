@@ -1,8 +1,8 @@
 use std::sync::{Arc, Mutex};
 
-use application::ports::{DatabaseDriver, DbError, DbSession, IntrospectScope};
 use async_trait::async_trait;
 use domain::{ConnectionProfile, Dialect, DriverKind, QueryRequest, QueryResult, SchemaTree};
+use ports::{DatabaseDriver, DbError, DbSession, IntrospectScope};
 use secrecy::SecretString;
 
 use crate::lock;
@@ -129,8 +129,8 @@ impl DbSession for FakeSession {
 
 #[cfg(test)]
 mod tests {
-    use application::registry::DriverRegistry;
     use futures::executor::block_on;
+    use ports::registry::DriverRegistry;
     use std::sync::Arc;
 
     use super::*;

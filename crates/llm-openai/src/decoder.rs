@@ -4,8 +4,8 @@
 //! may carry `usage`; `data: [DONE]` ends the stream. Some compatible servers omit `[DONE]`, so a
 //! chunk with a `finish_reason` also counts as the end when the connection closes.
 
-use application::ports::{LlmChunk, LlmError, Usage};
-use application::streaming::{SseDecoder, SseEvent, StreamDecoder};
+use ports::streaming::{SseDecoder, SseEvent, StreamDecoder};
+use ports::{LlmChunk, LlmError, Usage};
 use serde_json::Value;
 
 pub(crate) struct OpenAiDecoder {

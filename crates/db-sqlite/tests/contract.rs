@@ -5,9 +5,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use application::ports::{DatabaseDriver, DbError, DbSession, IntrospectScope};
 use db_sqlite::SqliteDriver;
 use domain::{ConnectionProfile, DriverKind, QueryLanguage, QueryRequest, TableKind, Value};
+use ports::{DatabaseDriver, DbError, DbSession, IntrospectScope};
 use test_support::driver_contract::{
     Capabilities, DriverFixture, Sleeper, run_database_driver_contract,
 };

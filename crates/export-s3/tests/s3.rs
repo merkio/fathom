@@ -9,11 +9,11 @@
 
 use std::collections::BTreeMap;
 
-use application::ports::{DestinationConfig, DestinationFactory, ExportError};
 use export_s3::S3Factory;
+use ports::{DestinationConfig, DestinationFactory, ExportError};
 use secrecy::SecretString;
 
-fn destination(prefix: &str) -> std::sync::Arc<dyn application::ports::ExportDestination> {
+fn destination(prefix: &str) -> std::sync::Arc<dyn ports::ExportDestination> {
     let var = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_owned());
     let endpoint = std::env::var("FATHOM_TEST_S3_ENDPOINT")
         .expect("set FATHOM_TEST_S3_ENDPOINT to run the S3 tests");

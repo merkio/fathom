@@ -1,4 +1,4 @@
-use application::ports::DbError;
+use ports::DbError;
 use sqlx::mysql::MySqlDatabaseError;
 
 /// MySQL / MariaDB error numbers we map to dedicated errors.

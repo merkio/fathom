@@ -3,9 +3,9 @@
 
 mod common;
 
-use application::ports::DatabaseDriver;
 use db_postgres::PostgresDriver;
 use domain::{QueryRequest, Value};
+use ports::DatabaseDriver;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn maps_postgres_types_to_domain_values() {
@@ -61,7 +61,7 @@ async fn rejects_non_sql_languages() {
     req.language = domain::QueryLanguage::Mql;
     assert!(matches!(
         session.execute(req).await.err(),
-        Some(application::ports::DbError::Unsupported(_))
+        Some(ports::DbError::Unsupported(_))
     ));
     session.close().await;
 }

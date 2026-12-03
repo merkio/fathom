@@ -1,7 +1,7 @@
-use application::ports::{DatabaseDriver, DbError, DbSession};
 use async_trait::async_trait;
 use clickhouse::Client;
 use domain::{ConnectionProfile, Dialect, DriverKind, LimitStyle};
+use ports::{DatabaseDriver, DbError, DbSession};
 use secrecy::{ExposeSecret, SecretString};
 
 use crate::error::map_error;

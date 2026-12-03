@@ -2,13 +2,13 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
-use application::ports::{DbError, DbSession, IntrospectScope};
 use async_trait::async_trait;
 use clickhouse::Client;
 use domain::{
     ApplyOutcome, DataType, QueryLanguage, QueryRequest, QueryResult, ResultColumn, SchemaTree,
     TableChanges, Value,
 };
+use ports::{DbError, DbSession, IntrospectScope};
 use serde_json::Value as Json;
 use sql_tools::changes::{self, BuildOptions, ParamStyle};
 

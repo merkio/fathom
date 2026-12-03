@@ -4,8 +4,9 @@ pub mod error;
 pub mod error_text;
 pub mod export;
 pub mod llm;
-pub mod ports;
 pub mod redact;
-pub mod registry;
-pub mod streaming;
 pub mod usecases;
+
+// Ports live in the `ports` crate; these re-exports keep one import path for the UI and `app`.
+pub use ports;
+pub use ports::{registry, streaming};

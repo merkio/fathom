@@ -9,7 +9,7 @@ use std::pin::Pin;
 use futures::stream::BoxStream;
 use futures::{Stream, StreamExt};
 
-use crate::ports::{LlmChunk, LlmError};
+use crate::{LlmChunk, LlmError};
 
 /// Splits a byte stream into lines (`\n` or `\r\n`).
 #[derive(Debug, Default)]

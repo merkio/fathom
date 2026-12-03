@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 
-use application::ports::{SecretError, SecretStore};
 use async_trait::async_trait;
 use domain::SecretRef;
+use ports::{SecretError, SecretStore};
 use secrecy::SecretString;
 
 /// Process-local `SecretStore`. Fallback for headless environments (CI, containers) where no OS

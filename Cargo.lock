@@ -260,6 +260,7 @@ dependencies = [
  "domain",
  "futures",
  "insta",
+ "ports",
  "secrecy",
  "serde",
  "serde_json",
@@ -1827,10 +1828,10 @@ dependencies = [
 name = "db-clickhouse"
 version = "0.1.0"
 dependencies = [
- "application",
  "async-trait",
  "clickhouse",
  "domain",
+ "ports",
  "secrecy",
  "serde_json",
  "sql-tools",
@@ -1842,10 +1843,10 @@ dependencies = [
 name = "db-mysql"
 version = "0.1.0"
 dependencies = [
- "application",
  "async-trait",
  "domain",
  "futures",
+ "ports",
  "secrecy",
  "sql-tools",
  "sqlx",
@@ -1858,10 +1859,10 @@ dependencies = [
 name = "db-postgres"
 version = "0.1.0"
 dependencies = [
- "application",
  "async-trait",
  "domain",
  "futures",
+ "ports",
  "secrecy",
  "sql-tools",
  "sqlx",
@@ -1874,9 +1875,9 @@ dependencies = [
 name = "db-sqlite"
 version = "0.1.0"
 dependencies = [
- "application",
  "async-trait",
  "domain",
+ "ports",
  "rusqlite",
  "secrecy",
  "sql-tools",
@@ -2374,9 +2375,9 @@ dependencies = [
 name = "export-local"
 version = "0.1.0"
 dependencies = [
- "application",
  "async-trait",
  "domain",
+ "ports",
  "tempfile",
  "test-support",
  "tokio",
@@ -2386,22 +2387,22 @@ dependencies = [
 name = "export-parquet"
 version = "0.1.0"
 dependencies = [
- "application",
  "bytes",
  "domain",
  "parquet",
+ "ports",
 ]
 
 [[package]]
 name = "export-s3"
 version = "0.1.0"
 dependencies = [
- "application",
  "async-trait",
  "aws-config",
  "aws-sdk-s3",
  "aws-smithy-http-client",
  "domain",
+ "ports",
  "secrecy",
  "test-support",
  "tokio",
@@ -3724,10 +3725,10 @@ checksum = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
 name = "llm-anthropic"
 version = "0.1.0"
 dependencies = [
- "application",
  "async-trait",
  "domain",
  "futures",
+ "ports",
  "reqwest",
  "secrecy",
  "serde",
@@ -3741,10 +3742,10 @@ dependencies = [
 name = "llm-ollama"
 version = "0.1.0"
 dependencies = [
- "application",
  "async-trait",
  "domain",
  "futures",
+ "ports",
  "reqwest",
  "serde",
  "serde_json",
@@ -3757,10 +3758,10 @@ dependencies = [
 name = "llm-openai"
 version = "0.1.0"
 dependencies = [
- "application",
  "async-trait",
  "domain",
  "futures",
+ "ports",
  "reqwest",
  "secrecy",
  "serde",
@@ -4842,6 +4843,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "10ab3eb7f3becc3a1cbc4f2c6f20267996cfc1a6467a873763411b136a122715"
 dependencies = [
  "portable-atomic",
+]
+
+[[package]]
+name = "ports"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain",
+ "futures",
+ "secrecy",
+ "sql-tools",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -6232,6 +6245,7 @@ dependencies = [
  "domain",
  "futures",
  "keyring",
+ "ports",
  "rusqlite",
  "secrecy",
  "tempfile",
@@ -6368,10 +6382,10 @@ dependencies = [
 name = "test-support"
 version = "0.1.0"
 dependencies = [
- "application",
  "async-trait",
  "domain",
  "futures",
+ "ports",
  "secrecy",
  "serde_json",
 ]

@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/domain",
+    "crates/ports",
     "crates/application",
     "crates/sql-tools",
     "crates/db-postgres",

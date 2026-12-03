@@ -2,12 +2,12 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::SystemTime;
 
-use application::ports::{
+use async_trait::async_trait;
+use domain::{ConnectionId, ConnectionProfile, SecretRef};
+use ports::{
     Clock, ConnectionRepository, HistoryEntry, QueryHistoryRepository, SecretError, SecretStore,
     SettingsRepository, StorageError,
 };
-use async_trait::async_trait;
-use domain::{ConnectionId, ConnectionProfile, SecretRef};
 use secrecy::SecretString;
 
 use crate::lock;
@@ -202,7 +202,7 @@ pub struct InMemorySavedQueries {
 }
 
 #[async_trait]
-impl application::ports::SavedQueryRepository for InMemorySavedQueries {
+impl ports::SavedQueryRepository for InMemorySavedQueries {
     async fn list(&self) -> Result<Vec<domain::SavedQuery>, StorageError> {
         let mut all = lock(&self.items).clone();
         all.sort_by_key(|q| q.name.to_lowercase());

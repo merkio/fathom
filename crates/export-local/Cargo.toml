@@ -10,7 +10,7 @@ workspace = true
 
 [dependencies]
 domain = { path = "../domain" }
-application = { path = "../application" }
+ports = { path = "../ports" }
 async-trait = "0.1"
 tokio = { version = "1", features = ["rt"] }
 

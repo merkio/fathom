@@ -7,10 +7,10 @@
 
 use std::sync::Arc;
 
-use application::ports::{LlmChunk, LlmError, LlmProvider, LlmRequest, Usage};
 use async_trait::async_trait;
 use domain::{ChatMessage, ModelId};
 use futures::StreamExt;
+use ports::{LlmChunk, LlmError, LlmProvider, LlmRequest, Usage};
 
 /// What the mock server should do for the next calls.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,6 +1,6 @@
-use application::ports::{SecretError, SecretStore};
 use async_trait::async_trait;
 use domain::SecretRef;
+use ports::{SecretError, SecretStore};
 use secrecy::{ExposeSecret, SecretString};
 
 /// `SecretStore` backed by the OS keychain (Keychain, Credential Manager, Secret Service).

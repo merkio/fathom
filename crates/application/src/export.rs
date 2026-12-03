@@ -3,30 +3,10 @@
 
 use std::collections::HashSet;
 use std::io::{self, Write};
-use std::sync::Arc;
 
 use domain::{Dialect, QueryResult, Value};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ExportFormat {
-    Csv,
-    Json,
-    /// `INSERT` statements, one per row (for loading the data elsewhere; never run by Fathom).
-    Sql,
-    /// Apache Parquet (binary; column types are inferred from the values).
-    Parquet,
-}
-
-impl ExportFormat {
-    pub fn extension(self) -> &'static str {
-        match self {
-            ExportFormat::Csv => "csv",
-            ExportFormat::Json => "json",
-            ExportFormat::Sql => "sql",
-            ExportFormat::Parquet => "parquet",
-        }
-    }
-}
+pub use ports::{Encoders, ExportFormat, ResultEncoder};
 
 /// What the SQL format needs to name the target table and quote identifiers.
 #[derive(Debug, Clone, Copy)]
@@ -41,34 +21,6 @@ impl Default for SqlOptions<'_> {
             table: "exported_data",
             dialect: &Dialect::ANSI,
         }
-    }
-}
-
-/// Turns a whole result into the bytes of one binary format. Implemented by adapters (for
-/// example `export-parquet`), so format libraries stay out of this crate.
-pub trait ResultEncoder: Send + Sync {
-    /// The format this encoder produces.
-    fn format(&self) -> ExportFormat;
-    fn encode(&self, result: &QueryResult) -> io::Result<Vec<u8>>;
-}
-
-/// The binary encoders registered at start-up. CSV, JSON and SQL are built in; a format that
-/// needs an encoder fails with `Unsupported` when none is registered.
-#[derive(Clone, Default)]
-pub struct Encoders(Vec<Arc<dyn ResultEncoder>>);
-
-impl Encoders {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn register(&mut self, encoder: Arc<dyn ResultEncoder>) {
-        self.0.retain(|e| e.format() != encoder.format());
-        self.0.push(encoder);
-    }
-
-    fn get(&self, format: ExportFormat) -> Option<&Arc<dyn ResultEncoder>> {
-        self.0.iter().find(|e| e.format() == format)
     }
 }
 
@@ -514,5 +466,18 @@ mod tests {
         )
         .unwrap();
         assert_eq!(text, "INSERT INTO `customers` (`id`) VALUES (7);\n");
+    }
+
+    #[test]
+    fn a_binary_format_without_an_encoder_is_unsupported() {
+        let result = QueryResult::empty();
+        let err = render(
+            &result,
+            ExportFormat::Parquet,
+            &SqlOptions::default(),
+            &Encoders::new(),
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Unsupported);
     }
 }

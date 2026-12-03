@@ -6,9 +6,9 @@
 
 use std::collections::BTreeMap;
 
-use application::ports::{DbError, IntrospectScope};
 use clickhouse::Client;
 use domain::{Catalog, Column, DataType, Index, Schema, SchemaTree, Table, TableKind};
+use ports::{DbError, IntrospectScope};
 use serde_json::Value as Json;
 
 use crate::error::map_error;

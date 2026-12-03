@@ -1,7 +1,7 @@
 //! Schema introspection through `sqlite_master` and the `PRAGMA` table functions.
 
-use application::ports::{DbError, IntrospectScope};
 use domain::{Catalog, Column, DataType, ForeignKey, Index, Schema, SchemaTree, Table, TableKind};
+use ports::{DbError, IntrospectScope};
 use rusqlite::Connection;
 
 fn query_err(e: rusqlite::Error) -> DbError {

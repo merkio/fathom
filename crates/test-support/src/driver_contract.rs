@@ -8,9 +8,9 @@ use std::fmt::Debug;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use application::ports::{DatabaseDriver, DbError, DbSession, IntrospectScope};
 use domain::{ConnectionProfile, QueryRequest, RowChange, SchemaTree, Table, TableChanges, Value};
 use futures::future::BoxFuture;
+use ports::{DatabaseDriver, DbError, DbSession, IntrospectScope};
 use secrecy::SecretString;
 
 /// Async sleep supplied by the caller's runtime.

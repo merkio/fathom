@@ -4,10 +4,10 @@
 
 use std::sync::{Arc, Mutex};
 
-use application::ports::{LlmError, LlmProvider, LlmRequest};
 use async_trait::async_trait;
 use domain::{ChatMessage, ModelId, Role};
 use llm_ollama::{OllamaConfig, OllamaProvider};
+use ports::{LlmError, LlmProvider, LlmRequest};
 use serde_json::{Value, json};
 use test_support::llm_contract::{LlmContractHarness, LlmScenario, run_llm_provider_contract};
 use wiremock::matchers::{method, path};
