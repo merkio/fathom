@@ -200,7 +200,7 @@ core/domain        entities, value objects (no I/O)
 core/ports         traits integrations implement, registries
 core/sql-tools     pure SQL lexer, completion, edit statements
 core/application   use cases, prompt building
-integrations/      db-*, llm-*, export-*, storage (each implements ports; never each other)
+integrations/      db-*, llm-*, export-*, storage-sqlite, secrets-* (each implements ports; never each other)
 db-*          database adapters (postgres, mysql/mariadb, sqlite)   -> implement DatabaseDriver
 llm-*         LLM adapters (anthropic, openai, ollama) -> implement LlmProvider
 storage       SQLite repositories, OS keychain

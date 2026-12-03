@@ -15,7 +15,9 @@ workspace = true
 [dependencies]
 domain = { path = "../../core/domain" }
 application = { path = "../../core/application" }
-storage = { path = "../../integrations/storage/storage" }
+storage-sqlite = { path = "../../integrations/storage/storage-sqlite" }
+secrets-keyring = { path = "../../integrations/secrets/secrets-keyring" }
+secrets-memory = { path = "../../integrations/secrets/secrets-memory" }
 db-mysql = { path = "../../integrations/db/db-mysql" }
 db-postgres = { path = "../../integrations/db/db-postgres" }
 db-sqlite = { path = "../../integrations/db/db-sqlite" }
@@ -34,3 +36,6 @@ secrecy = "0.10"
 toml = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+tempfile = "3"

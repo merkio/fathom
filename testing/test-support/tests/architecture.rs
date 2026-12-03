@@ -51,11 +51,15 @@ fn role_of(name: &str) -> Option<Role> {
         "sql-tools" => Some(Role::Toolkit),
         "ports" => Some(Role::Ports),
         "application" => Some(Role::Application),
-        "storage" => Some(Role::Adapter),
         "ui-egui" => Some(Role::Ui),
         "app" => Some(Role::App),
         "test-support" => Some(Role::TestSupport),
-        n if n.starts_with("db-") || n.starts_with("llm-") || n.starts_with("export-") => {
+        n if n.starts_with("db-")
+            || n.starts_with("storage-")
+            || n.starts_with("secrets-")
+            || n.starts_with("llm-")
+            || n.starts_with("export-") =>
+        {
             Some(Role::Adapter)
         }
         _ => None,
@@ -291,7 +295,7 @@ fn valid_graph() -> Vec<Package> {
         pkg("export-local", &[("ports", Normal), ("tokio", Normal)]),
         pkg("llm-ollama", &[("ports", Normal), ("reqwest", Normal)]),
         pkg(
-            "storage",
+            "storage-sqlite",
             &[("ports", Normal), ("rusqlite", Normal), ("keyring", Normal)],
         ),
         pkg(

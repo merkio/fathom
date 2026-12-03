@@ -15,7 +15,9 @@ use application::registry::{DriverRegistry, LlmRegistry};
 use application::usecases::{ExecuteOptions, ExportOptions, Ports, StorageConnections, UseCases};
 use domain::SecretRef;
 use secrecy::SecretString;
-use storage::{KeyringSecretStore, MemorySecretStore, SqliteStore};
+use secrets_keyring::KeyringSecretStore;
+use secrets_memory::MemorySecretStore;
+use storage_sqlite::SqliteStore;
 
 const KEYRING_SERVICE: &str = "fathom";
 
