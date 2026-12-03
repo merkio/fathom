@@ -3,7 +3,9 @@
 //! `handle`. The state lives here; behaviour is split by feature into the child modules.
 
 use std::collections::HashSet;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use web_time::Instant;
 
 use application::ports::HistoryEntry;
 use application::usecases::{AiSettings, CompleteSql, InlineSettings, ThemePreference, UiPrefs};

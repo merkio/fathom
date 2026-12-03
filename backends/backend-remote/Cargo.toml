@@ -1,0 +1,17 @@
+[package]
+name = "backend-remote"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+client-core = { path = "../../ui/client-core" }
+protocol = { path = "../protocol" }
+secrecy = "0.10"
+# One WebSocket client for native and browser (wasm) builds, so the same gateway serves a
+# desktop app talking to a server and the web front end.
+ewebsock = "0.8"

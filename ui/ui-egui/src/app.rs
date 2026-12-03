@@ -17,9 +17,17 @@ impl FathomApp {
     /// `connect` builds the client; it receives the function that wakes the UI up, which the
     /// backend calls after queuing an event.
     pub fn new(ctx: &egui::Context, connect: impl FnOnce(Notify) -> Client) -> Self {
-        theme::apply(ctx, ThemePreference::System);
         let repaint = ctx.clone();
-        let client = connect(std::sync::Arc::new(move || repaint.request_repaint()));
+        Self::from_client(
+            ctx,
+            connect(std::sync::Arc::new(move || repaint.request_repaint())),
+        )
+    }
+
+    /// For front ends that build the client themselves, for example after an asynchronous
+    /// handshake with a remote backend.
+    pub fn from_client(ctx: &egui::Context, client: Client) -> Self {
+        theme::apply(ctx, ThemePreference::System);
         Self {
             client,
             applied_theme: ThemePreference::System,
@@ -40,7 +48,9 @@ impl eframe::App for FathomApp {
     }
 }
 
-/// Opens the main window and blocks until it is closed.
+/// Opens the main window and blocks until it is closed. (Native only; the web front end hosts
+/// `FathomApp` itself.)
+#[cfg(not(target_arch = "wasm32"))]
 pub fn run(connect: impl FnOnce(Notify) -> Client + 'static) -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()

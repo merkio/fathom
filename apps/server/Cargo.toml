@@ -22,3 +22,10 @@ tokio = { version = "1", features = ["rt-multi-thread", "net", "signal"] }
 # Random access token when none is configured.
 uuid = { version = "1", features = ["v4"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+
+[dev-dependencies]
+application = { path = "../../core/application" }
+client-core = { path = "../../ui/client-core" }
+backend-remote = { path = "../../backends/backend-remote" }
+test-support = { path = "../../testing/test-support" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "net"] }

@@ -223,6 +223,15 @@ was added exactly this way). **Adding an LLM provider** is the same with `LlmPro
 cargo run -p server            # http://127.0.0.1:8787/#token=<printed once on stderr>
 ```
 
+To use it from a browser, build the web front end (WebAssembly) and let the server serve it:
+
+```sh
+(cd apps/web && trunk build --release)       # needs `trunk` and the wasm32-unknown-unknown target
+FATHOM_WEB_DIR=apps/web/dist cargo run -p server
+```
+
+Open the printed address; the page reads the token from `#token=` and connects back to the server.
+
 It listens on localhost only and refuses other addresses unless `FATHOM_SERVER_ALLOW_REMOTE=1`
 (the connection is plain text and carries database passwords: put TLS in front). Every front end
 must present the access token (`FATHOM_SERVER_TOKEN`, random by default), and browsers must come

@@ -14,6 +14,8 @@ application = { path = "../../core/application" }
 sql-tools = { path = "../../core/sql-tools" }
 secrecy = "0.10"
 serde = { version = "1", features = ["derive"] }
+# `Instant` that also works in a browser (std's panics on wasm32-unknown-unknown).
+web-time = "1"
 
 [dev-dependencies]
 test-support = { path = "../../testing/test-support" }
