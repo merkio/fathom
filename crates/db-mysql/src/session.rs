@@ -2,13 +2,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use application::ports::{DbError, DbSession, IntrospectScope};
-use application::sql::changes::{self, BuildOptions, ParamStyle};
 use async_trait::async_trait;
 use domain::{
     ApplyOutcome, DataType, QueryLanguage, QueryRequest, QueryResult, ResultColumn, SchemaTree,
     TableChanges, Value,
 };
 use futures::StreamExt;
+use sql_tools::changes::{self, BuildOptions, ParamStyle};
 use sqlx::mysql::MySqlConnection;
 use sqlx::{AssertSqlSafe, Column, Either, Executor, Row};
 use tokio::sync::Mutex;

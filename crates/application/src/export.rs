@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 use std::io::{self, Write};
+use std::sync::Arc;
 
 use domain::{Dialect, QueryResult, Value};
 
@@ -43,21 +44,63 @@ impl Default for SqlOptions<'_> {
     }
 }
 
+/// Turns a whole result into the bytes of one binary format. Implemented by adapters (for
+/// example `export-parquet`), so format libraries stay out of this crate.
+pub trait ResultEncoder: Send + Sync {
+    /// The format this encoder produces.
+    fn format(&self) -> ExportFormat;
+    fn encode(&self, result: &QueryResult) -> io::Result<Vec<u8>>;
+}
+
+/// The binary encoders registered at start-up. CSV, JSON and SQL are built in; a format that
+/// needs an encoder fails with `Unsupported` when none is registered.
+#[derive(Clone, Default)]
+pub struct Encoders(Vec<Arc<dyn ResultEncoder>>);
+
+impl Encoders {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn register(&mut self, encoder: Arc<dyn ResultEncoder>) {
+        self.0.retain(|e| e.format() != encoder.format());
+        self.0.push(encoder);
+    }
+
+    fn get(&self, format: ExportFormat) -> Option<&Arc<dyn ResultEncoder>> {
+        self.0.iter().find(|e| e.format() == format)
+    }
+}
+
+/// Text formats only (no encoders).
 pub fn write(result: &QueryResult, format: ExportFormat, out: &mut dyn Write) -> io::Result<()> {
-    write_with(result, format, &SqlOptions::default(), out)
+    write_with(
+        result,
+        format,
+        &SqlOptions::default(),
+        &Encoders::new(),
+        out,
+    )
 }
 
 pub fn write_with(
     result: &QueryResult,
     format: ExportFormat,
     sql: &SqlOptions<'_>,
+    encoders: &Encoders,
     out: &mut dyn Write,
 ) -> io::Result<()> {
     match format {
         ExportFormat::Csv => write_csv(result, out),
         ExportFormat::Json => write_json(result, out),
         ExportFormat::Sql => write_sql(result, sql, out),
-        ExportFormat::Parquet => out.write_all(&crate::export_parquet::render_parquet(result)?),
+        ExportFormat::Parquet => match encoders.get(format) {
+            Some(encoder) => out.write_all(&encoder.encode(result)?),
+            None => Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "this build has no Parquet encoder",
+            )),
+        },
     }
 }
 
@@ -66,9 +109,10 @@ pub fn render(
     result: &QueryResult,
     format: ExportFormat,
     sql: &SqlOptions<'_>,
+    encoders: &Encoders,
 ) -> io::Result<Vec<u8>> {
     let mut buffer = Vec::new();
-    write_with(result, format, sql, &mut buffer)?;
+    write_with(result, format, sql, encoders, &mut buffer)?;
     Ok(buffer)
 }
 
@@ -418,9 +462,16 @@ mod tests {
             ],
             ..QueryResult::empty()
         };
-        let text =
-            String::from_utf8(render(&result, ExportFormat::Sql, &SqlOptions::default()).unwrap())
-                .unwrap();
+        let text = String::from_utf8(
+            render(
+                &result,
+                ExportFormat::Sql,
+                &SqlOptions::default(),
+                &Encoders::new(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines.len(), 2);
         assert_eq!(
@@ -457,6 +508,7 @@ mod tests {
                     table: "customers",
                     dialect: &mysql_like,
                 },
+                &Encoders::new(),
             )
             .unwrap(),
         )

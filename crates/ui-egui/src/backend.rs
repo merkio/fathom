@@ -707,6 +707,7 @@ async fn run_export(sh: &Arc<Shared>, req: ExportRequest) -> Result<ExportDone, 
             table,
             dialect: &open.dialect,
         },
+        &uc.encoders,
     )
     .await
     .map_err(text)?;

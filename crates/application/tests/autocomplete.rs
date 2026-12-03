@@ -1,13 +1,11 @@
 //! Table-driven tests for local autocomplete. `|` marks the cursor in the SQL under test.
 #![allow(clippy::expect_used)] // test helpers
 
-use application::sql::{
-    CompletionRequest, Suggestion, SuggestionKind, SuggestionSource, changes_schema,
-};
 use application::usecases::CompleteSql;
 use domain::{
     Catalog, Column, DataType, Dialect, ForeignKey, Schema, SchemaTree, Table, TableKind,
 };
+use sql_tools::{CompletionRequest, Suggestion, SuggestionKind, SuggestionSource, changes_schema};
 
 fn pg() -> Dialect {
     Dialect {

@@ -5,12 +5,12 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use application::ports::HistoryEntry;
-use application::sql::{CompletionRequest, Suggestion, changes_schema};
 use application::usecases::{AiSettings, CompleteSql, InlineSettings, ThemePreference, UiPrefs};
 use domain::{
     ConnectionId, ConnectionProfile, Dialect, DriverKind, ModelId, ProviderId, QueryResult,
     SchemaTree,
 };
+use sql_tools::{CompletionRequest, Suggestion, changes_schema};
 
 use crate::ai::{AiMode, AiRun, AiRunState, AiState, Followup};
 use application::registry::DestinationInfo;
@@ -1515,8 +1515,8 @@ mod tests {
         let bad = Suggestion {
             range: 1..2, // inside the two-byte character
             text: "x".into(),
-            kind: application::sql::SuggestionKind::Keyword,
-            source: application::sql::SuggestionSource::Local,
+            kind: sql_tools::SuggestionKind::Keyword,
+            source: sql_tools::SuggestionSource::Local,
             detail: None,
         };
         assert_eq!(p.accept_suggestion(tab, &bad), None);
@@ -2211,8 +2211,8 @@ mod tests {
     // ---- LLM inline suggestions -------------------------------------------------------
 
     use application::llm::StatementKind;
-    use application::sql::{Suggestion, SuggestionKind, SuggestionSource};
     use application::usecases::{InlineCompletion, InlineSettings};
+    use sql_tools::{Suggestion, SuggestionKind, SuggestionSource};
 
     fn inline_on() -> InlineSettings {
         InlineSettings {

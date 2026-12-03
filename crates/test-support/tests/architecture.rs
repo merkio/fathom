@@ -32,6 +32,8 @@ struct Package {
 #[derive(Debug, PartialEq, Eq)]
 enum Role {
     Domain,
+    /// Pure, offline libraries that sit beside `application` and depend on `domain` only.
+    Toolkit,
     Application,
     Adapter,
     Ui,
@@ -42,6 +44,7 @@ enum Role {
 fn role_of(name: &str) -> Option<Role> {
     match name {
         "domain" => Some(Role::Domain),
+        "sql-tools" => Some(Role::Toolkit),
         "application" => Some(Role::Application),
         "storage" => Some(Role::Adapter),
         "ui-egui" => Some(Role::Ui),
@@ -65,8 +68,11 @@ const RUNTIME: &[&str] = &["tokio", "async-std"];
 fn allowed_workspace_deps(role: &Role) -> Option<&'static [&'static str]> {
     match role {
         Role::Domain => Some(&[]),
-        Role::Application => Some(&["domain"]),
-        Role::Adapter | Role::Ui | Role::TestSupport => Some(&["domain", "application"]),
+        Role::Toolkit => Some(&["domain"]),
+        Role::Application => Some(&["domain", "sql-tools"]),
+        Role::Adapter | Role::Ui | Role::TestSupport => {
+            Some(&["domain", "application", "sql-tools"])
+        }
         Role::App => None, // anything
     }
 }
@@ -75,7 +81,7 @@ fn allowed_workspace_deps(role: &Role) -> Option<&'static [&'static str]> {
 fn forbidden_external(role: &Role) -> Vec<&'static str> {
     let join = |parts: &[&[&'static str]]| parts.iter().flat_map(|p| p.iter().copied()).collect();
     match role {
-        Role::Domain => join(&[DB_AND_HTTP, UI, RUNTIME]),
+        Role::Domain | Role::Toolkit => join(&[DB_AND_HTTP, UI, RUNTIME]),
         Role::Application => join(&[DB_AND_HTTP, UI]),
         Role::Ui => join(&[DB_AND_HTTP]),
         Role::Adapter => join(&[UI]),

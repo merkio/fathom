@@ -6,8 +6,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use application::sql::changes::{EditableSource, editable_source};
 use domain::{QueryResult, RowChange, TableChanges, Value};
+use sql_tools::changes::{EditableSource, editable_source};
 
 use super::{Load, Presenter, Status, TabState};
 use crate::bridge::{Command, TabId};

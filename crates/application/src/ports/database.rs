@@ -6,6 +6,12 @@ use domain::{
 use secrecy::SecretString;
 use thiserror::Error;
 
+impl From<sql_tools::changes::ChangeError> for DbError {
+    fn from(e: sql_tools::changes::ChangeError) -> Self {
+        DbError::Query(e.0)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum DbError {
     #[error("connection failed: {0}")]
@@ -51,7 +57,7 @@ pub trait DbSession: Send + Sync {
     /// Cancels the statement currently running on this session, if any.
     async fn cancel(&self) -> Result<(), DbError>;
     /// Applies staged row edits. Every change is keyed by primary key and bound as a parameter
-    /// (build the statements with `sql::changes::build`). Databases with transactions apply the
+    /// (build the statements with `sql_tools::changes::build`). Databases with transactions apply the
     /// whole batch atomically and roll back on any failure; the rest stop at the first failure.
     /// The default says the database cannot do it.
     async fn apply_changes(&self, _changes: TableChanges) -> Result<ApplyOutcome, DbError> {

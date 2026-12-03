@@ -9,7 +9,7 @@ use std::time::Duration;
 use domain::{ConnectionId, Dialect, QueryRequest};
 
 use crate::error::UseCaseError;
-use crate::export::{ExportFormat, SqlOptions, render, write};
+use crate::export::{Encoders, ExportFormat, SqlOptions, render, write_with};
 use crate::ports::{DbSession, ExportDestination, ExportError};
 use crate::usecases::ExecuteQuery;
 
@@ -26,11 +26,21 @@ pub struct ExportSummary {
 
 pub struct ExportResult<'a> {
     execute: &'a ExecuteQuery,
+    encoders: Encoders,
 }
 
 impl<'a> ExportResult<'a> {
     pub fn new(execute: &'a ExecuteQuery) -> Self {
-        Self { execute }
+        Self {
+            execute,
+            encoders: Encoders::new(),
+        }
+    }
+
+    /// The binary encoders `run` may use (Parquet).
+    pub fn with_encoders(mut self, encoders: Encoders) -> Self {
+        self.encoders = encoders;
+        self
     }
 
     /// Runs the statement with the export row cap (same guard as any execution) and returns the
@@ -75,7 +85,8 @@ impl<'a> ExportResult<'a> {
         let result = self
             .fetch(connection, session, sql, dialect, read_only, max_rows)
             .await?;
-        write(&result, format, out).map_err(|e| UseCaseError::Io(e.to_string()))?;
+        write_with(&result, format, &SqlOptions::default(), &self.encoders, out)
+            .map_err(|e| UseCaseError::Io(e.to_string()))?;
         Ok(ExportSummary {
             rows: result.rows.len(),
             truncated: result.truncated,
@@ -99,9 +110,11 @@ pub async fn deliver(
     format: ExportFormat,
     result: &domain::QueryResult,
     sql: &SqlOptions<'_>,
+    encoders: &Encoders,
 ) -> Result<Delivered, UseCaseError> {
     let key = export_key(folder, name, format)?;
-    let data = render(result, format, sql).map_err(|e| UseCaseError::Io(e.to_string()))?;
+    let data =
+        render(result, format, sql, encoders).map_err(|e| UseCaseError::Io(e.to_string()))?;
     let bytes = data.len();
     let location = destination.put(&key, data).await?;
     Ok(Delivered { location, bytes })
@@ -257,6 +270,7 @@ mod deliver_tests {
             ExportFormat::Csv,
             &result(),
             &SqlOptions::default(),
+            &Encoders::new(),
         ))
     }
 

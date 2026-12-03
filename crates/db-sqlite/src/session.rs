@@ -2,13 +2,13 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use application::ports::{DbError, DbSession, IntrospectScope};
-use application::sql::changes::{self, BuildOptions, ParamStyle};
 use async_trait::async_trait;
 use domain::{
     ApplyOutcome, DataType, QueryLanguage, QueryRequest, QueryResult, ResultColumn, SchemaTree,
     TableChanges, Value,
 };
 use rusqlite::{Connection, InterruptHandle};
+use sql_tools::changes::{self, BuildOptions, ParamStyle};
 
 use crate::introspect;
 use crate::values::map_value;
