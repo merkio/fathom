@@ -6,7 +6,6 @@ use application::error::UseCaseError;
 use application::llm::StatementKind;
 use application::ports::{LlmError, SettingsRepository};
 use application::registry::LlmRegistry;
-use application::sql::{SuggestionKind, SuggestionSource};
 use application::usecases::{
     InlineCompletion, InlineRequest, InlineSettings, InlineSettingsStore, SuggestInline,
 };
@@ -15,6 +14,7 @@ use domain::{
 };
 use futures::StreamExt;
 use futures::executor::block_on;
+use sql_tools::{SuggestionKind, SuggestionSource};
 use test_support::{FakeLlm, InMemorySettings};
 
 fn schema() -> SchemaTree {

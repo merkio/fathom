@@ -3,7 +3,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use application::ports::{DbError, DbSession, IntrospectScope};
-use application::sql::changes::{self, BuildOptions, ParamStyle};
 use async_trait::async_trait;
 use clickhouse::Client;
 use domain::{
@@ -11,6 +10,7 @@ use domain::{
     TableChanges, Value,
 };
 use serde_json::Value as Json;
+use sql_tools::changes::{self, BuildOptions, ParamStyle};
 
 use crate::error::map_error;
 use crate::introspect;

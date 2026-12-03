@@ -18,7 +18,7 @@ use crate::llm::{
 };
 use crate::ports::{LlmChunk, LlmError, LlmRequest, SettingsRepository, StorageError};
 use crate::registry::LlmRegistry;
-use crate::sql::{Suggestion, SuggestionKind, SuggestionSource};
+use sql_tools::{Suggestion, SuggestionKind, SuggestionSource};
 
 const ENABLED_KEY: &str = "ai.inline.enabled";
 const PROVIDER_KEY: &str = "ai.inline.provider";

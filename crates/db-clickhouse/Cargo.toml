@@ -15,6 +15,7 @@ integration = []
 [dependencies]
 domain = { path = "../domain" }
 application = { path = "../application" }
+sql-tools = { path = "../sql-tools" }
 async-trait = "0.1"
 secrecy = "0.10"
 serde_json = "1"

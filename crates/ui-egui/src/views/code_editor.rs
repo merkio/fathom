@@ -3,13 +3,13 @@
 //! All decisions (what to suggest, when the popup shows, what accepting does) live in the
 //! presenter and `application`; this file only draws and translates keys.
 
-use application::sql::{Suggestion, SuggestionKind, SyntaxClass, highlight};
 use domain::Dialect;
 use eframe::egui::{
     self, Color32, FontId, Id, Key, Modifiers, Order, TextFormat,
     text::{CCursor, CCursorRange, LayoutJob},
     text_edit::TextEditState,
 };
+use sql_tools::{Suggestion, SuggestionKind, SyntaxClass, highlight};
 use std::time::Instant;
 
 use crate::bridge::TabId;

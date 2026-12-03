@@ -22,6 +22,7 @@ db-sqlite = { path = "../db-sqlite" }
 db-clickhouse = { path = "../db-clickhouse" }
 export-local = { path = "../export-local" }
 export-s3 = { path = "../export-s3" }
+export-parquet = { path = "../export-parquet" }
 llm-anthropic = { path = "../llm-anthropic" }
 llm-ollama = { path = "../llm-ollama" }
 llm-openai = { path = "../llm-openai" }

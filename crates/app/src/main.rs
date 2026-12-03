@@ -112,6 +112,13 @@ fn export_factories() -> Vec<Box<dyn DestinationFactory>> {
     ]
 }
 
+/// Binary export encoders: one line each.
+fn export_encoders() -> application::export::Encoders {
+    let mut encoders = application::export::Encoders::new();
+    encoders.register(Arc::new(export_parquet::ParquetEncoder));
+    encoders
+}
+
 /// Reads `fathom.toml` (or the file named by `FATHOM_CONFIG`). A missing file is normal; a broken
 /// one is reported and ignored, so the application always starts.
 fn load_config(data: &std::path::Path) -> config::Config {
@@ -189,6 +196,7 @@ fn main() -> anyhow::Result<()> {
             .max_export_rows
             .unwrap_or(application::usecases::DEFAULT_MAX_EXPORT_ROWS),
     })
+    .with_encoders(export_encoders())
     .with_destinations(storage);
 
     let keymap = ui_egui::Keymap::with_overrides(&config.keys);

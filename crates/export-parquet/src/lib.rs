@@ -8,6 +8,7 @@
 use std::io;
 use std::sync::Arc;
 
+use application::export::{ExportFormat, ResultEncoder};
 use domain::{QueryResult, Value};
 use parquet::basic::{Compression, ConvertedType, Repetition, Type as PhysicalType};
 use parquet::data_type::ByteArray;
@@ -57,6 +58,20 @@ fn text_of(v: &Value) -> String {
 }
 
 /// The whole file in memory (exports are capped, so this is bounded).
+/// The Parquet `ResultEncoder`; register it with `Encoders::register`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ParquetEncoder;
+
+impl ResultEncoder for ParquetEncoder {
+    fn format(&self) -> ExportFormat {
+        ExportFormat::Parquet
+    }
+
+    fn encode(&self, result: &QueryResult) -> io::Result<Vec<u8>> {
+        render_parquet(result)
+    }
+}
+
 pub fn render_parquet(result: &QueryResult) -> io::Result<Vec<u8>> {
     let kinds: Vec<Kind> = (0..result.columns.len())
         .map(|c| column_kind(result, c))
@@ -325,13 +340,20 @@ mod tests {
     #[test]
     fn export_format_writes_parquet_through_the_common_path() {
         let r = result(&["id"], vec![vec![Value::Int(1)]]);
-        let bytes = crate::export::render(
-            &r,
-            crate::export::ExportFormat::Parquet,
-            &Default::default(),
-        )
-        .expect("render");
+        let mut encoders = application::export::Encoders::new();
+        encoders.register(std::sync::Arc::new(ParquetEncoder));
+        let bytes =
+            application::export::render(&r, ExportFormat::Parquet, &Default::default(), &encoders)
+                .expect("render");
         assert_eq!(&bytes[..4], b"PAR1", "Parquet magic number");
-        assert_eq!(crate::export::ExportFormat::Parquet.extension(), "parquet");
+        assert_eq!(ExportFormat::Parquet.extension(), "parquet");
+
+        let missing = application::export::render(
+            &r,
+            ExportFormat::Parquet,
+            &Default::default(),
+            &application::export::Encoders::new(),
+        );
+        assert_eq!(missing.unwrap_err().kind(), io::ErrorKind::Unsupported);
     }
 }

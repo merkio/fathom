@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use domain::{DriverKind, ProviderId};
 
+use crate::export::Encoders;
 use crate::ports::{
     Clock, ConnectionRepository, QueryHistoryRepository, SavedQueryRepository, SecretStore,
     SettingsRepository,
@@ -63,6 +64,8 @@ pub struct UseCases {
     pub list_models: ListModels,
     pub suggest_inline: SuggestInline,
     pub export: ExportOptions,
+    /// Binary export encoders (Parquet), registered by the composition root.
+    pub encoders: Encoders,
     /// The export destinations the user configured.
     pub destinations: Arc<StorageConnections>,
     pub ui_prefs: UiPrefsStore,
@@ -98,6 +101,7 @@ impl UseCases {
             assistant: Assistant::new(providers.clone(), SCHEMA_TOKEN_BUDGET),
             suggest_inline: SuggestInline::new(providers.clone(), settings.clone()),
             export: ExportOptions::default(),
+            encoders: Encoders::new(),
             destinations: Arc::new(StorageConnections::new(
                 settings.clone(),
                 secrets.clone(),
@@ -124,6 +128,12 @@ impl UseCases {
     /// Sets the export row cap.
     pub fn with_export(mut self, export: ExportOptions) -> Self {
         self.export = export;
+        self
+    }
+
+    /// Sets the binary export encoders.
+    pub fn with_encoders(mut self, encoders: Encoders) -> Self {
+        self.encoders = encoders;
         self
     }
 

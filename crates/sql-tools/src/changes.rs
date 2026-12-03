@@ -9,7 +9,10 @@ use sqlparser::ast::{Expr, GroupByExpr, SelectItem, SetExpr, Statement, TableFac
 use sqlparser::dialect::GenericDialect;
 use sqlparser::parser::Parser;
 
-use crate::ports::DbError;
+/// Why a set of edits could not be turned into statements.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct ChangeError(pub String);
 
 /// How a driver writes its parameter placeholders.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,11 +45,11 @@ pub struct StatementPlan {
     pub one_row: bool,
 }
 
-fn fail(message: impl Into<String>) -> DbError {
-    DbError::Query(message.into())
+fn fail(message: impl Into<String>) -> ChangeError {
+    ChangeError(message.into())
 }
 
-fn text_of(v: &Value) -> Result<String, DbError> {
+fn text_of(v: &Value) -> Result<String, ChangeError> {
     Ok(match v {
         Value::Int(i) => i.to_string(),
         Value::Float(f) => f.to_string(),
@@ -69,7 +72,7 @@ impl Params<'_> {
         value: &Value,
         column: &str,
         changes: &TableChanges,
-    ) -> Result<String, DbError> {
+    ) -> Result<String, ChangeError> {
         if value.is_null() {
             return Ok("NULL".into());
         }
@@ -99,7 +102,7 @@ fn where_clause(
     key: &[(String, Value)],
     params: &mut Params<'_>,
     changes: &TableChanges,
-) -> Result<String, DbError> {
+) -> Result<String, ChangeError> {
     if key.is_empty() {
         return Err(fail("a row without a primary key cannot be changed"));
     }
@@ -121,7 +124,7 @@ fn where_clause(
 pub fn build(
     opts: BuildOptions<'_>,
     changes: &TableChanges,
-) -> Result<Vec<StatementPlan>, DbError> {
+) -> Result<Vec<StatementPlan>, ChangeError> {
     let d = opts.dialect;
     let table = match &changes.schema {
         Some(schema) => format!(

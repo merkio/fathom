@@ -226,6 +226,7 @@ dependencies = [
  "directories",
  "domain",
  "export-local",
+ "export-parquet",
  "export-s3",
  "futures",
  "llm-anthropic",
@@ -259,10 +260,10 @@ dependencies = [
  "domain",
  "futures",
  "insta",
- "parquet",
  "secrecy",
  "serde",
  "serde_json",
+ "sql-tools",
  "sqlparser",
  "test-support",
  "thiserror 2.0.21",
@@ -1832,6 +1833,7 @@ dependencies = [
  "domain",
  "secrecy",
  "serde_json",
+ "sql-tools",
  "test-support",
  "tokio",
 ]
@@ -1845,6 +1847,7 @@ dependencies = [
  "domain",
  "futures",
  "secrecy",
+ "sql-tools",
  "sqlx",
  "test-support",
  "testcontainers-modules",
@@ -1860,6 +1863,7 @@ dependencies = [
  "domain",
  "futures",
  "secrecy",
+ "sql-tools",
  "sqlx",
  "test-support",
  "testcontainers-modules",
@@ -1875,6 +1879,7 @@ dependencies = [
  "domain",
  "rusqlite",
  "secrecy",
+ "sql-tools",
  "tempfile",
  "test-support",
  "tokio",
@@ -2375,6 +2380,16 @@ dependencies = [
  "tempfile",
  "test-support",
  "tokio",
+]
+
+[[package]]
+name = "export-parquet"
+version = "0.1.0"
+dependencies = [
+ "application",
+ "bytes",
+ "domain",
+ "parquet",
 ]
 
 [[package]]
@@ -5971,6 +5986,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "sql-tools"
+version = "0.1.0"
+dependencies = [
+ "domain",
+ "sqlparser",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "sqlite-wasm-rs"
 version = "0.6.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6866,6 +6890,7 @@ dependencies = [
  "egui_extras",
  "futures",
  "secrecy",
+ "sql-tools",
  "tempfile",
  "test-support",
  "tokio",
