@@ -49,7 +49,8 @@ fathom/
 │   ├── export/                 # export-local, export-s3, export-parquet
 │   ├── storage/                # storage-sqlite (repositories)
 │   └── secrets/                # secrets-keyring, secrets-memory
-├── ui/                         # ui-egui (more frontends later)
+├── ui/                         # client-core (presenter, messages, Gateway) + ui-egui (more frontends later)
+├── backends/                   # backend-local (use cases in-process, implements Gateway)
 ├── apps/                       # app: composition root / DI, config, logging
 └── testing/                    # test-support: contract suites, fakes
 ```
@@ -58,7 +59,8 @@ fathom/
 - `domain`: depends only on `serde`, `thiserror`, `uuid`. No `tokio`, `sqlx`, `reqwest`, `egui`.
 - `application`: depends on `domain`, `async-trait`, `futures`, `sqlparser`. No concrete drivers or UI.
 - Adapters: depend on `application` (for the ports) and `domain`. They never depend on each other.
-- `ui-egui`: depends on `application` and `domain` only. It never imports `sqlx`, `reqwest` or any adapter.
+- `client-core`: depends on `application` and `domain`; no UI framework, no async runtime.
+- `ui-egui`: depends on `client-core`, `application` and `domain`. It never imports `sqlx`, `reqwest` or any adapter.
 - `app`: the only crate that depends on everything.
 
 ### Domain (crates/domain)

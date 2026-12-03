@@ -19,9 +19,9 @@ mod storage;
 use application::usecases::ThemePreference;
 use eframe::egui::{self, Frame, Margin, Panel, RichText, Stroke};
 
-use crate::keymap::Action;
-use crate::presenter::{Presenter, RightPanel, Status};
 use crate::theme;
+use client_core::keymap::Action;
+use client_core::presenter::{Presenter, RightPanel, Status};
 
 pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
     shortcuts(ui, p);
@@ -81,7 +81,7 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
 /// Window-wide shortcuts. The palette owns the keyboard while it is open.
 fn shortcuts(ui: &egui::Ui, p: &mut Presenter) {
     let keymap = p.keymap.clone();
-    p.fired = ui.input_mut(|i| keymap.poll(i));
+    p.fired = ui.input_mut(|i| crate::keys::poll(&keymap, i));
     if p.fired(Action::CommandPalette) {
         if p.palette.is_some() {
             p.close_palette();

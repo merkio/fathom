@@ -1,0 +1,18 @@
+[package]
+name = "client-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+domain = { path = "../../core/domain" }
+application = { path = "../../core/application" }
+sql-tools = { path = "../../core/sql-tools" }
+secrecy = "0.10"
+
+[dev-dependencies]
+test-support = { path = "../../testing/test-support" }

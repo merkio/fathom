@@ -2,8 +2,8 @@ use eframe::egui::{self, Frame, Margin, RichText, Stroke};
 
 use domain::ConnectionId;
 
-use crate::presenter::{InstanceTab, Presenter};
 use crate::theme;
+use client_core::presenter::{InstanceTab, Presenter};
 
 /// The "Database instances" dialog. Draws nothing while closed.
 pub fn show(ctx: &egui::Context, p: &mut Presenter) {
@@ -226,7 +226,7 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
 fn databases_tab(
     ui: &mut egui::Ui,
     p: &Presenter,
-    state: &crate::presenter::InstancesState,
+    state: &client_core::presenter::InstancesState,
     pal: &theme::Palette,
     search: &mut String,
     toggled: &mut Option<String>,

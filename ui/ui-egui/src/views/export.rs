@@ -1,8 +1,8 @@
 use application::export::ExportFormat;
 use eframe::egui::{self, Frame, Margin, RichText, Stroke};
 
-use crate::presenter::Presenter;
 use crate::theme;
+use client_core::presenter::Presenter;
 
 /// A readable name for an adapter kind.
 pub fn kind_label(kind: &str) -> String {

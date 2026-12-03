@@ -12,9 +12,9 @@ use eframe::egui::{
 use sql_tools::{Suggestion, SuggestionKind, SyntaxClass, highlight};
 use std::time::Instant;
 
-use crate::bridge::TabId;
-use crate::keymap::Action;
-use crate::presenter::Presenter;
+use client_core::bridge::TabId;
+use client_core::keymap::Action;
+use client_core::presenter::Presenter;
 
 const POPUP_MAX_HEIGHT: f32 = 220.0;
 

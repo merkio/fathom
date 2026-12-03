@@ -1,9 +1,9 @@
 use eframe::egui::{self, Frame, Margin, RichText, Sense, Stroke};
 use egui_extras::{Column, TableBuilder};
 
-use crate::keymap::Action;
-use crate::presenter::{NULL_TEXT, Presenter, ReviewKind, TabState};
 use crate::theme;
+use client_core::keymap::Action;
+use client_core::presenter::{NULL_TEXT, Presenter, ReviewKind, TabState};
 
 const ROW_HEIGHT: f32 = 30.0;
 
@@ -290,7 +290,7 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
         let (copy, delete) = ui.input(|i| {
             (
                 i.events.iter().any(|e| matches!(e, egui::Event::Copy)),
-                keymap.pressed(i, Action::StageDeletion),
+                crate::keys::pressed(&keymap, i, Action::StageDeletion),
             )
         });
         if copy {

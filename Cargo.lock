@@ -219,6 +219,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "application",
+ "backend-local",
+ "client-core",
  "db-clickhouse",
  "db-mysql",
  "db-postgres",
@@ -1078,6 +1080,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "backend-local"
+version = "0.1.0"
+dependencies = [
+ "application",
+ "async-trait",
+ "client-core",
+ "domain",
+ "futures",
+ "secrecy",
+ "tempfile",
+ "test-support",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "base64"
 version = "0.22.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1529,6 +1548,17 @@ checksum = "d7ddab58fabf3bdde7b6fa401f72b9abc7566ff015264c89aaaa71cf1d173d06"
 dependencies = [
  "bytes",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "client-core"
+version = "0.1.0"
+dependencies = [
+ "application",
+ "domain",
+ "secrecy",
+ "sql-tools",
+ "test-support",
 ]
 
 [[package]]
@@ -6954,18 +6984,11 @@ name = "ui-egui"
 version = "0.1.0"
 dependencies = [
  "application",
- "async-trait",
+ "client-core",
  "domain",
  "eframe",
  "egui_extras",
- "futures",
- "secrecy",
  "sql-tools",
- "tempfile",
- "test-support",
- "tokio",
- "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]

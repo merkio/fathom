@@ -5,10 +5,10 @@ use eframe::egui::{self, Frame, Margin, Panel, RichText, Sense};
 
 use domain::ConnectionId;
 
-use crate::bridge::SessionId;
-use crate::keymap::Action;
-use crate::presenter::{Load, Presenter};
 use crate::theme;
+use client_core::bridge::SessionId;
+use client_core::keymap::Action;
+use client_core::presenter::{Load, Presenter};
 
 use super::saved;
 

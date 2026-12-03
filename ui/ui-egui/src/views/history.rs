@@ -2,7 +2,7 @@ use std::time::UNIX_EPOCH;
 
 use eframe::egui;
 
-use crate::presenter::Presenter;
+use client_core::presenter::Presenter;
 
 pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
     let mut chosen = None;

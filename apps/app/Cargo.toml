@@ -29,6 +29,8 @@ llm-anthropic = { path = "../../integrations/llm/llm-anthropic" }
 llm-ollama = { path = "../../integrations/llm/llm-ollama" }
 llm-openai = { path = "../../integrations/llm/llm-openai" }
 ui-egui = { path = "../../ui/ui-egui" }
+client-core = { path = "../../ui/client-core" }
+backend-local = { path = "../../backends/backend-local" }
 anyhow = "1"
 directories = "6"
 futures = "0.3"

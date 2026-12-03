@@ -11,16 +11,8 @@ workspace = true
 [dependencies]
 domain = { path = "../../core/domain" }
 application = { path = "../../core/application" }
+client-core = { path = "../client-core" }
 sql-tools = { path = "../../core/sql-tools" }
-secrecy = "0.10"
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros"] }
-futures = "0.3"
-tracing = "0.1"
 eframe = "0.37"
 egui_extras = "0.37"
 
-[dev-dependencies]
-test-support = { path = "../../testing/test-support" }
-async-trait = "0.1"
-tempfile = "3"
-tracing-subscriber = "0.3"

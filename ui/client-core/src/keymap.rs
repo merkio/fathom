@@ -15,7 +15,170 @@
 
 use std::collections::BTreeMap;
 
-use eframe::egui::{InputState, Key, KeyboardShortcut, ModifierNames, Modifiers};
+/// A key, named the way the `[keys]` table spells it. Which keys exist is deliberately small and
+/// framework-neutral; each UI frontend maps these names to its own key type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Key(&'static str);
+
+/// Canonical name, then accepted spellings (compared case-insensitively).
+const KEYS: &[(&str, &[&str])] = &[
+    ("Enter", &["return"]),
+    ("Space", &[" "]),
+    ("Escape", &["esc"]),
+    ("Tab", &[]),
+    ("Backspace", &[]),
+    ("Delete", &["del"]),
+    ("Insert", &["ins"]),
+    ("Home", &[]),
+    ("End", &[]),
+    ("PageUp", &["pgup"]),
+    ("PageDown", &["pgdn"]),
+    ("Up", &["arrowup"]),
+    ("Down", &["arrowdown"]),
+    ("Left", &["arrowleft"]),
+    ("Right", &["arrowright"]),
+    ("Comma", &[","]),
+    ("Period", &["."]),
+    ("Minus", &["-"]),
+    ("Plus", &["+"]),
+    ("Equals", &["="]),
+    ("Slash", &["/"]),
+    ("Backslash", &["\\"]),
+    ("Semicolon", &[";"]),
+    ("OpenBracket", &["["]),
+    ("CloseBracket", &["]"]),
+    ("Backtick", &["`"]),
+    ("A", &[]),
+    ("B", &[]),
+    ("C", &[]),
+    ("D", &[]),
+    ("E", &[]),
+    ("F", &[]),
+    ("G", &[]),
+    ("H", &[]),
+    ("I", &[]),
+    ("J", &[]),
+    ("K", &[]),
+    ("L", &[]),
+    ("M", &[]),
+    ("N", &[]),
+    ("O", &[]),
+    ("P", &[]),
+    ("Q", &[]),
+    ("R", &[]),
+    ("S", &[]),
+    ("T", &[]),
+    ("U", &[]),
+    ("V", &[]),
+    ("W", &[]),
+    ("X", &[]),
+    ("Y", &[]),
+    ("Z", &[]),
+    ("0", &["num0"]),
+    ("1", &["num1"]),
+    ("2", &["num2"]),
+    ("3", &["num3"]),
+    ("4", &["num4"]),
+    ("5", &["num5"]),
+    ("6", &["num6"]),
+    ("7", &["num7"]),
+    ("8", &["num8"]),
+    ("9", &["num9"]),
+    ("F1", &[]),
+    ("F2", &[]),
+    ("F3", &[]),
+    ("F4", &[]),
+    ("F5", &[]),
+    ("F6", &[]),
+    ("F7", &[]),
+    ("F8", &[]),
+    ("F9", &[]),
+    ("F10", &[]),
+    ("F11", &[]),
+    ("F12", &[]),
+];
+
+impl Key {
+    pub const ENTER: Key = Key("Enter");
+    pub const SPACE: Key = Key("Space");
+    pub const DELETE: Key = Key("Delete");
+    pub const BACKSPACE: Key = Key("Backspace");
+    pub const E: Key = Key("E");
+    pub const F: Key = Key("F");
+    pub const H: Key = Key("H");
+    pub const I: Key = Key("I");
+    pub const K: Key = Key("K");
+    pub const L: Key = Key("L");
+    pub const S: Key = Key("S");
+    pub const NUM1: Key = Key("1");
+    pub const NUM2: Key = Key("2");
+
+    /// The canonical name: what is shown, and what frontends map from.
+    pub fn name(self) -> &'static str {
+        self.0
+    }
+
+    /// Reads a key name, ignoring case and accepting the common aliases.
+    pub fn parse(text: &str) -> Option<Key> {
+        KEYS.iter()
+            .find(|(name, aliases)| {
+                name.eq_ignore_ascii_case(text)
+                    || aliases.iter().any(|a| a.eq_ignore_ascii_case(text))
+            })
+            .map(|(name, _)| Key(name))
+    }
+
+    fn is_function_key(self) -> bool {
+        self.0.len() >= 2
+            && self.0.starts_with('F')
+            && self.0[1..].bytes().all(|b| b.is_ascii_digit())
+    }
+}
+
+/// A key with modifiers. `command` is the platform's command key: Control on Windows and Linux,
+/// Command on macOS.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Shortcut {
+    pub command: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub key: Key,
+}
+
+impl Shortcut {
+    pub const fn bare(key: Key) -> Self {
+        Self {
+            command: false,
+            alt: false,
+            shift: false,
+            key,
+        }
+    }
+
+    pub const fn command(key: Key) -> Self {
+        Self {
+            command: true,
+            ..Self::bare(key)
+        }
+    }
+
+    pub const fn command_shift(key: Key) -> Self {
+        Self {
+            command: true,
+            shift: true,
+            ..Self::bare(key)
+        }
+    }
+
+    /// How many modifiers it needs; the more, the more specific.
+    pub fn modifier_count(&self) -> u8 {
+        u8::from(self.command) + u8::from(self.alt) + u8::from(self.shift)
+    }
+
+    fn has_modifier_or_function_key(&self) -> bool {
+        self.modifier_count() > 0 || self.key.is_function_key()
+    }
+}
 
 /// Everything the keyboard can trigger. The id is the name used in `fathom.toml`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -89,7 +252,7 @@ impl Action {
     }
 
     /// Bare keys are fine here: they only act where no text is being typed.
-    fn allows_bare_key(self) -> bool {
+    pub fn allows_bare_key(self) -> bool {
         self == Action::StageDeletion
     }
 
@@ -97,27 +260,25 @@ impl Action {
         Action::ALL.into_iter().find(|a| a.id() == id)
     }
 
-    fn defaults(self) -> Vec<KeyboardShortcut> {
-        let cmd = Modifiers::COMMAND;
-        let shift = Modifiers::SHIFT;
-        let s = KeyboardShortcut::new;
+    fn defaults(self) -> Vec<Shortcut> {
+        let cmd = Shortcut::command;
+        let cmd_shift = Shortcut::command_shift;
         match self {
-            Action::RunQuery => vec![s(cmd, Key::Enter)],
-            Action::ReviewChanges => vec![s(cmd | shift, Key::Enter)],
-            Action::SaveQuery => vec![s(cmd, Key::S)],
-            Action::CommandPalette => vec![s(cmd, Key::K)],
-            Action::ExportData => vec![s(cmd | shift, Key::E)],
-            Action::FocusMode => vec![s(cmd | shift, Key::F)],
-            Action::ToggleExplorer => vec![s(cmd, Key::Num1)],
-            Action::ToggleResults => vec![s(cmd, Key::Num2)],
-            Action::ToggleSidePanel => vec![s(cmd, Key::H)],
-            Action::ResetLayout => vec![s(cmd | shift, Key::L)],
-            Action::AskAi => vec![s(cmd, Key::I)],
-            Action::Autocomplete => vec![s(cmd, Key::Space)],
-            Action::StageDeletion => vec![
-                s(Modifiers::NONE, Key::Delete),
-                s(Modifiers::NONE, Key::Backspace),
-            ],
+            Action::RunQuery => vec![cmd(Key::ENTER)],
+            Action::ReviewChanges => vec![cmd_shift(Key::ENTER)],
+            Action::SaveQuery => vec![cmd(Key::S)],
+            Action::CommandPalette => vec![cmd(Key::K)],
+            Action::ExportData => vec![cmd_shift(Key::E)],
+            Action::FocusMode => vec![cmd_shift(Key::F)],
+            Action::ToggleExplorer => vec![cmd(Key::NUM1)],
+            Action::ToggleResults => vec![cmd(Key::NUM2)],
+            Action::ToggleSidePanel => vec![cmd(Key::H)],
+            Action::ResetLayout => vec![cmd_shift(Key::L)],
+            Action::AskAi => vec![cmd(Key::I)],
+            Action::Autocomplete => vec![cmd(Key::SPACE)],
+            Action::StageDeletion => {
+                vec![Shortcut::bare(Key::DELETE), Shortcut::bare(Key::BACKSPACE)]
+            }
         }
     }
 }
@@ -125,7 +286,7 @@ impl Action {
 /// The bindings in force, plus anything wrong with the user's `[keys]` table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Keymap {
-    bindings: BTreeMap<Action, Vec<KeyboardShortcut>>,
+    bindings: BTreeMap<Action, Vec<Shortcut>>,
     problems: Vec<String>,
 }
 
@@ -138,55 +299,27 @@ impl Default for Keymap {
     }
 }
 
-fn modifier_count(m: Modifiers) -> u8 {
-    u8::from(m.alt)
-        + u8::from(m.shift)
-        + u8::from(m.command)
-        + u8::from(m.ctrl)
-        + u8::from(m.mac_cmd)
-}
-
 /// Parses `"Ctrl+Shift+E"`, `"F2"`, `"Alt+Enter"`.
-pub fn parse_shortcut(text: &str) -> Result<KeyboardShortcut, String> {
-    let mut modifiers = Modifiers::NONE;
+pub fn parse_shortcut(text: &str) -> Result<Shortcut, String> {
+    let mut shortcut = Shortcut::bare(Key::ENTER);
     let mut key: Option<Key> = None;
     for part in text.split('+').map(str::trim) {
         // A trailing "+" (as in "Ctrl++") splits into empty parts: that is the Plus key.
         let part = if part.is_empty() { "+" } else { part };
         match part.to_lowercase().as_str() {
-            "ctrl" | "control" | "cmd" | "command" | "mod" => modifiers.command = true,
-            "alt" | "option" | "opt" => modifiers.alt = true,
-            "shift" => modifiers.shift = true,
+            "ctrl" | "control" | "cmd" | "command" | "mod" => shortcut.command = true,
+            "alt" | "option" | "opt" => shortcut.alt = true,
+            "shift" => shortcut.shift = true,
             _ => {
                 if key.is_some() {
                     return Err(format!("`{text}` has more than one key"));
                 }
-                key = Some(parse_key(part).ok_or_else(|| format!("unknown key `{part}`"))?);
+                key = Some(Key::parse(part).ok_or_else(|| format!("unknown key `{part}`"))?);
             }
         }
     }
-    let key = key.ok_or_else(|| format!("`{text}` has no key"))?;
-    Ok(KeyboardShortcut::new(modifiers, key))
-}
-
-fn parse_key(name: &str) -> Option<Key> {
-    if let Some(k) = Key::from_name(name) {
-        return Some(k);
-    }
-    // "enter" → "Enter", "f5" → "F5", "pageup" → "PageUp".
-    let mut chars = name.chars();
-    let capitalised: String = chars
-        .next()?
-        .to_uppercase()
-        .chain(chars.flat_map(char::to_lowercase))
-        .collect();
-    if let Some(k) = Key::from_name(&capitalised) {
-        return Some(k);
-    }
-    Key::ALL
-        .iter()
-        .copied()
-        .find(|k| k.name().eq_ignore_ascii_case(name))
+    shortcut.key = key.ok_or_else(|| format!("`{text}` has no key"))?;
+    Ok(shortcut)
 }
 
 impl Keymap {
@@ -209,7 +342,7 @@ impl Keymap {
                     continue;
                 }
                 match parse_shortcut(text) {
-                    Ok(s) if !action.allows_bare_key() && !has_modifier_or_function_key(&s) => {
+                    Ok(s) if !action.allows_bare_key() && !s.has_modifier_or_function_key() => {
                         map.problems.push(format!(
                             "keys.{id}: `{text}` needs Ctrl, Alt or Cmd (a bare key would stop you typing)."
                         ));
@@ -248,16 +381,23 @@ impl Keymap {
         }
     }
 
+    /// Every binding with its action, in action order.
+    pub fn all_bindings(&self) -> impl Iterator<Item = (Action, Shortcut)> + '_ {
+        self.bindings
+            .iter()
+            .flat_map(|(a, list)| list.iter().map(|s| (*a, *s)))
+    }
+
     pub fn problems(&self) -> &[String] {
         &self.problems
     }
 
-    pub fn bindings(&self, action: Action) -> &[KeyboardShortcut] {
+    pub fn bindings(&self, action: Action) -> &[Shortcut] {
         self.bindings.get(&action).map_or(&[], Vec::as_slice)
     }
 
     /// The default bindings, for the shortcuts list.
-    pub fn defaults(action: Action) -> Vec<KeyboardShortcut> {
+    pub fn defaults(action: Action) -> Vec<Shortcut> {
         action.defaults()
     }
 
@@ -265,57 +405,34 @@ impl Keymap {
     pub fn hint(&self, action: Action) -> Option<String> {
         self.bindings(action).first().map(format_shortcut)
     }
+}
 
-    /// Consumes every shortcut pressed this frame and returns the actions they trigger. More
-    /// specific combinations are tried first, because egui lets `Ctrl+Enter` match a press of
-    /// `Ctrl+Shift+Enter` too. Actions that act on a bare key are not consumed here (see
-    /// [`Keymap::pressed`]).
-    pub fn poll(&self, input: &mut InputState) -> Vec<Action> {
-        let mut all: Vec<(Action, KeyboardShortcut)> = self
-            .bindings
-            .iter()
-            .filter(|(a, _)| !a.allows_bare_key())
-            .flat_map(|(a, list)| list.iter().map(|s| (*a, *s)))
-            .collect();
-        all.sort_by_key(|(_, s)| std::cmp::Reverse(modifier_count(s.modifiers)));
-        let mut fired = Vec::new();
-        for (action, shortcut) in all {
-            if input.consume_shortcut(&shortcut) && !fired.contains(&action) {
-                fired.push(action);
-            }
+/// The shortcut as text: "Ctrl+Shift+E" (on macOS "Shift+Cmd+E").
+pub fn format_shortcut(s: &Shortcut) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    if cfg!(target_os = "macos") {
+        if s.shift {
+            parts.push("Shift");
         }
-        fired
+        if s.alt {
+            parts.push("Option");
+        }
+        if s.command {
+            parts.push("Cmd");
+        }
+    } else {
+        if s.command {
+            parts.push("Ctrl");
+        }
+        if s.alt {
+            parts.push("Alt");
+        }
+        if s.shift {
+            parts.push("Shift");
+        }
     }
-
-    /// Whether a bare-key action was pressed this frame (without consuming the key).
-    pub fn pressed(&self, input: &InputState, action: Action) -> bool {
-        self.bindings(action)
-            .iter()
-            .any(|s| input.key_pressed(s.logical_key) && input.modifiers.matches_exact(s.modifiers))
-    }
-}
-
-fn has_modifier_or_function_key(s: &KeyboardShortcut) -> bool {
-    s.modifiers != Modifiers::NONE
-        || matches!(
-            s.logical_key,
-            Key::F1
-                | Key::F2
-                | Key::F3
-                | Key::F4
-                | Key::F5
-                | Key::F6
-                | Key::F7
-                | Key::F8
-                | Key::F9
-                | Key::F10
-                | Key::F11
-                | Key::F12
-        )
-}
-
-pub fn format_shortcut(s: &KeyboardShortcut) -> String {
-    s.format(&ModifierNames::NAMES, cfg!(target_os = "macos"))
+    parts.push(s.key.name());
+    parts.join("+")
 }
 
 #[cfg(test)]
@@ -332,19 +449,10 @@ mod tests {
     #[test]
     fn parses_combinations_case_insensitively() {
         let s = parse_shortcut("ctrl+shift+e").expect("valid");
-        assert_eq!(
-            s,
-            KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::E)
-        );
-        assert_eq!(parse_shortcut("F2").expect("valid").logical_key, Key::F2);
-        assert_eq!(
-            parse_shortcut("Alt+enter").expect("valid").logical_key,
-            Key::Enter
-        );
-        assert_eq!(
-            parse_shortcut("Ctrl+1").expect("valid").logical_key,
-            Key::Num1
-        );
+        assert_eq!(s, Shortcut::command_shift(Key::E));
+        assert_eq!(parse_shortcut("F2").expect("valid").key.name(), "F2");
+        assert_eq!(parse_shortcut("Alt+enter").expect("valid").key, Key::ENTER);
+        assert_eq!(parse_shortcut("Ctrl+1").expect("valid").key, Key::NUM1);
         assert!(parse_shortcut("Ctrl+Shift").is_err());
         assert!(parse_shortcut("Ctrl+Nope").is_err());
         assert!(parse_shortcut("Ctrl+A+B").is_err());
@@ -411,26 +519,5 @@ mod tests {
         assert!(map.problems().is_empty(), "{:?}", map.problems());
         let map = Keymap::with_overrides(&overrides(&[("run_query", &["F5"])]));
         assert!(map.problems().is_empty(), "function keys need no modifier");
-    }
-
-    #[test]
-    fn the_more_specific_shortcut_wins_when_both_match() {
-        use eframe::egui::{Context, Event, RawInput};
-        let map = Keymap::default();
-        let mods = Modifiers::COMMAND | Modifiers::SHIFT;
-        let mut input = RawInput::default();
-        input.events.push(Event::Key {
-            key: Key::Enter,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: mods,
-        });
-        let mut fired = Vec::new();
-        let mut out = Context::default().run_ui(input, |ui| {
-            fired = ui.input_mut(|i| map.poll(i));
-        });
-        out.textures_delta.clear();
-        assert_eq!(fired, vec![Action::ReviewChanges]);
     }
 }
