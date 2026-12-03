@@ -1,10 +1,10 @@
 use std::time::{Duration, Instant};
 
-use application::ports::{DbError, DbSession, IntrospectScope};
 use async_trait::async_trait;
 use domain::{ApplyOutcome, DataType, QueryLanguage, TableChanges, Value};
 use domain::{QueryRequest, QueryResult, ResultColumn, SchemaTree};
 use futures::StreamExt;
+use ports::{DbError, DbSession, IntrospectScope};
 use sql_tools::changes::{self, BuildOptions, ParamStyle};
 use sqlx::postgres::PgConnection;
 use sqlx::{AssertSqlSafe, Column, Either, Executor, Row};

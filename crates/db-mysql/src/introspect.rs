@@ -5,8 +5,8 @@
 
 use std::collections::BTreeMap;
 
-use application::ports::{DbError, IntrospectScope};
 use domain::{Catalog, Column, DataType, ForeignKey, Index, Schema, SchemaTree, Table, TableKind};
+use ports::{DbError, IntrospectScope};
 use sqlx::mysql::MySqlConnection;
 use sqlx::{AssertSqlSafe, Row};
 

@@ -4,8 +4,8 @@
 //! (output tokens), `message_stop` (end), `error`. Everything else (`ping`, block start/stop,
 //! non-text deltas) is ignored.
 
-use application::ports::{LlmChunk, LlmError, Usage};
-use application::streaming::{SseDecoder, SseEvent, StreamDecoder};
+use ports::streaming::{SseDecoder, SseEvent, StreamDecoder};
+use ports::{LlmChunk, LlmError, Usage};
 use serde_json::Value;
 
 pub(crate) struct AnthropicDecoder {

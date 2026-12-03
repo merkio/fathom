@@ -2,12 +2,12 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use application::ports::{
+use async_trait::async_trait;
+use domain::{ConnectionId, ConnectionProfile, DriverKind, SavedQuery, SavedQueryId, SecretRef};
+use ports::{
     ConnectionRepository, HistoryEntry, QueryHistoryRepository, SavedQueryRepository,
     SettingsRepository, StorageError,
 };
-use async_trait::async_trait;
-use domain::{ConnectionId, ConnectionProfile, DriverKind, SavedQuery, SavedQueryId, SecretRef};
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 

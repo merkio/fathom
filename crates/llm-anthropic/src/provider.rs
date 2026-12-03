@@ -1,14 +1,14 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use application::ports::{
-    LlmChunk, LlmError, LlmProvider, LlmRequest, LlmResponse, ModelInfo, SecretStore, Usage,
-};
-use application::streaming::{error_for_status, llm_stream};
 use async_trait::async_trait;
 use domain::{ModelId, ProviderId, Role, SecretRef};
 use futures::StreamExt;
 use futures::stream::{self, BoxStream};
+use ports::streaming::{error_for_status, llm_stream};
+use ports::{
+    LlmChunk, LlmError, LlmProvider, LlmRequest, LlmResponse, ModelInfo, SecretStore, Usage,
+};
 use reqwest::header::HeaderValue;
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};

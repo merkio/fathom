@@ -9,8 +9,8 @@
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-use application::ports::{DestinationConfig, DestinationFactory, ExportDestination, ExportError};
 use async_trait::async_trait;
+use ports::{DestinationConfig, DestinationFactory, ExportDestination, ExportError};
 
 /// A folder on disk.
 pub struct FolderDestination {

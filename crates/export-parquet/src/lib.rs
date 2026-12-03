@@ -8,13 +8,13 @@
 use std::io;
 use std::sync::Arc;
 
-use application::export::{ExportFormat, ResultEncoder};
 use domain::{QueryResult, Value};
 use parquet::basic::{Compression, ConvertedType, Repetition, Type as PhysicalType};
 use parquet::data_type::ByteArray;
 use parquet::file::properties::WriterProperties;
 use parquet::file::writer::SerializedFileWriter;
 use parquet::schema::types::Type;
+use ports::{ExportFormat, ResultEncoder};
 
 fn other(e: impl std::fmt::Display) -> io::Error {
     io::Error::other(e.to_string())
@@ -338,22 +338,13 @@ mod tests {
     }
 
     #[test]
-    fn export_format_writes_parquet_through_the_common_path() {
+    fn the_registered_encoder_produces_a_parquet_file() {
         let r = result(&["id"], vec![vec![Value::Int(1)]]);
-        let mut encoders = application::export::Encoders::new();
+        let mut encoders = ports::Encoders::new();
         encoders.register(std::sync::Arc::new(ParquetEncoder));
-        let bytes =
-            application::export::render(&r, ExportFormat::Parquet, &Default::default(), &encoders)
-                .expect("render");
+        let encoder = encoders.get(ExportFormat::Parquet).expect("registered");
+        let bytes = encoder.encode(&r).expect("encode");
         assert_eq!(&bytes[..4], b"PAR1", "Parquet magic number");
         assert_eq!(ExportFormat::Parquet.extension(), "parquet");
-
-        let missing = application::export::render(
-            &r,
-            ExportFormat::Parquet,
-            &Default::default(),
-            &application::export::Encoders::new(),
-        );
-        assert_eq!(missing.unwrap_err().kind(), io::ErrorKind::Unsupported);
     }
 }

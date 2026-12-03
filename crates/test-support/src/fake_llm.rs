@@ -1,11 +1,9 @@
 use std::sync::{Arc, Mutex};
 
-use application::ports::{
-    LlmChunk, LlmError, LlmProvider, LlmRequest, LlmResponse, ModelInfo, Usage,
-};
 use async_trait::async_trait;
 use domain::{ModelId, ProviderId};
 use futures::stream::{self, BoxStream, StreamExt};
+use ports::{LlmChunk, LlmError, LlmProvider, LlmRequest, LlmResponse, ModelInfo, Usage};
 
 use crate::lock;
 
@@ -103,9 +101,9 @@ impl LlmProvider for FakeLlm {
 
 #[cfg(test)]
 mod tests {
-    use application::registry::LlmRegistry;
     use domain::ChatMessage;
     use futures::executor::block_on;
+    use ports::registry::LlmRegistry;
 
     use super::*;
 

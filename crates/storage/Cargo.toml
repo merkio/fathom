@@ -10,7 +10,7 @@ workspace = true
 
 [dependencies]
 domain = { path = "../domain" }
-application = { path = "../application" }
+ports = { path = "../ports" }
 async-trait = "0.1"
 rusqlite = { version = "0.43", features = ["bundled"] }
 secrecy = "0.10"
@@ -23,4 +23,5 @@ keyring = "4"
 [dev-dependencies]
 futures = "0.3"
 tempfile = "3"
+application = { path = "../application" }
 test-support = { path = "../test-support" }

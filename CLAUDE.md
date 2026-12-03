@@ -3,10 +3,11 @@
 Fathom is a desktop database client in Rust (egui) with LLM assistance. The roadmap is in `PLAN.md`. Work on one milestone at a time.
 
 ## Architecture (non-negotiable)
-Clean Architecture in a Cargo workspace. Dependencies point inward: `ui-egui` → `application` → `domain`. Adapters (`db-*`, `llm-*`, `storage`) implement ports defined in `application`. Only `crates/app` wires concrete types.
+Clean Architecture in a Cargo workspace. Dependencies point inward: `ui-egui` → `application` → `ports` → `domain`. Integrations (`db-*`, `llm-*`, `export-*`, `storage`) implement the traits in `ports` and depend on `domain` + `ports` only, never on `application`. `sql-tools` is a pure toolkit beside `domain`. Only `crates/app` wires concrete types.
 
 - `domain`: no I/O, no async runtime, no `sqlx`/`reqwest`/`egui`.
-- `application`: use cases, ports (traits), prompt building. No concrete drivers, no UI.
+- `ports`: traits and plain data types that integrations implement (drivers, providers, repositories, secrets, export destinations/encoders), plus the registries. No use cases.
+- `application`: use cases and prompt building; consumes `ports`. No concrete drivers, no UI.
 - Adapters never depend on each other. `ui-egui` never imports an adapter.
 - New database = new `db-<name>` crate implementing `DatabaseDriver` + one registration line in `app`. If you need to edit `domain`, `application` or `ui-egui` to add a database, stop and ask.
 - New LLM provider = new `llm-<name>` crate implementing `LlmProvider` + one registration line.

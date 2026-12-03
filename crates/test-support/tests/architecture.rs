@@ -34,6 +34,8 @@ enum Role {
     Domain,
     /// Pure, offline libraries that sit beside `application` and depend on `domain` only.
     Toolkit,
+    /// Traits implemented by integrations and consumed by `application`.
+    Ports,
     Application,
     Adapter,
     Ui,
@@ -45,6 +47,7 @@ fn role_of(name: &str) -> Option<Role> {
     match name {
         "domain" => Some(Role::Domain),
         "sql-tools" => Some(Role::Toolkit),
+        "ports" => Some(Role::Ports),
         "application" => Some(Role::Application),
         "storage" => Some(Role::Adapter),
         "ui-egui" => Some(Role::Ui),
@@ -69,10 +72,11 @@ fn allowed_workspace_deps(role: &Role) -> Option<&'static [&'static str]> {
     match role {
         Role::Domain => Some(&[]),
         Role::Toolkit => Some(&["domain"]),
-        Role::Application => Some(&["domain", "sql-tools"]),
-        Role::Adapter | Role::Ui | Role::TestSupport => {
-            Some(&["domain", "application", "sql-tools"])
-        }
+        Role::Ports => Some(&["domain", "sql-tools"]),
+        Role::Application => Some(&["domain", "ports", "sql-tools"]),
+        // Integrations implement `ports`; they never see the use cases.
+        Role::Adapter | Role::TestSupport => Some(&["domain", "ports", "sql-tools"]),
+        Role::Ui => Some(&["domain", "application", "sql-tools"]),
         Role::App => None, // anything
     }
 }
@@ -82,7 +86,7 @@ fn forbidden_external(role: &Role) -> Vec<&'static str> {
     let join = |parts: &[&[&'static str]]| parts.iter().flat_map(|p| p.iter().copied()).collect();
     match role {
         Role::Domain | Role::Toolkit => join(&[DB_AND_HTTP, UI, RUNTIME]),
-        Role::Application => join(&[DB_AND_HTTP, UI]),
+        Role::Ports | Role::Application => join(&[DB_AND_HTTP, UI]),
         Role::Ui => join(&[DB_AND_HTTP]),
         Role::Adapter => join(&[UI]),
         Role::TestSupport | Role::App => vec![],
@@ -107,6 +111,10 @@ fn check(packages: &[Package]) -> Vec<String> {
             if workspace.contains(dep.name.as_str()) {
                 // Any crate may use the shared test helpers as a dev-dependency.
                 if dep.kind == Kind::Dev && dep.name == "test-support" {
+                    continue;
+                }
+                // An integration's tests may drive it through a use case.
+                if dep.kind == Kind::Dev && role == Role::Adapter && dep.name == "application" {
                     continue;
                 }
                 if let Some(allowed) = allowed_workspace_deps(&role)
@@ -224,45 +232,29 @@ fn valid_graph() -> Vec<Package> {
             "domain",
             &[("serde", Normal), ("thiserror", Normal), ("uuid", Normal)],
         ),
+        pkg("ports", &[("domain", Normal), ("async-trait", Normal)]),
         pkg(
             "application",
             &[
                 ("domain", Normal),
+                ("ports", Normal),
                 ("async-trait", Normal),
                 ("sqlparser", Normal),
             ],
         ),
         pkg(
             "db-postgres",
-            &[
-                ("application", Normal),
-                ("domain", Normal),
-                ("sqlx", Normal),
-            ],
+            &[("ports", Normal), ("domain", Normal), ("sqlx", Normal)],
         ),
         pkg(
             "db-mysql",
-            &[
-                ("application", Normal),
-                ("sqlx", Normal),
-                ("test-support", Dev),
-            ],
+            &[("ports", Normal), ("sqlx", Normal), ("test-support", Dev)],
         ),
-        pkg(
-            "export-local",
-            &[("application", Normal), ("tokio", Normal)],
-        ),
-        pkg(
-            "llm-ollama",
-            &[("application", Normal), ("reqwest", Normal)],
-        ),
+        pkg("export-local", &[("ports", Normal), ("tokio", Normal)]),
+        pkg("llm-ollama", &[("ports", Normal), ("reqwest", Normal)]),
         pkg(
             "storage",
-            &[
-                ("application", Normal),
-                ("rusqlite", Normal),
-                ("keyring", Normal),
-            ],
+            &[("ports", Normal), ("rusqlite", Normal), ("keyring", Normal)],
         ),
         pkg(
             "ui-egui",
@@ -272,10 +264,7 @@ fn valid_graph() -> Vec<Package> {
                 ("eframe", Normal),
             ],
         ),
-        pkg(
-            "test-support",
-            &[("application", Normal), ("domain", Normal)],
-        ),
+        pkg("test-support", &[("ports", Normal), ("domain", Normal)]),
         pkg(
             "app",
             &[
@@ -385,6 +374,21 @@ fn inner_layers_must_not_depend_outward() {
     );
     assert_eq!(
         check(&with_extra_dep("db-mysql", "app", Kind::Normal)).len(),
+        1
+    );
+}
+
+#[test]
+fn integrations_depend_on_ports_not_on_use_cases() {
+    let v = check(&with_extra_dep("db-mysql", "application", Kind::Normal));
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert_eq!(
+        check(&with_extra_dep("db-mysql", "application", Kind::Dev)).len(),
+        0,
+        "tests may drive an integration through a use case"
+    );
+    assert_eq!(
+        check(&with_extra_dep("ports", "application", Kind::Normal)).len(),
         1
     );
 }

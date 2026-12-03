@@ -4,10 +4,10 @@
 
 use std::sync::{Arc, Mutex};
 
-use application::ports::{LlmProvider, LlmRequest, SecretStore};
 use async_trait::async_trait;
 use domain::{ChatMessage, ModelId, Role, SecretRef};
 use llm_anthropic::{AnthropicConfig, AnthropicProvider};
+use ports::{LlmProvider, LlmRequest, SecretStore};
 use secrecy::SecretString;
 use serde_json::{Value, json};
 use test_support::InMemorySecrets;
@@ -244,7 +244,7 @@ async fn a_missing_key_is_an_authentication_error_and_nothing_is_sent() {
     let config = AnthropicConfig::new(SecretRef::new("absent")).with_base_url(server.uri());
     let provider = AnthropicProvider::new(config, secrets).expect("provider");
     let err = provider.complete(request()).await.err();
-    assert_eq!(err, Some(application::ports::LlmError::Authentication));
+    assert_eq!(err, Some(ports::LlmError::Authentication));
     assert!(
         server
             .received_requests()
@@ -271,10 +271,7 @@ async fn connection_failures_are_network_errors_without_the_key() {
         .complete(request())
         .await
         .expect_err("nothing is listening");
-    assert!(
-        matches!(err, application::ports::LlmError::Network(_)),
-        "{err:?}"
-    );
+    assert!(matches!(err, ports::LlmError::Network(_)), "{err:?}");
     assert!(!format!("{err:?}").contains(KEY));
 }
 

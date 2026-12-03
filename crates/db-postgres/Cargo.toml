@@ -15,7 +15,7 @@ containers = ["integration", "dep:testcontainers-modules"]
 
 [dependencies]
 domain = { path = "../domain" }
-application = { path = "../application" }
+ports = { path = "../ports" }
 sql-tools = { path = "../sql-tools" }
 async-trait = "0.1"
 secrecy = "0.10"

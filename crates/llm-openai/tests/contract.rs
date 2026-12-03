@@ -4,10 +4,10 @@
 
 use std::sync::{Arc, Mutex};
 
-use application::ports::{LlmError, LlmProvider, LlmRequest, SecretStore};
 use async_trait::async_trait;
 use domain::{ChatMessage, ModelId, Role, SecretRef};
 use llm_openai::{MaxTokensParam, OpenAiConfig, OpenAiProvider};
+use ports::{LlmError, LlmProvider, LlmRequest, SecretStore};
 use secrecy::SecretString;
 use serde_json::{Value, json};
 use test_support::InMemorySecrets;

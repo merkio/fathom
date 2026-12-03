@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use domain::{DriverKind, ProviderId, SecretRef};
 
-use crate::ports::{DatabaseDriver, ExportDestination, LlmProvider};
+use crate::{DatabaseDriver, ExportDestination, LlmProvider};
 
 #[derive(Default)]
 pub struct DriverRegistry {

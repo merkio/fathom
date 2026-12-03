@@ -1,4 +1,4 @@
-use application::ports::DbError;
+use ports::DbError;
 
 /// SQLSTATE codes we map to dedicated errors.
 const INVALID_PASSWORD: &str = "28P01";

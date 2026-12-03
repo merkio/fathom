@@ -4,9 +4,9 @@
 
 mod common;
 
-use application::ports::{DatabaseDriver, DbError, DbSession};
 use db_mysql::MySqlDriver;
 use domain::{QueryLanguage, QueryRequest, Value};
+use ports::{DatabaseDriver, DbError, DbSession};
 
 async fn connect() -> Box<dyn DbSession> {
     let s = common::server().await;

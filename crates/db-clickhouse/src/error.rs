@@ -1,7 +1,7 @@
 //! Maps client errors to `DbError`, using the server's own error codes where there are any.
 
-use application::ports::DbError;
 use clickhouse::error::Error;
+use ports::DbError;
 
 /// The server error code in a `Code: 516. DB::Exception: ...` message.
 pub(crate) fn server_code(message: &str) -> Option<u32> {

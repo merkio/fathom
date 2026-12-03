@@ -11,9 +11,9 @@
 
 mod common;
 
-use application::ports::{DatabaseDriver, DbError, DbSession};
 use db_postgres::PostgresDriver;
 use domain::{QueryRequest, Value};
+use ports::{DatabaseDriver, DbError, DbSession};
 
 struct Tls {
     ca: String,

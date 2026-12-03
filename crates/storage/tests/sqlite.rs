@@ -1,13 +1,13 @@
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
-use application::ports::{
-    ConnectionRepository, HistoryEntry, QueryHistoryRepository, SavedQueryRepository, SecretStore,
-    SettingsRepository, StorageError,
-};
 use application::usecases::SaveConnection;
 use domain::{ConnectionId, ConnectionProfile, DriverKind, SavedQuery, SavedQueryId, SecretRef};
 use futures::executor::block_on;
+use ports::{
+    ConnectionRepository, HistoryEntry, QueryHistoryRepository, SavedQueryRepository, SecretStore,
+    SettingsRepository, StorageError,
+};
 use secrecy::{ExposeSecret, SecretString};
 use storage::{MemorySecretStore, SqliteStore};
 
