@@ -17,7 +17,7 @@ use test_support::driver_contract::{
 
 #[tokio::test(flavor = "multi_thread")]
 async fn clickhouse_passes_the_driver_contract() {
-    let s = common::server();
+    let s = common::server().await;
     let (profile, password) = common::profile_for(&s);
     // Nothing listens on port 1.
     let mut unreachable = profile.clone();

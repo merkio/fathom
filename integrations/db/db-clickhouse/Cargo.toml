@@ -9,8 +9,10 @@ publish.workspace = true
 workspace = true
 
 [features]
-# Integration tests against a real ClickHouse server (env vars). Off by default.
+# Integration tests against a real ClickHouse server. `integration` reads FATHOM_TEST_CLICKHOUSE_*;
+# `containers` starts the server through testcontainers (needs Docker). Both are off by default.
 integration = []
+containers = ["integration", "dep:testcontainers-modules"]
 
 [dependencies]
 domain = { path = "../../../core/domain" }
@@ -20,6 +22,7 @@ async-trait = "0.1"
 secrecy = "0.10"
 serde_json = "1"
 tokio = { version = "1", features = ["time", "sync"] }
+testcontainers-modules = { version = "0.15", features = ["clickhouse"], optional = true }
 # The official ClickHouse client (HTTP interface). TLS through rustls with the ring provider
 # and the platform's root certificates, like the other adapters.
 clickhouse = { version = "0.15", default-features = false, features = ["rustls-tls-ring", "rustls-tls-native-roots"] }

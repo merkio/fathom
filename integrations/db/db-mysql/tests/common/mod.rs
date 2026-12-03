@@ -35,11 +35,16 @@ pub async fn server() -> Server {
     }
     #[cfg(feature = "containers")]
     {
+        use testcontainers_modules::testcontainers::ImageExt;
         use testcontainers_modules::testcontainers::runners::AsyncRunner;
         let mariadb = std::env::var("FATHOM_TEST_FLAVOR").is_ok_and(|f| f == "mariadb");
+        // `FATHOM_TEST_IMAGE_TAG` picks the server version (CI runs a matrix).
+        let tag = std::env::var("FATHOM_TEST_IMAGE_TAG")
+            .unwrap_or_else(|_| if mariadb { "11" } else { "8.4" }.into());
         // Both images allow the empty root password the modules configure; the database is `test`.
         let (container, port): (Box<dyn std::any::Any>, u16) = if mariadb {
             let c = testcontainers_modules::mariadb::Mariadb::default()
+                .with_tag(tag)
                 .start()
                 .await
                 .expect("start mariadb");
@@ -47,6 +52,7 @@ pub async fn server() -> Server {
             (Box::new(c), port)
         } else {
             let c = testcontainers_modules::mysql::Mysql::default()
+                .with_tag(tag)
                 .start()
                 .await
                 .expect("start mysql");

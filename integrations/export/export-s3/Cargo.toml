@@ -9,8 +9,10 @@ publish.workspace = true
 workspace = true
 
 [features]
-# Integration tests against a real or emulated S3 endpoint (env vars). Off by default.
+# Integration tests against a real or emulated S3 endpoint. `integration` reads FATHOM_TEST_S3_*;
+# `containers` starts the moto S3 emulator through testcontainers (needs Docker). Both are off by default.
 integration = []
+containers = ["integration", "dep:testcontainers-modules"]
 
 [dependencies]
 domain = { path = "../../../core/domain" }
@@ -23,6 +25,8 @@ tokio = { version = "1", features = ["rt", "sync", "time"] }
 aws-sdk-s3 = { version = "1", default-features = false, features = ["http-1x", "rt-tokio", "behavior-version-latest"] }
 aws-config = { version = "1", default-features = false, features = ["rt-tokio", "credentials-process", "sso", "behavior-version-latest"] }
 aws-smithy-http-client = { version = "1", features = ["rustls-ring"] }
+
+testcontainers-modules = { version = "0.15", default-features = false, optional = true }
 
 [dev-dependencies]
 test-support = { path = "../../../testing/test-support" }
