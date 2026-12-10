@@ -20,11 +20,11 @@ tracing = "0.1"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net"] }
 # Serves the web front end's files (`ServeDir`).
-tower-http = { version = "0.6", default-features = false, features = ["fs"] }
+tower-http = { version = "0.7", default-features = false, features = ["fs"] }
 
 [dev-dependencies]
 test-support = { path = "../../testing/test-support" }
 # A WebSocket client for the tests.
-tokio-tungstenite = "0.28"
+tokio-tungstenite = "0.29"
 futures = "0.3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "net"] }

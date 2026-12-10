@@ -161,7 +161,6 @@ fn visuals(theme: Theme) -> egui::Visuals {
     v.window_fill = p.bg;
     v.extreme_bg_color = p.bg;
     v.faint_bg_color = p.surface;
-    v.code_bg_color = p.surface;
     v.window_stroke = Stroke::new(1.0, p.border);
     v.window_corner_radius = CornerRadius::same(12);
     v.menu_corner_radius = CornerRadius::same(8);
