@@ -29,6 +29,10 @@ jobs:
     name: CI
     uses: ./.github/workflows/ci.yml
     secrets: inherit
+    # The called workflow's changes job reads pull requests; a caller must grant what it needs.
+    permissions:
+      contents: read
+      pull-requests: read
 
   verify-version:
     name: Verify tag
