@@ -25,6 +25,6 @@ tower-http = { version = "0.7", default-features = false, features = ["fs"] }
 [dev-dependencies]
 test-support = { path = "../../testing/test-support" }
 # A WebSocket client for the tests.
-tokio-tungstenite = "0.29"
+tokio-tungstenite = "0.30"
 futures = "0.3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "net"] }
