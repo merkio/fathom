@@ -13,4 +13,8 @@ as the feature. "-" means not built yet.
 | Results grid, row editing | yes | - | - |
 | Saved queries, history, command palette | yes | - | - |
 | AI assistant | yes | - | - |
-| Export and storage connections | yes | - | - |
+| Storage connections (folders, SMB, NFS, S3 with server-side encryption) | yes | - | - |
+| Export a query or ticked rows (CSV, JSON, SQL, Parquet), any size | yes | - | - |
+| Export whole tables from the explorer | yes | - | - |
+| Export jobs: progress, cancel, running in the background | yes | - | - |
+| Save, browse, open and delete `.sql` scripts on storage | yes | - | - |

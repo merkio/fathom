@@ -512,7 +512,7 @@ path = "/tmp/mine"
         let config = parse_with(example, &[]);
         assert!(config.problems.is_empty(), "{:?}", config.problems);
         assert_eq!(config.enabled, ["local", "s3", "smb", "nfs"]);
-        assert_eq!(config.max_export_rows, Some(100_000));
+        assert_eq!(config.max_export_rows, None, "no cap by default");
         let registry = build_registry(&config, &factories_all(), Path::new("/d"));
         let names: Vec<_> = registry.list().into_iter().map(|d| d.name).collect();
         assert_eq!(names, ["Local exports", "Analytics archive"]);

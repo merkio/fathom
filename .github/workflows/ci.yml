@@ -194,7 +194,20 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       # moto is an S3 emulator; the adapter itself uses the official AWS SDK.
-      - run: cargo test -p export-s3 --features containers --locked
+      - run: cargo test -p export-s3 --features containers --locked --lib --test s3
+
+  # A real object store: the storage contract (including racing writers, which moto does not
+  # get right) and an export job larger than the memory it may use.
+  seaweedfs-integration:
+    name: Integration (S3, SeaweedFS)
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.all == 'true' || needs.changes.outputs.s3 == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p export-s3 --features containers --locked --test seaweedfs --test memory
 
   # The browser front end: the client crates and the web shell must compile for WebAssembly.
   web-build:

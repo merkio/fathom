@@ -427,6 +427,8 @@ fn a_cancelled_export_leaves_no_file() {
     assert_eq!(err, Some(UseCaseError::Cancelled));
     assert!(out.is_untouched());
     assert!(reports.len() <= 1, "{reports:?}");
+    let history = block_on(e.history.recent(e.connection, 10)).expect("history");
+    assert!(history.iter().all(|h| !h.succeeded), "it did not succeed");
 
     // Cancelled before it starts: nothing runs.
     let before = e.driver.executed().len();

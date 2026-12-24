@@ -8,8 +8,8 @@
 # (or whatever FATHOM_DATA_DIR says). Fathom runs without this file: exports then go to a
 # "Local exports" folder in your documents directory.
 #
-# Everything here is about EXPORT DESTINATIONS (where "Export..." can write files). Database
-# connections and LLM providers are set up inside the app.
+# Everything here is about STORAGE DESTINATIONS (where "Export..." can write files, and where SQL
+# scripts can be saved and opened). Database connections and LLM providers are set up inside the app.
 
 [export]
 # Which kinds of destination may be used. A destination whose kind is not listed here is
@@ -21,12 +21,12 @@
 #   nfs    an NFS export that your operating system has mounted
 enabled = ["local", "s3", "smb", "nfs"]
 
-# The most rows one export may hold (the query is run again for an export, so it can hold more
-# rows than the grid shows). Default: 100000. Results are held in memory.
-max_rows = 100000
+# The most rows one export may hold. Default: no cap (rows are streamed, so any size fits in
+# memory). When a cap is set and more rows exist, the export says it was cut short.
+# max_rows = 1000000
 
 # ------------------------------------------------------------------------------------------
-# Every destination below appears in the Export dialog and the Storage connections dialog.
+# Every destination below appears in the Export, script and Storage connections dialogs.
 # `name` is what you see; `kind` selects the adapter. Existing files are NEVER overwritten.
 #
 # Any value can be written three ways:
@@ -50,8 +50,14 @@ path = "~/fathom-exports"          # `~` is your home directory; the folder is c
 #   2. the standard AWS chain: AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_SESSION_TOKEN
 #      environment variables, the shared files ~/.aws/credentials and ~/.aws/config (select a
 #      named profile with `profile`), AWS SSO (`aws sso login`), or an instance/task role.
-# The IAM user or role needs s3:PutObject on the bucket and s3:GetObject (used to check that a
-# file does not exist yet). "Test connection" also needs s3:DeleteObject to clean up.
+# The IAM user or role needs:
+#   s3:PutObject, s3:GetObject       every write (GetObject checks that the name is free)
+#   s3:AbortMultipartUpload          files over 8 MiB, to remove what a failed upload left
+#   s3:ListBucket                    browsing for scripts
+#   s3:DeleteObject                  deleting a script; "Test connection" also cleans up with it
+#   kms:GenerateDataKey, kms:Decrypt only with sse = "aws:kms"
+# Add a lifecycle rule that aborts incomplete multipart uploads: Fathom aborts its own, but it
+# cannot if the process is killed.
 [[export.destination]]
 name = "Analytics archive"
 kind = "s3"
@@ -59,6 +65,9 @@ bucket = "acme-analytics"          # just the bucket name, no s3:// and no slash
 region = "us-east-1"
 prefix = "exports/"                # put in front of every file (a folder inside the bucket)
 profile = "analytics-prod"         # optional: a profile from ~/.aws/config
+# Optional server-side encryption (Fathom itself does not encrypt files):
+# sse = "aws:kms"                  # or "AES256" (S3's own keys)
+# sse_kms_key_id = "alias/exports" # with aws:kms; without it the account's default key
 # Optional explicit credentials. Remove these two lines to use the AWS chain above.
 # access_key_id     = { env = "ANALYTICS_AWS_KEY_ID" }
 # secret_access_key = { env = "ANALYTICS_AWS_SECRET" }

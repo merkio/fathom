@@ -339,8 +339,10 @@ impl<'a> ExportResult<'a> {
                         }
                     }
                 };
+                // A cancelled or refused export is not a statement that succeeded.
+                let succeeded = outcome.is_ok() && sink.error.is_none() && !cancel.is_cancelled();
                 self.execute
-                    .record(connection, sql.to_owned(), started, outcome.is_ok())
+                    .record(connection, sql.to_owned(), started, succeeded)
                     .await;
                 outcome.map(|o| o.truncated)
             }

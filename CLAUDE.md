@@ -8,7 +8,7 @@ Clean Architecture in a Cargo workspace. Dependencies point inward: `ui-egui` â†
 Directory layout (checked by the architecture test): `core/` (domain, ports, sql-tools, application), `integrations/{db,llm,export,storage,secrets}/<name>`, `ui/<name>` (`client-core` plus one crate per UI framework), `backends/<name>`, `apps/<name>`, `testing/`.
 
 - `domain`: no I/O, no async runtime, no `sqlx`/`reqwest`/`egui`.
-- `ports`: traits and plain data types that integrations implement (drivers, providers, repositories, secrets, export destinations/encoders), plus the registries. No use cases.
+- `ports`: traits and plain data types that integrations implement (drivers, providers, repositories, secrets, file storage, export encoders), plus the registries. No use cases.
 - `application`: use cases and prompt building; consumes `ports`. No concrete drivers, no UI.
 - `client-core`: presenter state and behaviour, command/event messages, keymap model, the `Gateway` trait. No UI framework, no async runtime. A new front end (web, iced, ...) is a new `ui-<name>` crate that draws `client-core`'s presenter.
 - The Vue web UI (from milestone N5) is the one front end that does not use `client-core`: it speaks the `protocol` messages directly, with TypeScript types generated from Rust. Behaviour worth sharing belongs in use cases or `sql-tools`, not in a front end.
@@ -26,6 +26,8 @@ Directory layout (checked by the architecture test): `core/` (domain, ports, sql
 - Local autocomplete (`CompleteSql`) must stay offline and synchronous. LLM inline suggestions are off by default and must send nothing while disabled.
 - Send schema metadata to LLMs only. Row data only when the user opts in per request.
 - Every new adapter must pass the shared contract suite in `testing/test-support`.
+- Rows leave a database through `DbSession::stream` and files through `FileStorage`, both in pieces: nothing on the export path may hold a whole result or file in memory.
+- Storage adapters never overwrite, show a file only when it is complete and leave nothing behind on failure. Only an explicit, confirmed user action deletes.
 - Add tests with the code. Application tests use fakes, not real databases or networks.
 - Prefer small, focused commits. Do not add dependencies without saying why.
 
