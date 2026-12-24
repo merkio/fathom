@@ -1924,6 +1924,7 @@ dependencies = [
  "test-support",
  "testcontainers-modules",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

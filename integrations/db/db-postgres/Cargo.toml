@@ -18,6 +18,8 @@ containers = ["integration", "dep:testcontainers-modules"]
 domain = { path = "../../../core/domain" }
 ports = { path = "../../../core/ports" }
 sql-tools = { path = "../../../core/sql-tools" }
+# Random key for the restricted mode plain dumps are restored under.
+uuid = { version = "1", features = ["v4"] }
 async-trait = "0.1"
 secrecy = "0.10"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-native-roots", "postgres", "chrono", "uuid", "json"] }
