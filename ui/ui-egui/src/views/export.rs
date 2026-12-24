@@ -152,8 +152,11 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
             ui.label(RichText::new("Take your data wherever you work.").color(pal.text_muted));
             ui.add_space(8.0);
             if running {
+                // The window sizes itself to its content, so the list must say how tall it may
+                // get; without the minimum it collapses to a single row.
                 egui::ScrollArea::vertical()
                     .max_height(320.0)
+                    .min_scrolled_height(320.0)
                     .show(ui, |ui| {
                         for job in &watched {
                             cancel_job = cancel_job.or(job_row(ui, job));
@@ -259,6 +262,7 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
                 egui::ScrollArea::vertical()
                     .id_salt("export_table_files")
                     .max_height(100.0)
+                    .min_scrolled_height(100.0)
                     .show(ui, |ui| {
                         for file in &tables {
                             ui.label(RichText::new(file).size(11.0));

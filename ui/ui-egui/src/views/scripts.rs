@@ -131,6 +131,7 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
                     egui::ScrollArea::vertical()
                         .id_salt("script_files")
                         .max_height(260.0)
+                        .min_scrolled_height(260.0)
                         .show(ui, |ui| {
                             for f in &files {
                                 ui.horizontal(|ui| {

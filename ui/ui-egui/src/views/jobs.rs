@@ -62,6 +62,7 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
             }
             egui::ScrollArea::vertical()
                 .max_height(360.0)
+                .min_scrolled_height(360.0)
                 .show(ui, |ui| {
                     // The newest first.
                     for job in p.jobs.iter().rev() {
