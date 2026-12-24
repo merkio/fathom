@@ -366,9 +366,14 @@ pub fn footer(ui: &mut egui::Ui, p: &mut Presenter) {
         );
         if total.1 {
             ui.label(
-                RichText::new("limited: more rows exist, Export saves more")
-                    .size(11.0)
-                    .color(pal.warning),
+                RichText::new(if p.export_can_rerun() {
+                    "limited: more rows exist, Export saves more"
+                } else {
+                    // A statement that writes is not run again.
+                    "limited: more rows exist, but are not shown"
+                })
+                .size(11.0)
+                .color(pal.warning),
             );
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

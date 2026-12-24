@@ -77,7 +77,7 @@ jobs:
       - name: Collect coverage
         run: >-
           cargo llvm-cov --workspace --locked
-          --features db-postgres/containers,db-mysql/containers,db-clickhouse/containers,export-s3/containers
+          --features db-postgres/containers,db-mysql/containers,db-clickhouse/containers,export-s3/containers,wiring/containers
           --ignore-filename-regex '(ui/ui-egui/src/views/|apps/(app|wiring)/src/(main|lib)\.rs|/tests/)'
           --lcov --output-path lcov.info
       - name: Summary
@@ -94,7 +94,8 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
 
-  # Which integrations a pull request touches. Changes to `core/`, `testing/` or the build files
+  # Which integrations a pull request touches. Changes to `core/`, `testing/`, the backends, the
+  # composition root or the build files
   # run every integration; anything else runs everything too (push, tag, schedule, dispatch).
   changes:
     name: Changed integrations
@@ -118,6 +119,8 @@ jobs:
             all:
               - 'core/**'
               - 'testing/**'
+              - 'backends/**'
+              - 'apps/wiring/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - '.github/workflows/ci.yml'
@@ -145,6 +148,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p db-postgres --features containers --locked
+      # Exports through the whole application: what the tab's session sees is what is written.
+      - run: cargo test -p wiring --features containers --locked --test export_session_postgres
 
   mysql-integration:
     name: Integration (${{ matrix.flavor }}:${{ matrix.tag }})
@@ -166,6 +171,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p db-mysql --features containers --locked
+      - run: cargo test -p wiring --features containers --locked --test export_session_mysql
 
   clickhouse-integration:
     name: Integration (clickhouse:${{ matrix.tag }})

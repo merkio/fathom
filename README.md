@@ -69,8 +69,8 @@ destinations*: a local folder, Amazon S3 or an S3-compatible service, or an SMB/
 your operating system has mounted. Formats: CSV, JSON, SQL (`INSERT` statements, never run by
 Fathom) and Parquet.
 
-- **What:** every row of the query (it is run again, without the grid's row limit), only the rows
-  you ticked, or whole tables: right-click a table in the explorer (**Export...**), or
+- **What:** every row of the query (it is run again, without the grid's row limit), rows you
+  ticked, or whole tables: right-click a table in the explorer (**Export...**), or
   Ctrl+click several first; each table becomes its own file.
 - **Any size:** rows are streamed from the database to the destination, so memory use does not
   grow with the export. There is no row cap unless `max_rows` is set in `fathom.toml`; a
@@ -80,8 +80,17 @@ Fathom) and Parquet.
   once, further ones wait. Closing the connection or quitting cancels them.
 - **Files:** an existing file is never overwritten, and a file appears under its name only when it
   is complete. A failed or cancelled export leaves nothing.
-- Because the export uses its own connection, settings made in a tab's session (`SET`,
-  PostgreSQL's `search_path`, temporary tables) do not apply to it. The database of the tab does.
+- **The same data as the tab.** Exporting a query runs it again. If the tab's session may hold
+  something a new connection would not have (`SET`, `search_path`, a role, `USE`, temporary
+  tables, variables, an open transaction, a change of data, or a call of a function Fathom does
+  not know), the export of a query or a table runs **in the tab's session**: other queries of
+  that session wait until it is done, and the job says so. If that session has changed or was
+  closed since the results were shown, run the query again first. On PostgreSQL an open
+  transaction is protected by a savepoint, so a cancelled or failed export does not abort it.
+- **A statement that writes is never run again** (`DELETE ... RETURNING`, `INSERT ... RETURNING`,
+  data-modifying `WITH`): only the rows on screen can be exported. A statement Fathom cannot
+  parse runs again only if you tick **Execute this statement again**. A `SELECT` that calls a
+  function with side effects counts as a read and does run again.
 - **Parquet** takes column types from the database. If a value does not fit its column (possible
   in SQLite, where a column may hold anything), the export fails and names the column and row;
   nothing is converted silently. CSV and JSON take any value.
@@ -313,7 +322,7 @@ Every push to any branch and every pull request runs the `CI` workflow; the badg
 | Lint | `cargo clippy --all-targets --all-features -D warnings` (no `unwrap`/`expect` outside tests) |
 | Tests | `cargo test --workspace`, including the architecture test that enforces the layer rules |
 | Coverage | `cargo llvm-cov` over the unit **and** database integration tests; uploaded to Codecov. egui drawing code and `main()` are excluded (not testable without a display) |
-| Integration | One job per integration, started with testcontainers: the shared driver contract against PostgreSQL 18 and 16, MySQL 8.4 and 9, MariaDB 11, ClickHouse latest and 25.8, S3 (moto) and S3 (SeaweedFS). On pull requests only the integrations whose crate changed run (changes to `core/`, `testing/` or the build files run all) |
+| Integration | One job per integration, started with testcontainers: the shared driver contract (and, for PostgreSQL and MySQL/MariaDB, whole exports from a session with state) against PostgreSQL 18 and 16, MySQL 8.4 and 9, MariaDB 11, ClickHouse latest and 25.8, S3 (moto) and S3 (SeaweedFS). On pull requests only the integrations whose crate changed run (changes to `core/`, `testing/` or the build files run all) |
 | Dependencies | `cargo-deny`: security advisories, licences, banned and unknown sources (also weekly) |
 | Build (macOS, Windows) | Informational until proven green |
 

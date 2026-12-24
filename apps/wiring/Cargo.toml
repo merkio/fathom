@@ -21,6 +21,8 @@ llm-openai = ["dep:llm-openai"]
 llm-ollama = ["dep:llm-ollama"]
 export-s3 = ["dep:export-s3"]
 keyring = ["dep:secrets-keyring"]
+# Tests of whole exports against real servers, started with testcontainers (needs Docker).
+containers = ["db-postgres", "db-mysql", "dep:testcontainers-modules"]
 
 [dependencies]
 domain = { path = "../../core/domain" }
@@ -45,7 +47,12 @@ secrecy = "0.10"
 toml = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+testcontainers-modules = { version = "0.15", features = ["postgres", "mysql", "mariadb"], optional = true }
 
 
 [dev-dependencies]
+backend-local = { path = "../../backends/backend-local" }
+client-core = { path = "../../ui/client-core" }
+test-support = { path = "../../testing/test-support" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 tempfile = "3"

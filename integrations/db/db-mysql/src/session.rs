@@ -66,9 +66,13 @@ impl MySqlSession {
     /// `KILL QUERY` stops the statement but keeps the connection.
     async fn kill_query(&self) -> Result<(), DbError> {
         let mut control = self.control.lock().await;
+        Self::send_kill(&mut control, self.connection_id).await
+    }
+
+    async fn send_kill(control: &mut MySqlConnection, connection_id: u64) -> Result<(), DbError> {
         // The id is an integer from the server, so formatting it in is safe.
-        sqlx::query(AssertSqlSafe(format!("KILL QUERY {}", self.connection_id)))
-            .execute(&mut *control)
+        sqlx::query(AssertSqlSafe(format!("KILL QUERY {connection_id}")))
+            .execute(control)
             .await
             .map_err(map_error)?;
         Ok(())
@@ -297,6 +301,10 @@ impl DbSession for MySqlSession {
         } else {
             self.feed(&req, sink).await
         };
+        // From here on an outside cancel does nothing: it must not hit what follows. Taking
+        // the control connection waits for one already on its way.
+        self.running.store(false, Ordering::SeqCst);
+        drop(self.control.lock().await);
         if unfinished {
             let _ = self.kill_query().await;
             self.resync().await;
@@ -307,7 +315,6 @@ impl DbSession for MySqlSession {
             }
             set_net_write_timeout(&mut *self.conn.lock().await, seconds).await;
         }
-        self.running.store(false, Ordering::SeqCst);
         if self.cancel_requested.swap(false, Ordering::SeqCst) {
             return Err(DbError::Cancelled);
         }
@@ -366,9 +373,11 @@ impl DbSession for MySqlSession {
     }
 
     async fn cancel(&self) -> Result<(), DbError> {
+        let mut control = self.control.lock().await;
+        // Looked at with the connection held, so that a stream that is cleaning up waits.
         if self.running.load(Ordering::SeqCst) {
             self.cancel_requested.store(true, Ordering::SeqCst);
-            self.kill_query().await?;
+            Self::send_kill(&mut control, self.connection_id).await?;
         }
         Ok(())
     }

@@ -27,8 +27,8 @@ pub(crate) struct PostgresSession {
     /// The user asked to cancel; a stream checks it between batches, where the server may have
     /// nothing left to interrupt.
     cancel_requested: AtomicBool,
-    /// A stream is setting its savepoint: interrupting that would abort the transaction the
-    /// savepoint is there to protect.
+    /// A stream is setting up or removing its savepoint: a cancel from outside that reached
+    /// the server then would abort the transaction the savepoint is there to protect.
     guarding: AtomicBool,
 }
 
@@ -54,9 +54,13 @@ impl PostgresSession {
 
     async fn cancel_backend(&self) -> Result<(), DbError> {
         let mut control = self.control.lock().await;
+        Self::send_cancel(&mut control, self.backend_pid).await
+    }
+
+    async fn send_cancel(control: &mut PgConnection, backend_pid: i32) -> Result<(), DbError> {
         sqlx::query("SELECT pg_cancel_backend($1)")
-            .bind(self.backend_pid)
-            .execute(&mut *control)
+            .bind(backend_pid)
+            .execute(control)
             .await
             .map_err(map_error)?;
         Ok(())
@@ -73,6 +77,12 @@ impl PostgresSession {
                 Ok(Err(_)) => continue,
             }
         }
+    }
+
+    /// Stops outside cancels from reaching the server, after any already on its way.
+    async fn guard(&self) {
+        self.guarding.store(true, Ordering::SeqCst);
+        drop(self.control.lock().await);
     }
 
     /// Inside a transaction the user opened, an error or a cancel would abort it, losing
@@ -286,7 +296,7 @@ impl DbSession for PostgresSession {
             return Err(DbError::Unsupported("PostgreSQL only runs SQL".into()));
         }
         self.cancel_requested.store(false, Ordering::SeqCst);
-        self.guarding.store(true, Ordering::SeqCst);
+        self.guard().await;
         let protected = self.protect_transaction().await;
         self.guarding.store(false, Ordering::SeqCst);
         let protected = protected?;
@@ -295,6 +305,7 @@ impl DbSession for PostgresSession {
         } else {
             self.feed(&req, sink).await
         };
+        self.guard().await;
         if unfinished {
             // Without this the rest of the result would be read just to be thrown away.
             let _ = self.cancel_backend().await;
@@ -305,8 +316,11 @@ impl DbSession for PostgresSession {
             if outcome.is_err() && !unfinished {
                 self.resync().await;
             }
-            self.end_protection(failed).await?;
+            let ended = self.end_protection(failed).await;
+            self.guarding.store(false, Ordering::SeqCst);
+            ended?;
         }
+        self.guarding.store(false, Ordering::SeqCst);
         outcome
     }
 
@@ -354,10 +368,12 @@ impl DbSession for PostgresSession {
 
     async fn cancel(&self) -> Result<(), DbError> {
         self.cancel_requested.store(true, Ordering::SeqCst);
+        let mut control = self.control.lock().await;
+        // Looked at with the connection held, so that `guard` waits for us.
         if self.guarding.load(Ordering::SeqCst) {
             return Ok(());
         }
-        self.cancel_backend().await
+        Self::send_cancel(&mut control, self.backend_pid).await
     }
 
     async fn close(self: Box<Self>) {

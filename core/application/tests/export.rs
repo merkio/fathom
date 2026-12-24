@@ -1,14 +1,17 @@
 #![allow(clippy::expect_used)] // test helpers
 
 use std::collections::BTreeMap;
+use std::future::Future;
+use std::pin::pin;
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 use std::time::{Duration, UNIX_EPOCH};
 
 use application::error::UseCaseError;
 use application::export::{Encoders, ExportFormat};
 use application::ports::{
-    DatabaseDriver, FileReader, FileStorage, FileStorageError, FileWriter, Listing,
-    QueryHistoryRepository, StoredFile,
+    DatabaseDriver, DbError, DbSession, FileReader, FileStorage, FileStorageError, FileWriter,
+    IntrospectScope, Listing, QueryHistoryRepository, RowSink, StoredFile, StreamOutcome,
 };
 use application::usecases::{
     CancelSignal, ExecuteOptions, ExecuteQuery, ExportData, ExportProgress, ExportResult,
@@ -20,6 +23,7 @@ use domain::{
     Value,
 };
 use futures::executor::block_on;
+use futures::future::poll_fn;
 use test_support::{FakeDriver, FixedClock, InMemoryHistory};
 
 /// A storage in memory that, like every real one, never overwrites, and can fail on writes.
@@ -643,4 +647,89 @@ fn export_confirmed(
         &CancelSignal::default(),
         &mut |_| {},
     ))
+}
+
+/// Like PostgreSQL and MySQL: cancelling takes the control connection, which a stream also
+/// takes (to stop its own statement) once its sink breaks off.
+#[derive(Default)]
+struct SharedControl(futures::lock::Mutex<()>);
+
+#[async_trait]
+impl DbSession for SharedControl {
+    async fn list_databases(&self) -> Result<domain::DatabaseList, DbError> {
+        Ok(domain::DatabaseList::default())
+    }
+    async fn introspect(&self, _: IntrospectScope) -> Result<domain::SchemaTree, DbError> {
+        Ok(domain::SchemaTree::default())
+    }
+    async fn execute(&self, _: domain::QueryRequest) -> Result<QueryResult, DbError> {
+        Ok(QueryResult::empty())
+    }
+    async fn stream(
+        &self,
+        _: domain::QueryRequest,
+        sink: &mut dyn RowSink,
+    ) -> Result<StreamOutcome, DbError> {
+        let data = rows(1);
+        if sink.columns(data.columns).await.is_continue() {
+            let _ = sink.rows(data.rows).await;
+        }
+        let _control = self.0.lock().await;
+        // The statement that stops the server takes a moment.
+        let mut waited = false;
+        poll_fn(|cx| {
+            if std::mem::replace(&mut waited, true) {
+                Poll::Ready(())
+            } else {
+                cx.waker().wake_by_ref();
+                Poll::Pending
+            }
+        })
+        .await;
+        Ok(StreamOutcome::default())
+    }
+    async fn cancel(&self) -> Result<(), DbError> {
+        let _control = self.0.lock().await;
+        Ok(())
+    }
+    async fn close(self: Box<Self>) {}
+}
+
+#[test]
+fn cancelling_does_not_deadlock_with_a_stream_that_is_stopping_its_own_statement() {
+    let e = env(rows(0));
+    let cancel = CancelSignal::default();
+    // The sink breaks off because of the cancel before the cancel has been passed on.
+    let out = Memory::default();
+    let session = SharedControl::default();
+    let export = ExportResult::new(&e.execute);
+    let mut progress = |_| cancel.cancel();
+    let mut running = pin!(export.run(
+        ExportData::Statement {
+            connection: e.connection,
+            session: &session,
+            sql: "select 1",
+            read_only: true,
+            confirmed: false,
+        },
+        ExportTarget {
+            storage: &out,
+            path: "out",
+            format: ExportFormat::Csv,
+            table: "t",
+            dialect: &DIALECT,
+        },
+        None,
+        &cancel,
+        &mut progress,
+    ));
+    let mut cx = Context::from_waker(futures::task::noop_waker_ref());
+    let ended = (0..1000).find_map(|_| match running.as_mut().poll(&mut cx) {
+        Poll::Ready(result) => Some(result),
+        Poll::Pending => None,
+    });
+    assert_eq!(
+        ended.expect("the export is stuck").err(),
+        Some(UseCaseError::Cancelled)
+    );
 }

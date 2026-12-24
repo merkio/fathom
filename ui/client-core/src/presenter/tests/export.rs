@@ -482,6 +482,7 @@ fn a_statement_that_writes_offers_only_the_rows_on_screen() {
             p.export.rerun
         );
         assert!(p.export.on_screen);
+        assert!(!p.export_can_rerun());
         // Even if a view tried to ask for a rerun, the rows of the grid are sent.
         p.export.on_screen = false;
         p.export.confirm_rerun = true;

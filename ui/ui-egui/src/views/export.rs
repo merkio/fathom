@@ -114,6 +114,7 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
     let rerun = p.export.rerun.clone();
     let ticked = p.selected_row_count();
     let hint = p.export_row_hint();
+    let partial = p.export_screen_truncated();
     let watched: Vec<ExportJob> = p
         .export
         .watching
@@ -361,6 +362,15 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
                         }
                     }
                 }
+            }
+
+            if tables.is_empty() && on_screen && !selected_only && partial {
+                ui.label(
+                    RichText::new(format!(
+                        "The grid holds only the first {hint} rows; the others are not exported."
+                    ))
+                    .color(pal.danger),
+                );
             }
 
             ui.add_space(8.0);

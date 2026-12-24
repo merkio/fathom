@@ -8251,6 +8251,8 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "application",
+ "backend-local",
+ "client-core",
  "db-clickhouse",
  "db-mysql",
  "db-postgres",
@@ -8269,6 +8271,9 @@ dependencies = [
  "secrets-memory",
  "storage-sqlite",
  "tempfile",
+ "test-support",
+ "testcontainers-modules",
+ "tokio",
  "toml",
  "tracing",
  "tracing-subscriber",

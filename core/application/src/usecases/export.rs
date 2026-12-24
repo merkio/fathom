@@ -415,10 +415,17 @@ impl<'a> ExportResult<'a> {
                         let asked = pin!(cancel.requested(seen));
                         match select(running.as_mut(), asked).await {
                             Either::Left((outcome, _)) => break outcome,
-                            Either::Right((requests, _)) => {
-                                seen = requests;
-                                let _ = session.cancel().await;
-                            }
+                            Either::Right((requests, _)) => seen = requests,
+                        }
+                        // The stream is driven on while the cancel is under way: a driver may
+                        // be holding what `cancel` needs (to stop its own statement).
+                        let mut cancelling = session.cancel();
+                        if let Either::Left((outcome, _)) =
+                            select(running.as_mut(), cancelling.as_mut()).await
+                        {
+                            // Finished first: a cancel left half-sent could hit the next one.
+                            let _ = cancelling.await;
+                            break outcome;
                         }
                     }
                 };

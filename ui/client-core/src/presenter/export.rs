@@ -399,6 +399,18 @@ impl Presenter {
         }
     }
 
+    /// Whether an export can run the selected tab's statement again, and so hold more rows than
+    /// the grid.
+    pub fn export_can_rerun(&self) -> bool {
+        !matches!(self.selected_rerun(), Rerun::Refused(_))
+    }
+
+    /// The grid was cut at its row limit, so it does not hold every row of the result.
+    pub fn export_screen_truncated(&self) -> bool {
+        self.selected_tab()
+            .is_some_and(|t| matches!(&t.state, TabState::Done(r) if r.truncated))
+    }
+
     /// The tab's ticked rows as a result of their own.
     fn selected_rows(&self, tab: TabId) -> Option<QueryResult> {
         let t = self.tabs.iter().find(|t| t.id == tab)?;
