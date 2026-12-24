@@ -4,7 +4,7 @@
 use std::io;
 use std::sync::Arc;
 
-use domain::QueryResult;
+use domain::{ResultColumn, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ExportFormat {
@@ -27,12 +27,23 @@ impl ExportFormat {
     }
 }
 
-/// Turns a whole result into the bytes of one binary format. Implemented by adapters (for
-/// example `export-parquet`), so format libraries stay out of this crate.
+/// One file being encoded. Bytes are appended to the caller's buffer as soon as they are ready,
+/// so a file of any size needs a bounded amount of memory.
+pub trait RowEncoder: Send {
+    /// The next rows, in order.
+    fn rows(&mut self, rows: &[Vec<Value>], out: &mut Vec<u8>) -> io::Result<()>;
+    /// Ends the file. Called once, also when there were no rows.
+    fn finish(&mut self, out: &mut Vec<u8>) -> io::Result<()>;
+}
+
+/// Encodes one binary format. Implemented by adapters (for example `export-parquet`), so format
+/// libraries stay out of this crate.
 pub trait ResultEncoder: Send + Sync {
     /// The format this encoder produces.
     fn format(&self) -> ExportFormat;
-    fn encode(&self, result: &QueryResult) -> io::Result<Vec<u8>>;
+    /// Starts a file with these columns, appending whatever comes before the rows to `out`.
+    fn start(&self, columns: &[ResultColumn], out: &mut Vec<u8>)
+    -> io::Result<Box<dyn RowEncoder>>;
 }
 
 /// The binary encoders registered at start-up. CSV, JSON and SQL are built in; a format that

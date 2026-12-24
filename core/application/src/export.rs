@@ -1,12 +1,12 @@
-//! Result export: CSV and JSON writers. Pure and generic over `io::Write`, so they stream to a
-//! file (or any sink) without building the whole document in memory.
+//! Result export: the CSV, JSON and SQL encoders, and the choice of encoder for a format. All of
+//! them work row by row, so a file of any size needs a bounded amount of memory.
 
 use std::collections::HashSet;
 use std::io::{self, Write};
 
-use domain::{Dialect, QueryResult, Value};
+use domain::{Dialect, QueryResult, ResultColumn, Value};
 
-pub use ports::{Encoders, ExportFormat, ResultEncoder};
+pub use ports::{Encoders, ExportFormat, ResultEncoder, RowEncoder};
 
 /// What the SQL format needs to name the target table and quote identifiers.
 #[derive(Debug, Clone, Copy)]
@@ -35,6 +35,31 @@ pub fn write(result: &QueryResult, format: ExportFormat, out: &mut dyn Write) ->
     )
 }
 
+/// Starts a file of `format` with these columns. What precedes the rows is appended to `out`.
+pub fn encoder(
+    format: ExportFormat,
+    columns: &[ResultColumn],
+    sql: &SqlOptions<'_>,
+    encoders: &Encoders,
+    out: &mut Vec<u8>,
+) -> io::Result<Box<dyn RowEncoder>> {
+    Ok(match format {
+        ExportFormat::Csv => Box::new(CsvEncoder::start(columns, out)),
+        ExportFormat::Json => Box::new(JsonEncoder::start(columns, out)),
+        ExportFormat::Sql => Box::new(SqlEncoder::start(columns, sql)),
+        ExportFormat::Parquet => match encoders.get(format) {
+            Some(encoder) => encoder.start(columns, out)?,
+            None => {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "this build has no Parquet encoder",
+                ));
+            }
+        },
+    })
+}
+
+/// Writes a whole result that is already in memory.
 pub fn write_with(
     result: &QueryResult,
     format: ExportFormat,
@@ -42,21 +67,18 @@ pub fn write_with(
     encoders: &Encoders,
     out: &mut dyn Write,
 ) -> io::Result<()> {
-    match format {
-        ExportFormat::Csv => write_csv(result, out),
-        ExportFormat::Json => write_json(result, out),
-        ExportFormat::Sql => write_sql(result, sql, out),
-        ExportFormat::Parquet => match encoders.get(format) {
-            Some(encoder) => out.write_all(&encoder.encode(result)?),
-            None => Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "this build has no Parquet encoder",
-            )),
-        },
+    let mut buffer = Vec::new();
+    let mut encoder = encoder(format, &result.columns, sql, encoders, &mut buffer)?;
+    for rows in result.rows.chunks(ports::BATCH_ROWS) {
+        encoder.rows(rows, &mut buffer)?;
+        out.write_all(&buffer)?;
+        buffer.clear();
     }
+    encoder.finish(&mut buffer)?;
+    out.write_all(&buffer)
 }
 
-/// The whole document in memory (exports are capped, so this is bounded).
+/// The whole document in memory, for a result that is in memory already.
 pub fn render(
     result: &QueryResult,
     format: ExportFormat,
@@ -88,24 +110,46 @@ fn sql_literal(v: &Value) -> String {
 
 /// One `INSERT INTO table (columns) VALUES (...);` per row. Quotes are doubled and nothing else
 /// is interpreted, so the text is safe to read; it is a file, never executed here.
+struct SqlEncoder {
+    /// `INSERT INTO table (columns) VALUES (`
+    insert: String,
+}
+
+impl SqlEncoder {
+    fn start(columns: &[ResultColumn], options: &SqlOptions<'_>) -> Self {
+        let d = options.dialect;
+        let columns = columns
+            .iter()
+            .map(|c| d.quote_identifier(&c.name))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let table = d.quote_identifier(options.table);
+        Self {
+            insert: format!("INSERT INTO {table} ({columns}) VALUES ("),
+        }
+    }
+}
+
+impl RowEncoder for SqlEncoder {
+    fn rows(&mut self, rows: &[Vec<Value>], out: &mut Vec<u8>) -> io::Result<()> {
+        for row in rows {
+            let values = row.iter().map(sql_literal).collect::<Vec<_>>().join(", ");
+            writeln!(out, "{}{values});", self.insert)?;
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self, _: &mut Vec<u8>) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 pub fn write_sql(
     result: &QueryResult,
     options: &SqlOptions<'_>,
     out: &mut dyn Write,
 ) -> io::Result<()> {
-    let d = options.dialect;
-    let columns = result
-        .columns
-        .iter()
-        .map(|c| d.quote_identifier(&c.name))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let table = d.quote_identifier(options.table);
-    for row in &result.rows {
-        let values = row.iter().map(sql_literal).collect::<Vec<_>>().join(", ");
-        writeln!(out, "INSERT INTO {table} ({columns}) VALUES ({values});")?;
-    }
-    Ok(())
+    write_with(result, ExportFormat::Sql, options, &Encoders::new(), out)
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -127,21 +171,46 @@ fn csv_field(text: &str) -> String {
 
 /// RFC 4180 CSV: a header row, `\r\n` line ends, fields quoted when needed. `NULL` is an empty
 /// field and binary values are hex (`0x...`).
-pub fn write_csv(result: &QueryResult, out: &mut dyn Write) -> io::Result<()> {
-    let header: Vec<String> = result.columns.iter().map(|c| csv_field(&c.name)).collect();
-    write!(out, "{}\r\n", header.join(","))?;
-    for row in &result.rows {
-        let fields: Vec<String> = row
-            .iter()
-            .map(|v| match v {
-                Value::Null => String::new(),
-                Value::Bytes(b) => hex(b),
-                other => csv_field(&other.display()),
-            })
-            .collect();
-        write!(out, "{}\r\n", fields.join(","))?;
+struct CsvEncoder;
+
+impl CsvEncoder {
+    fn start(columns: &[ResultColumn], out: &mut Vec<u8>) -> Self {
+        let header: Vec<String> = columns.iter().map(|c| csv_field(&c.name)).collect();
+        out.extend_from_slice(header.join(",").as_bytes());
+        out.extend_from_slice(b"\r\n");
+        Self
     }
-    Ok(())
+}
+
+impl RowEncoder for CsvEncoder {
+    fn rows(&mut self, rows: &[Vec<Value>], out: &mut Vec<u8>) -> io::Result<()> {
+        for row in rows {
+            let fields: Vec<String> = row
+                .iter()
+                .map(|v| match v {
+                    Value::Null => String::new(),
+                    Value::Bytes(b) => hex(b),
+                    other => csv_field(&other.display()),
+                })
+                .collect();
+            write!(out, "{}\r\n", fields.join(","))?;
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self, _: &mut Vec<u8>) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+pub fn write_csv(result: &QueryResult, out: &mut dyn Write) -> io::Result<()> {
+    write_with(
+        result,
+        ExportFormat::Csv,
+        &SqlOptions::default(),
+        &Encoders::new(),
+        out,
+    )
 }
 
 fn json_string(text: &str) -> String {
@@ -178,10 +247,9 @@ fn json_value(v: &Value) -> String {
 }
 
 /// Column names made unique (`id`, `id_2`, ...) so objects never silently lose a column.
-fn unique_names(result: &QueryResult) -> Vec<String> {
+fn unique_names(columns: &[ResultColumn]) -> Vec<String> {
     let mut seen: HashSet<String> = HashSet::new();
-    result
-        .columns
+    columns
         .iter()
         .map(|c| {
             let mut name = c.name.clone();
@@ -196,26 +264,55 @@ fn unique_names(result: &QueryResult) -> Vec<String> {
 }
 
 /// A JSON array of objects, one per row, one line per row.
-pub fn write_json(result: &QueryResult, out: &mut dyn Write) -> io::Result<()> {
-    let names: Vec<String> = unique_names(result)
-        .iter()
-        .map(|n| json_string(n))
-        .collect();
-    out.write_all(b"[")?;
-    for (i, row) in result.rows.iter().enumerate() {
-        out.write_all(if i == 0 { b"\n" } else { b",\n" })?;
-        let fields: Vec<String> = names
-            .iter()
-            .zip(row)
-            .map(|(n, v)| format!("{n}: {}", json_value(v)))
-            .collect();
-        write!(out, "  {{{}}}", fields.join(", "))?;
+struct JsonEncoder {
+    /// The quoted column names.
+    names: Vec<String>,
+    any_row: bool,
+}
+
+impl JsonEncoder {
+    fn start(columns: &[ResultColumn], out: &mut Vec<u8>) -> Self {
+        out.push(b'[');
+        Self {
+            names: unique_names(columns)
+                .iter()
+                .map(|n| json_string(n))
+                .collect(),
+            any_row: false,
+        }
     }
-    out.write_all(if result.rows.is_empty() {
-        b"]\n"
-    } else {
-        b"\n]\n"
-    })
+}
+
+impl RowEncoder for JsonEncoder {
+    fn rows(&mut self, rows: &[Vec<Value>], out: &mut Vec<u8>) -> io::Result<()> {
+        for row in rows {
+            out.extend_from_slice(if self.any_row { b",\n" } else { b"\n" });
+            self.any_row = true;
+            let fields: Vec<String> = self
+                .names
+                .iter()
+                .zip(row)
+                .map(|(n, v)| format!("{n}: {}", json_value(v)))
+                .collect();
+            write!(out, "  {{{}}}", fields.join(", "))?;
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self, out: &mut Vec<u8>) -> io::Result<()> {
+        out.extend_from_slice(if self.any_row { b"\n]\n" } else { b"]\n" });
+        Ok(())
+    }
+}
+
+pub fn write_json(result: &QueryResult, out: &mut dyn Write) -> io::Result<()> {
+    write_with(
+        result,
+        ExportFormat::Json,
+        &SqlOptions::default(),
+        &Encoders::new(),
+        out,
+    )
 }
 
 #[cfg(test)]

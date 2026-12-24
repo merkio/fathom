@@ -14,7 +14,7 @@ pub mod streaming;
 
 pub use clock::{Clock, SystemClock};
 pub use database::{DatabaseDriver, DbError, DbSession, IntrospectScope};
-pub use export::{Encoders, ExportFormat, ResultEncoder};
+pub use export::{Encoders, ExportFormat, ResultEncoder, RowEncoder};
 pub use llm::{LlmChunk, LlmError, LlmProvider, LlmRequest, LlmResponse, ModelInfo, Usage};
 pub use repositories::{
     ConnectionRepository, HistoryEntry, QueryHistoryRepository, SavedQueryRepository,
