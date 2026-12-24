@@ -151,6 +151,7 @@ fn scenario() -> Scenario {
             TableName::new("source a b\"c", "-o"),
         ],
         left_out: Some("log".into()),
+        private: ["127.0.0.1", "root", PASSWORD].map(str::to_owned).into(),
         authenticates: true,
         change: "DELETE FROM log".into(),
     }

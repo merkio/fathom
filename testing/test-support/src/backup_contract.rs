@@ -75,6 +75,8 @@ pub struct Scenario {
     /// Chosen for a backup of some tables, and a table left out of it.
     pub chosen: Vec<TableName>,
     pub left_out: Option<String>,
+    /// Host names, user names and passwords, which no manifest may hold.
+    pub private: Vec<String>,
     /// The server asks for a password (SQLite does not).
     pub authenticates: bool,
     /// Makes restored databases differ from a backup, to see that overwriting replaces.
@@ -161,6 +163,12 @@ impl Scenario {
             })
             .map(|(schema, table)| {
                 let mut table = table.clone();
+                // A default may name its own database (`dictGet('db.dictionary', ...)`).
+                for column in &mut table.columns {
+                    if let Some(default) = &mut column.default {
+                        *default = default.replace(&format!("'{database}."), "'.");
+                    }
+                }
                 for key in &mut table.foreign_keys {
                     key.referenced_schema = key.referenced_schema.as_deref().map(own);
                 }
@@ -242,7 +250,7 @@ async fn full_round_trip(harness: &dyn BackupHarness, s: &Scenario) -> String {
     assert!(manifest.size > 0 && manifest.sha256.len() == 64);
     assert!(!manifest.server_version.is_empty());
     let text = harness.manifest_text(&full).await;
-    for secret in ["127.0.0.1", "password", "\"root\"", "\"postgres_user\""] {
+    for secret in &s.private {
         assert!(!text.contains(secret), "backup contract: manifest: {text}");
     }
     assert!(harness.listed().await.contains(&full));

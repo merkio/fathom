@@ -145,6 +145,7 @@ fn scenario() -> Scenario {
             TableName::new("public", "parted"),
         ],
         left_out: Some("log".into()),
+        private: ["127.0.0.1", "password", "user"].map(str::to_owned).into(),
         authenticates: true,
         change: "DELETE FROM log".into(),
     }

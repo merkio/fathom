@@ -50,6 +50,7 @@ fn scenario(dir: &std::path::Path) -> Scenario {
         refilled: Vec::new(),
         chosen: Vec::new(),
         left_out: None,
+        private: Vec::new(),
         authenticates: false,
         change: "DELETE FROM child".into(),
     }
