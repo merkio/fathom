@@ -591,7 +591,7 @@ pub fn review_dialog(ctx: &egui::Context, p: &mut Presenter) {
                         );
                     }
                     let note = if atomic {
-                        "All changes run in one transaction. If any change fails, none are applied."
+                        "All changes run in one transaction. If any change fails, none are applied. Inside a transaction you opened yourself they become part of it and stay uncommitted."
                     } else {
                         "This database has no transactions: changes are applied one by one, and a failure leaves the earlier ones applied."
                     };

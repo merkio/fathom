@@ -9,7 +9,7 @@ use domain::{
 };
 use ports::{Batcher, DbError, DbSession, IntrospectScope, Push, RowSink, StreamOutcome};
 use rusqlite::{Connection, InterruptHandle};
-use sql_tools::changes::{self, BuildOptions, ParamStyle};
+use sql_tools::changes::{self, BuildOptions, ParamStyle, StatementPlan};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::introspect;
@@ -91,6 +91,70 @@ fn run(conn: &Connection, text: &str, limit: Option<usize>) -> Result<QueryResul
         elapsed: started.elapsed(),
         truncated,
     })
+}
+
+/// Runs the batch inside the user's open transaction, behind a savepoint: a failure undoes the
+/// batch and nothing else, and nothing is committed.
+fn apply_in_transaction(conn: &Connection, plans: &[StatementPlan]) -> Result<u64, DbError> {
+    conn.execute_batch("SAVEPOINT fathom_apply")
+        .map_err(map_error)?;
+    let outcome = run_plans(conn, plans);
+    match outcome {
+        Ok(affected) => {
+            conn.execute_batch("RELEASE fathom_apply")
+                .map_err(map_error)?;
+            Ok(affected)
+        }
+        // Some failures (a trigger's `RAISE(ROLLBACK)`, a full disk, an interrupt) make
+        // SQLite end the whole transaction itself.
+        Err(why) if conn.is_autocommit() => Err(DbError::Query(format!(
+            "{why}. The database rolled back your whole open transaction, including what you \
+             did before applying"
+        ))),
+        Err(why) => {
+            conn.execute_batch("ROLLBACK TO fathom_apply; RELEASE fathom_apply")
+                .map_err(|e| {
+                    DbError::Query(format!(
+                        "{why}. The changes could not be undone ({e}), so roll back your \
+                         transaction"
+                    ))
+                })?;
+            Err(why)
+        }
+    }
+}
+
+/// Runs the statements of a batch of row edits and counts the rows. The caller decides what
+/// makes the batch all or nothing.
+fn run_plans(conn: &Connection, plans: &[StatementPlan]) -> Result<u64, DbError> {
+    let mut affected = 0u64;
+    for plan in plans {
+        let params: Vec<rusqlite::types::Value> = plan
+            .params
+            .iter()
+            .map(|v| match v {
+                Value::Int(i) => Ok(rusqlite::types::Value::Integer(*i)),
+                Value::Float(f) => Ok(rusqlite::types::Value::Real(*f)),
+                Value::Bool(b) => Ok(rusqlite::types::Value::Integer(i64::from(*b))),
+                Value::Text(t) | Value::Decimal(t) | Value::Temporal(t) | Value::Json(t) => {
+                    Ok(rusqlite::types::Value::Text(t.clone()))
+                }
+                Value::Bytes(_) | Value::Null => {
+                    Err(DbError::Query("internal: unsupported parameter".into()))
+                }
+            })
+            .collect::<Result<_, _>>()?;
+        let n = conn
+            .execute(&plan.sql, rusqlite::params_from_iter(params))
+            .map_err(map_error)?;
+        if plan.one_row && n != 1 {
+            return Err(DbError::Query(format!(
+                "a change touched {n} rows instead of 1 (the data changed?); nothing was applied"
+            )));
+        }
+        affected += n as u64;
+    }
+    Ok(affected)
 }
 
 /// What the blocking thread sends while streaming.
@@ -279,41 +343,21 @@ impl DbSession for SqliteSession {
         let conn = Arc::clone(&self.conn);
         tokio::task::spawn_blocking(move || {
             let mut guard = lock(&conn);
-            let tx = guard.transaction().map_err(map_error)?;
-            let mut affected = 0u64;
-            for plan in &plans {
-                let params: Vec<rusqlite::types::Value> = plan
-                    .params
-                    .iter()
-                    .map(|v| match v {
-                        Value::Int(i) => Ok(rusqlite::types::Value::Integer(*i)),
-                        Value::Float(f) => Ok(rusqlite::types::Value::Real(*f)),
-                        Value::Bool(b) => Ok(rusqlite::types::Value::Integer(i64::from(*b))),
-                        Value::Text(t)
-                        | Value::Decimal(t)
-                        | Value::Temporal(t)
-                        | Value::Json(t) => Ok(rusqlite::types::Value::Text(t.clone())),
-                        Value::Bytes(_) | Value::Null => {
-                            Err(DbError::Query("internal: unsupported parameter".into()))
-                        }
-                    })
-                    .collect::<Result<_, _>>()?;
-                let n = tx
-                    .execute(&plan.sql, rusqlite::params_from_iter(params))
-                    .map_err(map_error)?;
-                if plan.one_row && n != 1 {
-                    // Dropping the transaction rolls everything back.
-                    return Err(DbError::Query(format!(
-                        "a change touched {n} rows instead of 1 (the data changed?); nothing was applied"
-                    )));
-                }
-                affected += n as u64;
-            }
-            tx.commit().map_err(map_error)?;
+            let in_open_transaction = !guard.is_autocommit();
+            let affected = if in_open_transaction {
+                apply_in_transaction(&guard, &plans)?
+            } else {
+                let tx = guard.transaction().map_err(map_error)?;
+                // Dropping the transaction on an error rolls everything back.
+                let affected = run_plans(&tx, &plans)?;
+                tx.commit().map_err(map_error)?;
+                affected
+            };
             Ok(ApplyOutcome {
                 applied: plans.len(),
                 rows_affected: Some(affected),
                 atomic: true,
+                in_open_transaction,
             })
         })
         .await

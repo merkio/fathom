@@ -119,6 +119,7 @@ fn success_clears_the_staging_and_reruns_the_statement_that_ran() {
             applied: 1,
             rows_affected: Some(1),
             atomic: true,
+            in_open_transaction: false,
         }),
     });
     assert!(!p.tabs[0].grid.has_pending() && !p.tabs[0].grid.applying);
@@ -128,6 +129,33 @@ fn success_clears_the_staging_and_reruns_the_statement_that_ran() {
         [Command::Execute { text, .. }] if text == "SELECT * FROM public.customers"
     ));
     assert!(matches!(&p.status, Some(Status::Info(m)) if m.contains("transaction")));
+}
+
+#[test]
+fn edits_made_part_of_an_open_transaction_are_announced_as_not_committed() {
+    let (mut p, tab) = grid_ready();
+    edit(&mut p, tab, 0, 2, "Pro");
+    p.apply_staged(tab);
+    p.take_commands();
+    p.handle(Event::ChangesApplied {
+        tab,
+        result: Ok(domain::ApplyOutcome {
+            applied: 1,
+            rows_affected: Some(1),
+            atomic: true,
+            in_open_transaction: true,
+        }),
+    });
+    assert!(
+        matches!(&p.status, Some(Status::Info(m))
+            if m.contains("open transaction") && m.contains("NOT committed")),
+        "{:?}",
+        p.status
+    );
+    assert!(
+        matches!(p.take_commands().as_slice(), [Command::Execute { .. }]),
+        "reloaded, to show what the transaction now holds"
+    );
 }
 
 #[test]

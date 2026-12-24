@@ -241,6 +241,7 @@ mod apply_tests {
                 applied: n,
                 rows_affected: Some(n as u64),
                 atomic: true,
+                in_open_transaction: false,
             })
         }
         async fn close(self: Box<Self>) {}

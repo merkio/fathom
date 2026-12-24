@@ -50,8 +50,10 @@ Results of a plain `SELECT` from one table that has a primary key can be edited 
 - Double-click a cell to change it (type `NULL` to set NULL). Primary key cells are read-only, because rows are identified by them.
 - Tick rows and press **Delete rows** to mark them for deletion.
 - Nothing touches the database until you press **Review & apply**, read the list of changes and confirm. The grid is then reloaded from the database.
+- If you have a transaction open in the tab (`BEGIN`, or `autocommit` off), applying does not commit it: the changes become part of it, all or nothing behind a savepoint, and Fathom tells you they are not committed yet. Your `COMMIT` or `ROLLBACK` decides.
+- **Refresh** above the grid repeats plain reads only. A statement that writes (such as `DELETE ... RETURNING`), or that Fathom cannot understand, is run again only when you press Run.
 
-Edits run as parameterised `UPDATE`/`DELETE` statements keyed by the full primary key. On PostgreSQL, MySQL/MariaDB and SQLite the whole batch runs in one transaction and is rolled back unless every change affected exactly one row. ClickHouse has no transactions: changes run one by one as mutations and a failure leaves the earlier ones applied (the review dialog says so). Read-only connections never allow edits. Joins, aliases, expressions, `DISTINCT`, grouping and views are not editable.
+Edits run as parameterised `UPDATE`/`DELETE` statements keyed by the full primary key. On PostgreSQL, MySQL/MariaDB and SQLite the whole batch runs in one transaction (or behind a savepoint in yours) and is rolled back unless every change affected exactly one row. ClickHouse has no transactions: changes run one by one as mutations and a failure leaves the earlier ones applied (the review dialog says so). Read-only connections never allow edits. Joins, aliases, expressions, `DISTINCT`, grouping and views are not editable.
 
 ## Saved queries
 

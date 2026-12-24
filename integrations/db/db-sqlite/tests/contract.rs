@@ -297,3 +297,38 @@ async fn other_query_languages_are_refused_and_ddl_reports_no_columns() {
     let r = exec(s.as_ref(), "CREATE TABLE t (a integer)").await;
     assert!(r.columns.is_empty() && r.rows_affected == Some(0));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_batch_the_database_answers_by_rolling_back_everything_says_so() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let s = connect(&dir.path().join("r.db"), &[("create", "true")]).await;
+    for sql in [
+        "CREATE TABLE t (id integer PRIMARY KEY, a text)",
+        "INSERT INTO t VALUES (1, 'a')",
+        "CREATE TRIGGER refuse BEFORE UPDATE ON t WHEN new.a = 'boom' \
+         BEGIN SELECT RAISE(ROLLBACK, 'refused by trigger'); END",
+        "BEGIN",
+        "INSERT INTO t VALUES (2, 'mine')",
+    ] {
+        exec(s.as_ref(), sql).await;
+    }
+    let changes = domain::TableChanges {
+        schema: Some("main".into()),
+        table: "t".into(),
+        column_types: vec![],
+        changes: vec![domain::RowChange::Update {
+            key: vec![("id".into(), Value::Int(1))],
+            set: vec![("a".into(), Value::Text("boom".into()))],
+        }],
+    };
+    let err = s.apply_changes(changes).await.err();
+    assert!(
+        matches!(&err, Some(DbError::Query(m)) if m.contains("refused by trigger")
+            && m.contains("rolled back your whole open transaction")),
+        "{err:?}"
+    );
+    assert_eq!(
+        exec(s.as_ref(), "SELECT count(*) FROM t").await.rows,
+        vec![vec![Value::Int(1)]]
+    );
+}

@@ -27,7 +27,15 @@
   - After review: a query export gives what the tab shows. `sql-tools` classifies what a statement may leave in its session (table tests); such sessions export in themselves, alone; statements that write are refused by the use case, unparsable ones need confirmation. `Cancel` names the tab. A deadlock between cancelling an export and a driver stopping its own statement (PostgreSQL, MySQL) was found by the new tests and fixed.
   - Verified locally with real servers (`apps/wiring/tests/export_session_*`): changed `search_path` with the same table name in two schemas, uncommitted rows, cancel, failure and truncation inside a transaction that survives (PostgreSQL 18 and 16); temporary table, cancel with `autocommit = 0` (MySQL 8.4 and 9, MariaDB 11); temporary table and uncommitted rows (SQLite).
   - Limits of this: the classification is from the text. A trigger or a server default that changes session state is not seen. A `SELECT` calling a function with side effects counts as a read and is executed again. A tab waiting for a session held by an export shows as running.
-  - Found, older than N2 and not changed: the grid's Refresh runs a writing statement again; applying row edits inside a transaction the user opened (PostgreSQL `BEGIN`) commits that transaction; MySQL tabs cannot send `BEGIN` or `START TRANSACTION` (every statement is prepared).
+  - Found during N2, older than it: three bugs, fixed afterwards (below).
+
+- [x] Fixes after N2 (protocol version 4; no stored data changed).
+  - Applying row edits no longer ends a transaction the user opened (PostgreSQL and MySQL/MariaDB committed it; SQLite failed). Inside one it runs behind a savepoint and `ApplyOutcome::in_open_transaction` makes the grid say the changes are not committed.
+  - MySQL tabs run the statements the prepared protocol refuses (error 1295: `BEGIN`, `START TRANSACTION`, `LOCK TABLES`, `HANDLER`, ...) as plain text. MariaDB 11 already accepted the ones tested.
+  - The grid's Refresh, and the reload after applying edits, repeat plain reads only (the guard of query exports).
+  - Verified locally (Linux, Podman): the driver contract with edits inside a transaction on PostgreSQL 18 and 16, MySQL 8.4 and 9, MariaDB 11 and SQLite; refused statements, timeout and cancel, `autocommit = 0` and a deadlock during apply on the three MySQL-family servers; a trigger that rolls back the whole transaction on SQLite; presenter tests.
+  - NOT verified: a real window (the status and review texts are covered by presenter tests or unchanged drawing code); macOS and Windows.
+  - Known limits: exports and streams still only prepare, so a refused statement that returns rows cannot be exported by running it again (export the rows on screen); a `SELECT` calling a function with side effects counts as a read and Refresh repeats it; on MySQL, applying with no transaction open starts one, which releases locks taken with `LOCK TABLES`.
 
 ## Design refresh (from the Figma mock-up)
 - [x] D1. Rename to Fathom; SSH tunnelling removed from scope; themes (light/dark/system, persisted), header with breadcrumb and layout toggles, restyled explorer/tabs/editor/results/status bar. Verified by running the real app under Xvfb in both themes.

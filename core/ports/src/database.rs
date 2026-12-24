@@ -78,6 +78,8 @@ pub trait DbSession: Send + Sync {
     /// Applies staged row edits. Every change is keyed by primary key and bound as a parameter
     /// (build the statements with `sql_tools::changes::build`). Databases with transactions apply the
     /// whole batch atomically and roll back on any failure; the rest stop at the first failure.
+    /// A transaction the user opened in the session is never committed or rolled back: the batch
+    /// becomes part of it (all or nothing, behind a savepoint) and the outcome says so.
     /// The default says the database cannot do it.
     async fn apply_changes(&self, _changes: TableChanges) -> Result<ApplyOutcome, DbError> {
         Err(DbError::Unsupported(

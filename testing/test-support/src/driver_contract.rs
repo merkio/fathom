@@ -129,6 +129,9 @@ pub async fn run_database_driver_contract(
     databases(driver, session.as_ref(), f).await;
     writes_and_limits(session.as_ref(), f).await;
     row_changes(session.as_ref(), f).await;
+    if f.capabilities.atomic_changes {
+        row_changes_in_a_transaction(driver, session.as_ref(), f).await;
+    }
     timeout_and_cancel(session.as_ref(), f, &sleep).await;
     streaming(session.as_ref(), f, &sleep).await;
 
@@ -500,6 +503,114 @@ async fn row_changes(session: &dyn DbSession, f: &DriverFixture) {
             "contract: an edit of a missing row must fail"
         );
     }
+}
+
+/// The `name` of rows 1, 2 and 3 of `contract_parent`, as the session sees them.
+async fn names(session: &dyn DbSession) -> Vec<String> {
+    run(
+        session,
+        "SELECT name FROM contract_parent WHERE id <= 3 ORDER BY id",
+    )
+    .await
+    .rows
+    .iter()
+    .map(|r| r[0].display())
+    .collect()
+}
+
+fn rename(tree: &SchemaTree, changes: &[(i64, Value)]) -> TableChanges {
+    let changes = changes
+        .iter()
+        .map(|(n, name)| RowChange::Update {
+            key: id(*n),
+            set: vec![("name".into(), name.clone())],
+        })
+        .collect();
+    parent_changes(tree, changes)
+}
+
+/// Edits while the user has a transaction of their own open: they become part of it, and only
+/// the user ends it.
+async fn row_changes_in_a_transaction(
+    driver: &dyn DatabaseDriver,
+    session: &dyn DbSession,
+    f: &DriverFixture,
+) {
+    let tree = must(session.introspect(IntrospectScope::All).await, "introspect");
+    let other = connect(driver, f).await;
+    let other = other.as_ref();
+    let text = |s: &str| Value::Text(s.into());
+    let committed = names(other).await;
+    assert_eq!(committed, ["a", "b", "renamed"]);
+
+    // Right after `BEGIN`, before the user did anything else.
+    run(session, "BEGIN").await;
+    let outcome = must(
+        session
+            .apply_changes(rename(&tree, &[(2, text("edited"))]))
+            .await,
+        "apply in a transaction",
+    );
+    assert!(
+        outcome.in_open_transaction,
+        "contract: the outcome must say the changes are not committed"
+    );
+    assert_eq!(
+        names(other).await,
+        committed,
+        "contract: applying must not commit the user's transaction"
+    );
+    run(
+        session,
+        "UPDATE contract_parent SET name = 'mine' WHERE id = 1",
+    )
+    .await;
+    let mine = ["mine", "edited", "renamed"];
+    assert_eq!(names(session).await, mine);
+
+    // A batch fails as a whole (a missing row, then a refusal by the database) and leaves the
+    // transaction as it was, still usable.
+    for bad in [
+        [(3, text("must-roll-back")), (999, text("ghost"))],
+        [(3, text("must-roll-back")), (2, Value::Null)],
+    ] {
+        assert!(
+            session.apply_changes(rename(&tree, &bad)).await.is_err(),
+            "contract: a failing batch must fail"
+        );
+        assert_eq!(
+            names(session).await,
+            mine,
+            "contract: only the batch is undone"
+        );
+        assert_eq!(names(other).await, committed, "contract: still open");
+    }
+    run(session, "ROLLBACK").await;
+    assert_eq!(
+        names(session).await,
+        committed,
+        "contract: the user's rollback takes the applied changes with it"
+    );
+
+    run(session, "BEGIN").await;
+    must(
+        session
+            .apply_changes(rename(&tree, &[(2, text("kept"))]))
+            .await,
+        "apply in a second transaction",
+    );
+    run(session, "COMMIT").await;
+    assert_eq!(names(other).await, ["a", "kept", "renamed"]);
+
+    // With no transaction open the changes are committed at once, as before.
+    let outcome = must(
+        session
+            .apply_changes(rename(&tree, &[(2, text("b"))]))
+            .await,
+        "apply after the transaction",
+    );
+    assert!(!outcome.in_open_transaction, "contract: committed at once");
+    assert_eq!(names(other).await, committed);
 }
 
 /// Rows of `many_rows_statement`: several batches and a partial one.
