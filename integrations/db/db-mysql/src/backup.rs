@@ -653,17 +653,16 @@ impl BackupEngine for MySqlBackup {
                 args.extend(["--no-create-info", "--skip-triggers"].map(str::to_owned));
             }
         }
-        // `mysqldump` before 9 escapes these in its own `use` statement and then finds no
+        // `mysqldump` before 9, and `mariadb-dump` (for events), escape these in its own `use` statement and then finds no
         // such database. `--databases` quotes it properly (except for routines and events,
         // which are written here instead), but puts a `USE` into the dump, which would undo
         // restoring under another name, so that line is taken out.
-        let misquoted = !server.mariadb
-            && tool_major(&tool_version) < 9
+        let misquoted = (server.mariadb || tool_major(&tool_version) < 9)
             && database.contains(['"', '\'', '\\']);
         if misquoted {
             if database.chars().any(char::is_control) {
                 return Err(BackupError::Unsupported(
-                    "this mysqldump cannot dump a database with such a name; use a 9.x one".into(),
+                    "this dump tool cannot dump a database with such a name".into(),
                 ));
             }
             args.extend(
