@@ -150,6 +150,8 @@ pub struct Presenter {
     pub backup_dialog: Option<BackupDialog>,
     /// The restore dialog with the list of backups, when open.
     pub restore_dialog: Option<RestoreDialog>,
+    /// What to add to the message of the restore that is ending.
+    reconnected: Option<String>,
     /// The backups made from this installation, when showing.
     pub backup_history: Option<Load<Vec<application::ports::BackupRecord>>>,
     /// The list of export jobs is showing.
@@ -272,6 +274,7 @@ impl Presenter {
             backup_dialog: None,
             restore_dialog: None,
             backup_history: None,
+            reconnected: None,
             jobs_open: false,
             next_job: 1,
             picked_tables: Vec::new(),

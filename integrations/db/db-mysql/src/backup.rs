@@ -779,6 +779,44 @@ mod tests {
     }
 
     #[test]
+    fn mysql_and_mariadb_backups_cross_with_a_warning_and_nothing_else_does() {
+        let engine = MySqlBackup::new(Arc::new(tool_process_stub::Never), Tools::default());
+        let server = Server::parse("8.4.3").info();
+        assert_eq!(engine.compatibility("mysql", &server), Compatibility::Same);
+        assert!(matches!(
+            engine.compatibility("mariadb", &server),
+            Compatibility::Warn(_)
+        ));
+        assert!(matches!(
+            engine.compatibility("postgres", &server),
+            Compatibility::Refuse(_)
+        ));
+    }
+
+    /// A runner for tests that run nothing.
+    mod tool_process_stub {
+        use super::*;
+
+        pub struct Never;
+
+        #[async_trait]
+        impl ToolRunner for Never {
+            async fn output(&self, _: ToolInvocation) -> Result<String, BackupError> {
+                Err(BackupError::Cancelled)
+            }
+            async fn run(
+                &self,
+                _: ToolInvocation,
+                _: Option<&mut dyn ByteSource>,
+                _: Option<&mut dyn ByteSink>,
+                _: &dyn Cancellation,
+            ) -> Result<(), BackupError> {
+                Err(BackupError::Cancelled)
+            }
+        }
+    }
+
+    #[test]
     fn the_password_is_never_an_argument_and_tls_follows_the_connection() {
         let mut p = ConnectionProfile::new("p", DriverKind::new("mysql"), "db.local");
         p.options.insert("sslmode".into(), "verify-full".into());

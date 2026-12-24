@@ -257,6 +257,10 @@ fn overwriting_is_sent_only_with_the_name_typed_and_refreshes_the_databases() {
     p.start_restore();
     assert!(p.take_commands().is_empty(), "already running");
 
+    p.handle(Event::SessionsReopened {
+        database: "shop".into(),
+        sessions: vec![SessionId(1)],
+    });
     p.handle(Event::RestoreFinished {
         job,
         connection: id,
@@ -266,6 +270,7 @@ fn overwriting_is_sent_only_with_the_name_typed_and_refreshes_the_databases() {
         }),
     });
     assert!(p.restore_dialog.is_none());
+    assert!(matches!(&p.status, Some(Status::Info(m)) if m.contains("reconnected")));
     let commands = p.take_commands();
     assert!(
         commands

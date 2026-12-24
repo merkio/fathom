@@ -612,6 +612,23 @@ fn a_manifest_cannot_point_outside_its_folder() {
 }
 
 #[test]
+fn a_backup_of_another_kind_of_database_is_refused() {
+    let w = world();
+    let backup = w.backup();
+    let mut manifest = w.manifest(&backup);
+    manifest.engine = "other".into();
+    w.put(
+        &format!("{backup}/manifest.json"),
+        serde_json::to_vec(&manifest).unwrap(),
+    );
+    refused(
+        w.restore(&w.request(&backup, "copy", RestoreMode::NewDatabase)),
+        "cannot be restored into",
+    );
+    assert!(w.changes().is_empty());
+}
+
+#[test]
 fn data_only_goes_into_existing_tables() {
     let w = world();
     let backup = w.backup_of(w.connection, BackupContent::DataOnly).unwrap();

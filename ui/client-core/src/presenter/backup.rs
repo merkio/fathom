@@ -542,6 +542,31 @@ impl Presenter {
             dialog.check = None;
             dialog.confirmation.clear();
         }
+        self.fill_existing_file();
+    }
+
+    /// Where a database is a file, the connection's own file is the usual one to restore over.
+    fn fill_existing_file(&mut self) {
+        let Some(dialog) = self.restore_dialog.as_ref() else {
+            return;
+        };
+        let Some(connection) = dialog.connection else {
+            return;
+        };
+        if dialog.mode != RestoreMode::Existing
+            || !dialog.database.is_empty()
+            || self.model_of(connection) != DatabaseModel::Single
+        {
+            return;
+        }
+        let file = self
+            .connections
+            .iter()
+            .find(|p| p.id == connection)
+            .and_then(|p| p.database.clone());
+        if let (Some(dialog), Some(file)) = (self.restore_dialog.as_mut(), file) {
+            dialog.database = file;
+        }
     }
 
     /// Asks what the restore would meet. Changes nothing.
@@ -646,7 +671,11 @@ impl Presenter {
             job.state = state.clone();
             job.note = note;
         }
-        self.status = Some(status);
+        self.status = Some(match (status, self.reconnected.take()) {
+            (Status::Info(m), Some(note)) => Status::Info(format!("{m}. {note}")),
+            (Status::Error(m), Some(note)) => Status::Error(format!("{m}\n{note}")),
+            (status, None) => status,
+        });
         self.drop_old_jobs();
         if let Some(dialog) = self.restore_dialog.as_mut()
             && dialog.job == Some(id)
@@ -683,14 +712,15 @@ impl Presenter {
         }
     }
 
+    /// Sent just before the restore's end, whose message then says it too.
     pub(super) fn on_sessions_reopened(&mut self, database: &str, sessions: &[SessionId]) {
         for session in sessions {
             self.refresh_schema(*session);
         }
-        self.status = Some(Status::Info(format!(
+        self.reconnected = Some(format!(
             "Sessions on `{database}` were reconnected: temporary tables and open transactions \
              in them are gone."
-        )));
+        ));
     }
 
     /// A session the backend closed and could not open again.
