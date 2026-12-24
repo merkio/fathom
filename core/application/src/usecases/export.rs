@@ -3,6 +3,10 @@
 //! Rows are streamed from the database through an incremental encoder into the storage, so an
 //! export of any size needs a bounded amount of memory. A statement goes through the same
 //! read-only guard as any execution. An export that fails or is cancelled leaves no file.
+//!
+//! Exporting a query runs it again, so only a plain read is run: anything that writes is refused
+//! (it would change data twice), and a statement that cannot be understood needs the user's
+//! confirmation. See [`rerun_of`].
 
 use std::future::Future;
 use std::io;
@@ -20,6 +24,7 @@ use futures::task::AtomicWaker;
 
 use crate::error::UseCaseError;
 use crate::export::{Encoders, ExportFormat, RowEncoder, SqlOptions, encoder};
+use crate::llm::SqlSafetyGuard;
 use crate::ports::{BATCH_ROWS, DbSession, FileStorage, FileStorageError, FileWriter, RowSink};
 use crate::usecases::ExecuteQuery;
 
@@ -87,6 +92,38 @@ pub struct Exported {
     pub truncated: bool,
 }
 
+/// Whether an export may run a statement again.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Rerun {
+    /// A plain read.
+    #[default]
+    Allowed,
+    /// It does more than read: never. The text says why and what to do instead.
+    Refused(String),
+    /// It could not be understood: only after the user confirmed that it is executed again.
+    NeedsConfirmation(String),
+}
+
+/// What an export of this statement's result may do.
+pub fn rerun_of(sql: &str, dialect: &Dialect) -> Rerun {
+    let report = SqlSafetyGuard.classify(sql, dialect);
+    if report.is_read_only() {
+        Rerun::Allowed
+    } else if report.parse_error.is_some() {
+        Rerun::NeedsConfirmation(
+            "Fathom cannot tell what this statement does. Exporting it executes it again; \
+             confirm that, or export the rows on screen instead."
+                .into(),
+        )
+    } else {
+        let kind = report.overall().map_or("empty", |k| k.label());
+        Rerun::Refused(format!(
+            "This statement does more than read (`{kind}`): exporting it would execute it a \
+             second time. Export the rows on screen instead."
+        ))
+    }
+}
+
 /// Where the rows come from.
 pub enum ExportData<'a> {
     /// Run this statement and stream its result.
@@ -96,8 +133,20 @@ pub enum ExportData<'a> {
         session: &'a dyn DbSession,
         sql: &'a str,
         read_only: bool,
+        /// The user confirmed that the statement is executed again. Only matters for one that
+        /// cannot be understood; a write is refused all the same.
+        confirmed: bool,
     },
-    /// Exactly these rows (the user's selection).
+    /// Every row of a table or view.
+    Table {
+        connection: ConnectionId,
+        /// As for a statement.
+        session: &'a dyn DbSession,
+        schema: &'a str,
+        table: &'a str,
+        read_only: bool,
+    },
+    /// Exactly these rows (on screen, or the user's selection).
     Rows(&'a QueryResult),
 }
 
@@ -280,9 +329,43 @@ impl<'a> ExportResult<'a> {
         progress: &mut (dyn FnMut(ExportProgress) + Send),
     ) -> Result<Exported, UseCaseError> {
         let dialect = target.dialect;
+        let generated;
+        let data = match data {
+            // Our own `SELECT *`, which needs no confirmation whatever the names look like.
+            ExportData::Table {
+                connection,
+                session,
+                schema,
+                table,
+                read_only,
+            } => {
+                generated = table_statement(dialect, schema, table);
+                ExportData::Statement {
+                    connection,
+                    session,
+                    sql: &generated,
+                    read_only,
+                    confirmed: true,
+                }
+            }
+            other => other,
+        };
         // Refused before anything is created or sent.
-        if let ExportData::Statement { sql, read_only, .. } = data {
+        if let ExportData::Statement {
+            sql,
+            read_only,
+            confirmed,
+            ..
+        } = data
+        {
             self.execute.check(sql, dialect, read_only)?;
+            match rerun_of(sql, dialect) {
+                Rerun::Allowed => {}
+                Rerun::NeedsConfirmation(_) if confirmed => {}
+                Rerun::Refused(why) | Rerun::NeedsConfirmation(why) => {
+                    return Err(UseCaseError::Blocked(why));
+                }
+            }
         }
         if cancel.is_cancelled() {
             return Err(UseCaseError::Cancelled);
@@ -346,6 +429,10 @@ impl<'a> ExportResult<'a> {
                     .await;
                 outcome.map(|o| o.truncated)
             }
+            // Turned into a statement above.
+            ExportData::Table { .. } => Err(crate::ports::DbError::Unsupported(
+                "a table export without its statement".into(),
+            )),
         };
 
         if cancel.is_cancelled() {

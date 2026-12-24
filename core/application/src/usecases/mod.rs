@@ -27,7 +27,7 @@ pub use data::{ApplyChanges, BrowseSchema, ExecuteOptions, ExecuteQuery, QueryHi
 pub use explorer::ExplorerVisibilityStore;
 pub use export::{
     CancelSignal, ExportData, ExportProgress, ExportResult, ExportTarget, Exported,
-    PROGRESS_INTERVAL, export_key, table_statement,
+    PROGRESS_INTERVAL, Rerun, export_key, rerun_of, table_statement,
 };
 pub use inline::{
     InlineCompletion, InlineRequest, InlineSettings, InlineSettingsStore, SuggestInline,

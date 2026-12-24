@@ -128,7 +128,12 @@ pub enum Command {
         connection: ConnectionId,
         text: String,
     },
-    Cancel(SessionId),
+    /// Cancels the tab's statement, whether it runs or still waits for the session. Nothing
+    /// else running in the session is stopped.
+    Cancel {
+        session: SessionId,
+        tab: TabId,
+    },
     LoadHistory(ConnectionId),
     /// Starts an AI request; the reply streams back as `AiText` events.
     AiAsk(Box<AiAsk>),
@@ -177,8 +182,14 @@ pub enum Command {
     /// overwritten. Closing the connection cancels it.
     StartExport {
         job: JobId,
-        /// An open session of the connection; the export itself uses a session of its own.
+        /// The session of the tab (or of the explorer's database). The export uses a session
+        /// of its own, unless this one may hold state a new one lacks; then it runs in this one
+        /// and other work on it waits.
         session: SessionId,
+        /// The tab whose result is exported (`None` for a whole table).
+        tab: Option<TabId>,
+        /// The user confirmed that a statement Fathom cannot understand is executed again.
+        confirmed: bool,
         connection: ConnectionId,
         /// The database of the server the data is in (`None`: the connection's default).
         database: Option<String>,
@@ -388,7 +399,11 @@ pub enum Event {
         result: Result<(), String>,
     },
     /// The export left the queue and is running.
-    ExportStarted(JobId),
+    ExportStarted {
+        job: JobId,
+        /// It runs in the tab's session: other statements there wait until it is done.
+        holds_session: bool,
+    },
     ExportProgress {
         job: JobId,
         rows: u64,

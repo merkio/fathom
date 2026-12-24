@@ -217,6 +217,7 @@ fn export_with(
             session: e.session.as_ref(),
             sql,
             read_only,
+            confirmed: false,
         },
         ExportTarget {
             storage,
@@ -350,15 +351,7 @@ fn statements_without_a_result_set_have_nothing_to_export() {
         ..QueryResult::empty()
     });
     let out = Memory::default();
-    let err = export(
-        &e,
-        &out,
-        "update t set a = 1",
-        false,
-        ExportFormat::Csv,
-        None,
-    )
-    .err();
+    let err = export(&e, &out, "select 1", false, ExportFormat::Csv, None).err();
     assert!(matches!(&err, Some(UseCaseError::Blocked(m)) if m.contains("no rows")));
     assert!(out.is_untouched());
 }
@@ -549,4 +542,105 @@ fn a_script_that_is_too_large_or_not_text_is_refused_with_the_reason() {
     assert_eq!(open("bom.sql").expect("open"), "select 1");
     let long = "x".repeat(MAX_SCRIPT_BYTES + 1);
     assert!(block_on(Scripts.save(&storage, "", "long", &long)).is_err());
+}
+
+/// Exporting runs the statement again, so one that writes would change data twice.
+#[test]
+fn a_statement_that_writes_is_never_run_again_even_on_a_writable_connection() {
+    let e = env(rows(2));
+    let out = Memory::default();
+    for sql in [
+        "DELETE FROM t RETURNING *",
+        "INSERT INTO t (a) VALUES (1) RETURNING *",
+        "UPDATE t SET a = a + 1 RETURNING a",
+        "WITH gone AS (DELETE FROM t RETURNING *) SELECT * FROM gone",
+        "SELECT * INTO copy FROM t",
+        "EXPLAIN ANALYZE DELETE FROM t",
+        "SELECT 1; DELETE FROM t",
+        "DROP TABLE t",
+    ] {
+        for confirmed in [false, true] {
+            let err = export_confirmed(&e, &out, sql, confirmed).err();
+            assert!(
+                matches!(&err, Some(UseCaseError::Blocked(m)) if m.contains("rows on screen")),
+                "{sql}: {err:?}"
+            );
+        }
+    }
+    assert!(e.driver.executed().is_empty(), "nothing was executed");
+    assert!(out.is_untouched());
+}
+
+#[test]
+fn a_statement_that_cannot_be_understood_runs_again_only_when_confirmed() {
+    let e = env(rows(2));
+    let out = Memory::default();
+    let sql = "SELECT * FROM t SOMETHING UNHEARD OF (";
+    let err = export_confirmed(&e, &out, sql, false).err();
+    assert!(
+        matches!(&err, Some(UseCaseError::Blocked(m)) if m.contains("executes it again")),
+        "{err:?}"
+    );
+    assert!(e.driver.executed().is_empty());
+    assert!(out.is_untouched());
+
+    export_confirmed(&e, &out, sql, true).expect("confirmed");
+    assert_eq!(e.driver.executed(), [sql]);
+}
+
+#[test]
+fn a_table_export_needs_no_confirmation_whatever_the_names_look_like() {
+    let e = env(rows(2));
+    let out = Memory::default();
+    block_on(ExportResult::new(&e.execute).run(
+        ExportData::Table {
+            connection: e.connection,
+            session: e.session.as_ref(),
+            schema: "we\"ird",
+            table: "DELETE FROM x; --",
+            read_only: true,
+        },
+        ExportTarget {
+            storage: &out,
+            path: "out",
+            format: ExportFormat::Csv,
+            table: "t",
+            dialect: &DIALECT,
+        },
+        None,
+        &CancelSignal::default(),
+        &mut |_| {},
+    ))
+    .expect("export");
+    assert_eq!(
+        e.driver.executed(),
+        ["SELECT * FROM \"we\"\"ird\".\"DELETE FROM x; --\""]
+    );
+}
+
+fn export_confirmed(
+    e: &Env,
+    storage: &Memory,
+    sql: &str,
+    confirmed: bool,
+) -> Result<Exported, UseCaseError> {
+    block_on(ExportResult::new(&e.execute).run(
+        ExportData::Statement {
+            connection: e.connection,
+            session: e.session.as_ref(),
+            sql,
+            read_only: false,
+            confirmed,
+        },
+        ExportTarget {
+            storage,
+            path: "out",
+            format: ExportFormat::Csv,
+            table: "t",
+            dialect: &DIALECT,
+        },
+        None,
+        &CancelSignal::default(),
+        &mut |_| {},
+    ))
 }

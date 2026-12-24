@@ -48,6 +48,7 @@ pub struct GeneratedDriver {
     width: usize,
     gate: Option<Gate>,
     sessions: Arc<AtomicUsize>,
+    cancels: Arc<AtomicUsize>,
     executed: Arc<Mutex<Vec<String>>>,
 }
 
@@ -58,6 +59,7 @@ impl GeneratedDriver {
             width,
             gate: None,
             sessions: Arc::default(),
+            cancels: Arc::default(),
             executed: Arc::default(),
         }
     }
@@ -70,6 +72,11 @@ impl GeneratedDriver {
     /// Sessions opened and not closed yet.
     pub fn open_sessions(&self) -> usize {
         self.sessions.load(Ordering::SeqCst)
+    }
+
+    /// How often any session was asked to cancel.
+    pub fn cancels(&self) -> usize {
+        self.cancels.load(Ordering::SeqCst)
     }
 
     /// Statements run through any session.
@@ -89,6 +96,24 @@ impl GeneratedDriver {
 pub struct GeneratedSession {
     driver: GeneratedDriver,
     cancelled: AtomicBool,
+}
+
+impl GeneratedSession {
+    /// Until the gate opens or the session is cancelled.
+    async fn wait_for_gate(&self) {
+        let Some(gate) = &self.driver.gate else {
+            return;
+        };
+        poll_fn(|cx| {
+            lock(&gate.0.wakers).push(cx.waker().clone());
+            if gate.0.open.load(Ordering::SeqCst) || self.cancelled.load(Ordering::SeqCst) {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
+            }
+        })
+        .await;
+    }
 }
 
 #[async_trait]
@@ -120,8 +145,17 @@ impl DbSession for GeneratedSession {
         Ok(SchemaTree::default())
     }
 
+    /// A statement containing `slow` lasts until the gate opens or it is cancelled.
     async fn execute(&self, req: QueryRequest) -> Result<QueryResult, DbError> {
+        let slow = req.text.contains("slow");
         lock(&self.driver.executed).push(req.text);
+        if slow {
+            self.cancelled.store(false, Ordering::SeqCst);
+            self.wait_for_gate().await;
+            if self.cancelled.load(Ordering::SeqCst) {
+                return Err(DbError::Cancelled);
+            }
+        }
         Ok(QueryResult::empty())
     }
 
@@ -153,19 +187,7 @@ impl DbSession for GeneratedSession {
                 Push::Full(rows) => {
                     outcome.rows += rows.len() as u64;
                     let flow = sink.rows(rows).await;
-                    if let Some(gate) = &self.driver.gate {
-                        poll_fn(|cx| {
-                            lock(&gate.0.wakers).push(cx.waker().clone());
-                            if gate.0.open.load(Ordering::SeqCst)
-                                || self.cancelled.load(Ordering::SeqCst)
-                            {
-                                Poll::Ready(())
-                            } else {
-                                Poll::Pending
-                            }
-                        })
-                        .await;
-                    }
+                    self.wait_for_gate().await;
                     if self.cancelled.load(Ordering::SeqCst) {
                         return Err(DbError::Cancelled);
                     }
@@ -188,6 +210,7 @@ impl DbSession for GeneratedSession {
     }
 
     async fn cancel(&self) -> Result<(), DbError> {
+        self.driver.cancels.fetch_add(1, Ordering::SeqCst);
         self.cancelled.store(true, Ordering::SeqCst);
         if let Some(gate) = &self.driver.gate {
             gate.wake();

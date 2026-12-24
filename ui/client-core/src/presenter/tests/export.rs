@@ -1,4 +1,5 @@
 use super::*;
+use application::usecases::Rerun;
 
 /// The job of the only `StartExport` in the commands.
 fn job_of(cmds: &[Command]) -> JobId {
@@ -200,7 +201,10 @@ fn a_job_shows_its_progress_and_keeps_running_when_the_dialog_is_closed() {
         p.job(first).map(|j| j.state.clone()),
         Some(JobState::Queued)
     );
-    p.handle(Event::ExportStarted(first));
+    p.handle(Event::ExportStarted {
+        job: first,
+        holds_session: false,
+    });
     p.handle(Event::ExportProgress {
         job: first,
         rows: 5000,
@@ -246,7 +250,10 @@ fn a_job_shows_its_progress_and_keeps_running_when_the_dialog_is_closed() {
         Some(JobState::Cancelling)
     );
     // Late progress does not revive it.
-    p.handle(Event::ExportStarted(second));
+    p.handle(Event::ExportStarted {
+        job: second,
+        holds_session: false,
+    });
     p.handle(Event::ExportFinished {
         job: second,
         outcome: ExportOutcome::Cancelled,
@@ -444,4 +451,96 @@ fn storage_form_adds_edits_and_deletes_connections() {
     p.delete_storage("Analytics archive");
     assert!(matches!(p.take_commands()[0], Command::DeleteStorage(_)));
     assert!(p.storage_form.is_none());
+}
+
+/// What one click of "Export" sends.
+fn sent(p: &mut Presenter) -> Vec<(ExportSource, bool)> {
+    p.start_export();
+    p.take_commands()
+        .into_iter()
+        .map(|c| match c {
+            Command::StartExport {
+                source, confirmed, ..
+            } => (source, confirmed),
+            other => panic!("{other:?}"),
+        })
+        .collect()
+}
+
+#[test]
+fn a_statement_that_writes_offers_only_the_rows_on_screen() {
+    for sql in [
+        "DELETE FROM t RETURNING *",
+        "INSERT INTO t (a) VALUES (1) RETURNING *",
+        "WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d",
+    ] {
+        let (mut p, _) = export_ready(sql);
+        p.open_export_dialog();
+        assert!(
+            matches!(&p.export.rerun, Rerun::Refused(why) if why.contains("rows on screen")),
+            "{sql}: {:?}",
+            p.export.rerun
+        );
+        assert!(p.export.on_screen);
+        // Even if a view tried to ask for a rerun, the rows of the grid are sent.
+        p.export.on_screen = false;
+        p.export.confirm_rerun = true;
+        let cmds = sent(&mut p);
+        assert!(
+            matches!(&cmds[..], [(ExportSource::Rows(r), false)] if r.rows.len() == 3),
+            "{sql}: {cmds:?}"
+        );
+    }
+}
+
+#[test]
+fn a_statement_that_cannot_be_understood_needs_confirmation_each_time() {
+    let sql = "SELECT * FROM t SOMETHING UNHEARD OF (";
+    let (mut p, _) = export_ready(sql);
+    p.open_export_dialog();
+    assert!(matches!(p.export.rerun, Rerun::NeedsConfirmation(_)));
+    assert!(sent(&mut p).is_empty(), "nothing without confirmation");
+    assert!(
+        p.export
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("again"))
+    );
+
+    p.export.confirm_rerun = true;
+    let cmds = sent(&mut p);
+    assert!(
+        matches!(&cmds[..], [(ExportSource::Query(q), true)] if q == sql),
+        "{cmds:?}"
+    );
+    p.close_export_dialog();
+    p.open_export_dialog();
+    assert!(!p.export.confirm_rerun, "not remembered");
+
+    // The rows on screen need none.
+    p.export.on_screen = true;
+    let cmds = sent(&mut p);
+    assert!(matches!(&cmds[..], [(ExportSource::Rows(_), false)]));
+}
+
+#[test]
+fn an_export_that_holds_the_session_says_so() {
+    let (mut p, tab) = export_ready("select 1");
+    p.open_export_dialog();
+    p.start_export();
+    let job = job_of(&p.take_commands());
+    p.handle(Event::ExportStarted {
+        job,
+        holds_session: true,
+    });
+    assert!(p.job(job).is_some_and(|j| j.holds_session));
+    assert!(matches!(&p.status, Some(Status::Info(m)) if m.contains("wait until it is done")));
+    p.run(tab);
+    assert!(matches!(&p.status, Some(Status::Info(m)) if m.contains("Waiting for the export")));
+    p.take_commands();
+    p.cancel(tab);
+    assert!(matches!(
+        p.take_commands().as_slice(),
+        [Command::Cancel { tab: t, .. }] if *t == tab
+    ));
 }

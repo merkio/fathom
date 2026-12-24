@@ -183,6 +183,8 @@ mod tests {
         let text = encode(&ClientFrame::Command(Box::new(Command::StartExport {
             job: client_core::JobId(7),
             session: SessionId(1),
+            tab: Some(TabId(2)),
+            confirmed: true,
             connection: domain::ConnectionId::new(),
             database: Some("shop".into()),
             source: client_core::ExportSource::Table {

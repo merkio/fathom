@@ -108,7 +108,7 @@ impl Presenter {
         if matches!(tab.state, TabState::Running)
             && let Some(session) = tab.session
         {
-            self.outbox.push(Command::Cancel(session));
+            self.outbox.push(Command::Cancel { session, tab: id });
         }
         if self.selected == Some(id) {
             self.selected = None;
@@ -156,6 +156,9 @@ impl Presenter {
             connection,
             text,
         });
+        if self.session_is_held(session) {
+            self.status_info("Waiting for the export that is using this session.");
+        }
     }
 
     pub fn cancel(&mut self, id: TabId) {
@@ -163,7 +166,7 @@ impl Presenter {
             && matches!(tab.state, TabState::Running)
             && let Some(session) = tab.session
         {
-            self.outbox.push(Command::Cancel(session));
+            self.outbox.push(Command::Cancel { session, tab: id });
         }
     }
 

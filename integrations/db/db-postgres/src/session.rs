@@ -27,6 +27,9 @@ pub(crate) struct PostgresSession {
     /// The user asked to cancel; a stream checks it between batches, where the server may have
     /// nothing left to interrupt.
     cancel_requested: AtomicBool,
+    /// A stream is setting its savepoint: interrupting that would abort the transaction the
+    /// savepoint is there to protect.
+    guarding: AtomicBool,
 }
 
 impl PostgresSession {
@@ -45,6 +48,7 @@ impl PostgresSession {
             control: Mutex::new(control),
             backend_pid: pid,
             cancel_requested: AtomicBool::new(false),
+            guarding: AtomicBool::new(false),
         })
     }
 
@@ -69,6 +73,43 @@ impl PostgresSession {
                 Ok(Err(_)) => continue,
             }
         }
+    }
+
+    /// Inside a transaction the user opened, an error or a cancel would abort it, losing
+    /// uncommitted changes. A stream therefore runs behind a savepoint there. Says whether one
+    /// was set.
+    async fn protect_transaction(&self) -> Result<bool, DbError> {
+        let mut conn = self.conn.lock().await;
+        // In a transaction block the transaction began before this statement did. (`sqlx`
+        // does not know about a `BEGIN` the user ran; the simple protocol keeps the two times
+        // equal outside a block.)
+        let inside: bool = sqlx::raw_sql("SELECT now() <> statement_timestamp()")
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(map_error)?
+            .try_get(0)
+            .map_err(map_error)?;
+        if inside {
+            sqlx::raw_sql("SAVEPOINT fathom_stream")
+                .execute(&mut *conn)
+                .await
+                .map_err(map_error)?;
+        }
+        Ok(inside)
+    }
+
+    async fn end_protection(&self, undo: bool) -> Result<(), DbError> {
+        let sql = if undo {
+            "ROLLBACK TO SAVEPOINT fathom_stream; RELEASE SAVEPOINT fathom_stream"
+        } else {
+            "RELEASE SAVEPOINT fathom_stream"
+        };
+        let mut conn = self.conn.lock().await;
+        sqlx::raw_sql(sql)
+            .execute(&mut *conn)
+            .await
+            .map_err(map_error)?;
+        Ok(())
     }
 
     /// Feeds the sink. The flag says the statement was left unfinished, so it still has to be
@@ -245,11 +286,26 @@ impl DbSession for PostgresSession {
             return Err(DbError::Unsupported("PostgreSQL only runs SQL".into()));
         }
         self.cancel_requested.store(false, Ordering::SeqCst);
-        let (outcome, unfinished) = self.feed(&req, sink).await;
+        self.guarding.store(true, Ordering::SeqCst);
+        let protected = self.protect_transaction().await;
+        self.guarding.store(false, Ordering::SeqCst);
+        let protected = protected?;
+        let (outcome, unfinished) = if self.cancel_requested.load(Ordering::SeqCst) {
+            (Err(DbError::Cancelled), false)
+        } else {
+            self.feed(&req, sink).await
+        };
         if unfinished {
             // Without this the rest of the result would be read just to be thrown away.
             let _ = self.cancel_backend().await;
             self.resync().await;
+        }
+        if protected {
+            let failed = outcome.is_err() || unfinished;
+            if outcome.is_err() && !unfinished {
+                self.resync().await;
+            }
+            self.end_protection(failed).await?;
         }
         outcome
     }
@@ -298,6 +354,9 @@ impl DbSession for PostgresSession {
 
     async fn cancel(&self) -> Result<(), DbError> {
         self.cancel_requested.store(true, Ordering::SeqCst);
+        if self.guarding.load(Ordering::SeqCst) {
+            return Ok(());
+        }
         self.cancel_backend().await
     }
 

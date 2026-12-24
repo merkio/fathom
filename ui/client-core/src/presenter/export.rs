@@ -2,12 +2,15 @@
 //! jobs that are running, and the Storage connections dialog.
 //!
 //! An export writes a new file in one of the configured destinations; it never overwrites. The
-//! data is a tab's statement (run again, without the grid's row limit), the rows ticked in the
-//! grid, or whole tables picked in the explorer (one file each). Each file is a job of its own
-//! that keeps going when the dialog is closed.
+//! data is a tab's statement (run again, without the grid's row limit), rows of the grid, or
+//! whole tables picked in the explorer (one file each). A statement that writes is never run
+//! again, so only its rows on screen can be exported; one that cannot be understood runs again
+//! only with the user's confirmation. Each file is a job of its own that keeps going when the
+//! dialog is closed.
 
 use application::export::ExportFormat;
 use application::registry::DestinationInfo;
+use application::usecases::{Rerun, rerun_of};
 use domain::QueryResult;
 
 use super::{Presenter, Status, TabState};
@@ -55,6 +58,10 @@ pub struct ExportJob {
     pub rows: u64,
     pub bytes: u64,
     pub state: JobState,
+    /// The tab's (or explorer's) session the export was started from.
+    pub session: SessionId,
+    /// It runs in that session, where other statements wait until it is done.
+    pub holds_session: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +75,12 @@ pub struct ExportUi {
     pub destination: Option<String>,
     /// Export only the rows ticked in the grid.
     pub selected_only: bool,
+    /// Export the rows the grid holds instead of running the statement again.
+    pub on_screen: bool,
+    /// Whether the tab's statement may be run again (set when the dialog opens).
+    pub rerun: Rerun,
+    /// The user confirmed that a statement Fathom cannot understand is executed again.
+    pub confirm_rerun: bool,
     pub dialog_open: bool,
     /// Whole tables to export (empty: the selected tab's result).
     pub tables: Vec<TableRef>,
@@ -85,6 +98,9 @@ impl Default for ExportUi {
             folder: String::new(),
             destination: None,
             selected_only: false,
+            on_screen: false,
+            rerun: Rerun::Allowed,
+            confirm_rerun: false,
             dialog_open: false,
             tables: Vec::new(),
             watching: Vec::new(),
@@ -266,6 +282,10 @@ impl Presenter {
         self.export.tables = tables;
         self.export.watching.clear();
         self.export.error = None;
+        // Every export is confirmed on its own.
+        self.export.confirm_rerun = false;
+        self.export.on_screen = false;
+        self.export.rerun = Rerun::Allowed;
         self.export.dialog_open = true;
     }
 
@@ -273,7 +293,22 @@ impl Presenter {
     pub fn open_export_dialog(&mut self) {
         if self.can_export() {
             self.show_export_dialog(Vec::new());
+            self.export.rerun = self.selected_rerun();
+            self.export.on_screen = matches!(self.export.rerun, Rerun::Refused(_));
         }
+    }
+
+    /// Whether the selected tab's statement may be run again for an export.
+    fn selected_rerun(&self) -> Rerun {
+        let Some(tab) = self.selected_tab() else {
+            return Rerun::Allowed;
+        };
+        let dialect = self
+            .open
+            .iter()
+            .find(|o| o.connection == tab.connection)
+            .map_or(domain::Dialect::ANSI, |o| o.dialect);
+        rerun_of(tab.executed_text(), &dialect)
     }
 
     /// Adds a table to the explorer's picked ones, or takes it out.
@@ -356,6 +391,14 @@ impl Presenter {
             .unwrap_or(0)
     }
 
+    /// Every row the tab's grid holds.
+    fn screen_rows(&self, tab: TabId) -> Option<QueryResult> {
+        match &self.tabs.iter().find(|t| t.id == tab)?.state {
+            TabState::Done(result) => Some(result.clone()),
+            _ => None,
+        }
+    }
+
     /// The tab's ticked rows as a result of their own.
     fn selected_rows(&self, tab: TabId) -> Option<QueryResult> {
         let t = self.tabs.iter().find(|t| t.id == tab)?;
@@ -428,6 +471,8 @@ impl Presenter {
                 &destination,
                 file,
                 None,
+                None,
+                false,
             );
         }
         // A table that was not among the picked ones leaves the pick alone.
@@ -450,6 +495,9 @@ impl Presenter {
         let Some(destination) = self.destination_or_say_why() else {
             return;
         };
+        // Judged here again, whatever the dialog showed.
+        let rerun = self.selected_rerun();
+        let from_grid = self.export.on_screen || matches!(rerun, Rerun::Refused(_));
         let source = if self.export.selected_only {
             match self.selected_rows(id) {
                 Some(rows) => ExportSource::Rows(rows),
@@ -458,7 +506,20 @@ impl Presenter {
                     return;
                 }
             }
+        } else if from_grid {
+            match self.screen_rows(id) {
+                Some(rows) => ExportSource::Rows(rows),
+                None => return,
+            }
         } else {
+            if let Rerun::NeedsConfirmation(why) = &rerun
+                && !self.export.confirm_rerun
+            {
+                self.export.error = Some(why.clone());
+                self.status = Some(Status::Error(why.clone()));
+                self.export.rerun = rerun;
+                return;
+            }
             ExportSource::Query(
                 self.tabs
                     .iter()
@@ -476,6 +537,8 @@ impl Presenter {
         let Some(session) = self.runnable_session(id) else {
             return;
         };
+        let confirmed = self.export.confirm_rerun && matches!(rerun, Rerun::NeedsConfirmation(_));
+        self.export.confirm_rerun = false;
         self.start_job(
             session,
             connection,
@@ -484,6 +547,8 @@ impl Presenter {
             &destination,
             self.export.name.clone(),
             table,
+            Some(id),
+            confirmed,
         );
     }
 
@@ -497,6 +562,8 @@ impl Presenter {
         destination: &str,
         name: String,
         table: Option<String>,
+        tab: Option<TabId>,
+        confirmed: bool,
     ) {
         let job = JobId(self.next_job);
         self.next_job += 1;
@@ -513,12 +580,16 @@ impl Presenter {
             rows: 0,
             bytes: 0,
             state: JobState::Queued,
+            session,
+            holds_session: false,
         });
         self.export.watching.push(job);
         self.export.error = None;
         self.outbox.push(Command::StartExport {
             job,
             session,
+            tab,
+            confirmed,
             connection,
             database,
             source,
@@ -563,12 +634,26 @@ impl Presenter {
         self.jobs.retain(|j| j.state.is_active());
     }
 
-    pub(super) fn on_export_started(&mut self, id: JobId) {
-        if let Some(job) = self.job_mut(id)
-            && job.state == JobState::Queued
-        {
+    pub(super) fn on_export_started(&mut self, id: JobId, holds_session: bool) {
+        let Some(job) = self.job_mut(id) else { return };
+        job.holds_session = holds_session;
+        if job.state == JobState::Queued {
             job.state = JobState::Running;
         }
+        if holds_session {
+            let file = job.file.clone();
+            self.status = Some(Status::Info(format!(
+                "`{file}` is exported in the tab's own session: other queries of that session \
+                 wait until it is done."
+            )));
+        }
+    }
+
+    /// Whether an export is using the session, so that a statement sent to it has to wait.
+    pub(super) fn session_is_held(&self, session: SessionId) -> bool {
+        self.jobs
+            .iter()
+            .any(|j| j.session == session && j.holds_session && j.state.is_active())
     }
 
     pub(super) fn on_export_progress(&mut self, id: JobId, rows: u64, bytes: u64) {

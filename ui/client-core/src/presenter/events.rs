@@ -5,7 +5,9 @@ use super::*;
 impl Presenter {
     pub fn handle(&mut self, event: Event) {
         match event {
-            Event::ExportStarted(job) => self.on_export_started(job),
+            Event::ExportStarted { job, holds_session } => {
+                self.on_export_started(job, holds_session);
+            }
             Event::ExportProgress { job, rows, bytes } => {
                 self.on_export_progress(job, rows, bytes);
             }

@@ -105,7 +105,14 @@ fn allowed_workspace_deps(role: &Role) -> Option<&'static [&'static str]> {
         Role::Adapter | Role::TestSupport => Some(&["domain", "ports", "sql-tools"]),
         Role::Client => Some(&["domain", "application", "sql-tools"]),
         Role::Ui => Some(&["domain", "application", "client-core", "sql-tools"]),
-        Role::Backend => Some(&["domain", "application", "client-core", "protocol"]),
+        // `sql-tools` is the pure toolkit beside `domain`.
+        Role::Backend => Some(&[
+            "domain",
+            "application",
+            "client-core",
+            "protocol",
+            "sql-tools",
+        ]),
         Role::Server => Some(&[
             "domain",
             "application",

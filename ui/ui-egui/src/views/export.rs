@@ -1,4 +1,5 @@
 use application::export::ExportFormat;
+use application::usecases::Rerun;
 use eframe::egui::{self, Frame, Margin, RichText, Stroke};
 
 use crate::theme;
@@ -81,6 +82,15 @@ pub fn job_row(ui: &mut egui::Ui, job: &ExportJob) -> Option<JobId> {
         JobState::Failed(message) => (message.clone(), pal.danger),
     };
     ui.label(RichText::new(text).size(11.0).color(color));
+    if job.holds_session && job.state.is_active() {
+        ui.label(
+            RichText::new(
+                "Runs in the tab's session: other queries of that session wait until it is done.",
+            )
+            .size(11.0)
+            .color(pal.warning),
+        );
+    }
     cancel
 }
 
@@ -99,6 +109,9 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
     let mut folder = p.export.folder.clone();
     let mut format = p.export.format;
     let mut selected_only = p.export.selected_only;
+    let mut on_screen = p.export.on_screen;
+    let mut confirm_rerun = p.export.confirm_rerun;
+    let rerun = p.export.rerun.clone();
     let ticked = p.selected_row_count();
     let hint = p.export_row_hint();
     let watched: Vec<ExportJob> = p
@@ -300,8 +313,29 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
                     }
                     theme::section_label(ui, "Rows");
                     ui.horizontal(|ui| {
-                        ui.selectable_value(&mut selected_only, false, format!("All ({hint}+)"))
-                            .on_hover_text("The query is run again, without the grid's limit");
+                        // Running the statement again.
+                        if !matches!(rerun, Rerun::Refused(_))
+                            && ui
+                                .selectable_label(
+                                    !selected_only && !on_screen,
+                                    format!("All ({hint}+)"),
+                                )
+                                .on_hover_text("The query is run again, without the grid's limit")
+                                .clicked()
+                        {
+                            (selected_only, on_screen) = (false, false);
+                        }
+                        if rerun != Rerun::Allowed
+                            && ui
+                                .selectable_label(
+                                    !selected_only && on_screen,
+                                    format!("On screen ({hint})"),
+                                )
+                                .on_hover_text("The rows in the grid; nothing is executed")
+                                .clicked()
+                        {
+                            (selected_only, on_screen) = (false, true);
+                        }
                         ui.add_enabled_ui(ticked > 0, |ui| {
                             ui.selectable_value(
                                 &mut selected_only,
@@ -312,6 +346,22 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
                     });
                 });
             });
+            if tables.is_empty() {
+                match &rerun {
+                    Rerun::Allowed => {}
+                    Rerun::Refused(why) => {
+                        ui.add_space(6.0);
+                        ui.label(RichText::new(why).color(pal.warning));
+                    }
+                    Rerun::NeedsConfirmation(why) => {
+                        ui.add_space(6.0);
+                        ui.label(RichText::new(why).color(pal.warning));
+                        if !selected_only && !on_screen {
+                            ui.checkbox(&mut confirm_rerun, "Execute this statement again");
+                        }
+                    }
+                }
+            }
 
             ui.add_space(8.0);
             Frame::NONE
@@ -320,10 +370,10 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
                 .inner_margin(Margin::symmetric(12, 8))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    let what = if tables.is_empty() {
-                        "Exports the last executed result."
-                    } else {
+                    let what = if !tables.is_empty() {
                         "Exports every row of each table."
+                    } else {
+                        "Exports the last executed result."
                     };
                     ui.label(RichText::new(what).strong());
                     ui.label(
@@ -356,8 +406,16 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
                         1 => "Export table".to_owned(),
                         n => format!("Export {n} tables"),
                     };
+                    let unconfirmed = tables.is_empty()
+                        && matches!(rerun, Rerun::NeedsConfirmation(_))
+                        && !selected_only
+                        && !on_screen
+                        && !confirm_rerun;
                     export = ui
-                        .add_enabled(current.is_some(), theme::primary_button(label))
+                        .add_enabled(
+                            current.is_some() && !unconfirmed,
+                            theme::primary_button(label),
+                        )
                         .clicked();
                     cancel = ui.button("Cancel").clicked();
                 });
@@ -368,6 +426,8 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
     p.export.folder = folder;
     p.export.format = format;
     p.export.selected_only = selected_only && ticked > 0;
+    p.export.on_screen = on_screen;
+    p.export.confirm_rerun = confirm_rerun;
     if let Some(name) = choose {
         p.choose_destination(&name);
     }

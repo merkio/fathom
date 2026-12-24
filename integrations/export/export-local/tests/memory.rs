@@ -44,8 +44,9 @@ async fn export(
             ExportData::Statement {
                 connection: ConnectionId::new(),
                 session: &session,
-                sql: "select *",
+                sql: "select 1",
                 read_only: true,
+                confirmed: false,
             },
             ExportTarget {
                 storage,

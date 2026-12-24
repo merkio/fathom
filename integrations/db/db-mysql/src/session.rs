@@ -18,6 +18,17 @@ use crate::introspect;
 use crate::values::{map_row, type_name};
 
 const RESYNC_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long the server may wait for a stream's reader.
+const SLOW_READER_SECONDS: u64 = 600;
+
+async fn set_net_write_timeout(conn: &mut MySqlConnection, seconds: u64) {
+    // A number, so formatting it in is safe. Failing only means the server's limit stays.
+    let _ = sqlx::query(AssertSqlSafe(format!(
+        "SET SESSION net_write_timeout = {seconds}"
+    )))
+    .execute(conn)
+    .await;
+}
 
 /// One query connection plus one control connection used only to cancel running statements.
 ///
@@ -76,6 +87,23 @@ impl MySqlSession {
         }
     }
 
+    /// A slow destination must not make the server give up on us (it waits 60 s by default).
+    /// Returns the value to put back: the session may be one the user works in.
+    async fn allow_slow_reader(&self) -> Option<u64> {
+        let mut conn = self.conn.lock().await;
+        let before: u64 = sqlx::query("SELECT CAST(@@session.net_write_timeout AS UNSIGNED)")
+            .fetch_one(&mut *conn)
+            .await
+            .ok()?
+            .try_get(0)
+            .ok()?;
+        if before >= SLOW_READER_SECONDS {
+            return None;
+        }
+        set_net_write_timeout(&mut conn, SLOW_READER_SECONDS).await;
+        Some(before)
+    }
+
     /// Feeds the sink. The flag says the statement was left unfinished, so it still has to be
     /// stopped on the server.
     async fn feed(
@@ -84,10 +112,6 @@ impl MySqlSession {
         sink: &mut dyn RowSink,
     ) -> (Result<StreamOutcome, DbError>, bool) {
         let mut conn = self.conn.lock().await;
-        // A slow destination must not make the server give up on us (the default is 60 s).
-        let _ = sqlx::query("SET SESSION net_write_timeout = 600")
-            .execute(&mut *conn)
-            .await;
         // Preparing does not run the statement and tells its columns, also when it has no rows.
         let statement = match (&mut *conn)
             .prepare(AssertSqlSafe(req.text.clone()).into_sql_str())
@@ -266,11 +290,22 @@ impl DbSession for MySqlSession {
             return Err(DbError::Unsupported("MySQL only runs SQL".into()));
         }
         self.cancel_requested.store(false, Ordering::SeqCst);
+        let restore = self.allow_slow_reader().await;
         self.running.store(true, Ordering::SeqCst);
-        let (outcome, unfinished) = self.feed(&req, sink).await;
+        let (outcome, unfinished) = if self.cancel_requested.load(Ordering::SeqCst) {
+            (Err(DbError::Cancelled), false)
+        } else {
+            self.feed(&req, sink).await
+        };
         if unfinished {
             let _ = self.kill_query().await;
             self.resync().await;
+        }
+        if let Some(seconds) = restore {
+            if outcome.is_err() && !unfinished {
+                self.resync().await;
+            }
+            set_net_write_timeout(&mut *self.conn.lock().await, seconds).await;
         }
         self.running.store(false, Ordering::SeqCst);
         if self.cancel_requested.swap(false, Ordering::SeqCst) {

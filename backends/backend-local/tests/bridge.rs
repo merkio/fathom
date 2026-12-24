@@ -1228,6 +1228,16 @@ impl ExportEnv {
         format: ExportFormat,
         name: &str,
     ) -> Result<ExportDone, String> {
+        // As in the app: only the result of a statement that ran can be exported.
+        self.backend.send(Command::Execute {
+            tab: TabId(1),
+            session: s.0,
+            connection: s.1,
+            text: sql.into(),
+        });
+        let Event::QueryFinished { .. } = next(&self.events) else {
+            panic!("expected the query to finish")
+        };
         self.run(
             s,
             ExportSource::Query(sql.into()),
@@ -1250,6 +1260,8 @@ impl ExportEnv {
         self.backend.send(Command::StartExport {
             job: JobId(1),
             session: s.0,
+            tab: Some(TabId(1)),
+            confirmed: false,
             connection: s.1,
             database: None,
             source,
@@ -1261,7 +1273,7 @@ impl ExportEnv {
         });
         loop {
             match next(&self.events) {
-                Event::ExportStarted(_) | Event::ExportProgress { .. } => {}
+                Event::ExportStarted { .. } | Event::ExportProgress { .. } => {}
                 Event::ExportFinished {
                     job: JobId(1),
                     outcome,
@@ -1653,7 +1665,10 @@ fn only_settings_and_key_writes_are_ordered() {
     for command in [
         Command::LoadConnections,
         Command::LoadAiSettings,
-        Command::Cancel(SessionId(1)),
+        Command::Cancel {
+            session: SessionId(1),
+            tab: TabId(1),
+        },
         Command::AiStop(AiId(1)),
     ] {
         assert!(!command.is_ordered(), "{command:?} must stay concurrent");
@@ -1873,6 +1888,8 @@ impl JobEnv {
         self.backend.send(Command::StartExport {
             job: JobId(job),
             session: self.session,
+            tab: None,
+            confirmed: false,
             connection: self.connection,
             database: None,
             source: ExportSource::Table {
@@ -1995,7 +2012,7 @@ fn exports_beyond_the_limit_wait_and_can_be_cancelled_while_waiting() {
     }
     let mut started = std::collections::BTreeSet::new();
     e.until(|ev| {
-        if let Event::ExportStarted(job) = ev {
+        if let Event::ExportStarted { job, .. } = ev {
             started.insert(job.0);
         }
         started.len() == 4
@@ -2006,7 +2023,7 @@ fn exports_beyond_the_limit_wait_and_can_be_cancelled_while_waiting() {
     assert!(
         !seen
             .iter()
-            .any(|ev| matches!(ev, Event::ExportStarted(job) if job.0 == waiting))
+            .any(|ev| matches!(ev, Event::ExportStarted { job, .. } if job.0 == waiting))
     );
     e.gate.open();
     let mut finished = 0;
@@ -2065,4 +2082,225 @@ fn scripts_are_saved_listed_opened_and_deleted_through_the_backend() {
     backend.send(Command::ListScripts("Nowhere".into()));
     assert!(matches!(next(&events),
         Event::Scripts { result: Err(e), .. } if e.contains("not a configured")));
+}
+
+// ---- exports of queries whose session has state ----------------------------------------------
+
+impl JobEnv {
+    fn execute_on(&self, tab: u64, sql: &str) {
+        self.backend.send(Command::Execute {
+            tab: TabId(tab),
+            session: self.session,
+            connection: self.connection,
+            text: sql.into(),
+        });
+    }
+
+    fn finished(&self, tab: u64) -> Result<QueryResult, String> {
+        let mut seen =
+            self.until(|e| matches!(e, Event::QueryFinished { tab: t, .. } if t.0 == tab));
+        match seen.pop() {
+            Some(Event::QueryFinished { result, .. }) => result,
+            _ => unreachable!(),
+        }
+    }
+
+    /// Runs the statements in tab 1, one after the other.
+    fn ran(&self, statements: &[&str]) {
+        for sql in statements {
+            self.execute_on(1, sql);
+            self.finished(1).expect("statement");
+        }
+    }
+
+    fn export_query(&self, job: u64, sql: &str) {
+        self.backend.send(Command::StartExport {
+            job: JobId(job),
+            session: self.session,
+            tab: Some(TabId(1)),
+            confirmed: false,
+            connection: self.connection,
+            database: None,
+            source: ExportSource::Query(sql.into()),
+            destination: "Memory".into(),
+            folder: String::new(),
+            name: format!("q{job}"),
+            format: ExportFormat::Csv,
+            table: None,
+        });
+    }
+
+    fn started(&self, job: u64) -> bool {
+        let mut seen =
+            self.until(|e| matches!(e, Event::ExportStarted { job: j, .. } if j.0 == job));
+        match seen.pop() {
+            Some(Event::ExportStarted { holds_session, .. }) => holds_session,
+            _ => unreachable!(),
+        }
+    }
+
+    fn refusal(&self, job: u64) -> String {
+        match self.outcome_of(job) {
+            ExportOutcome::Failed(message) => message,
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_query_from_a_clean_session_is_exported_in_a_session_of_its_own() {
+    let e = job_env();
+    e.ran(&["select 1"]);
+    e.export_query(1, "select 1");
+    assert!(!e.started(1));
+    e.progress_of(1);
+    assert_eq!(e.driver.open_sessions(), 2);
+    e.gate.open();
+    assert!(matches!(e.outcome_of(1), ExportOutcome::Done(_)));
+
+    // Changes another tab makes to the session afterwards do not matter to that result.
+    e.execute_on(2, "SET search_path = other");
+    e.finished(2).expect("statement");
+    e.export_query(2, "select 1");
+    assert!(!e.started(2));
+    assert!(matches!(e.outcome_of(2), ExportOutcome::Done(_)));
+}
+
+#[test]
+fn a_query_from_a_session_with_state_runs_there_and_other_statements_wait() {
+    let e = job_env();
+    e.ran(&["SET search_path = other", "select 1"]);
+    e.export_query(1, "select 1");
+    assert!(e.started(1), "the user is told the session is taken");
+    e.progress_of(1);
+    assert_eq!(e.driver.open_sessions(), 1, "no session of its own");
+
+    // Another tab's statement waits; cancelling it stops only the wait.
+    e.execute_on(2, "select 2");
+    e.backend.send(Command::Cancel {
+        session: e.session,
+        tab: TabId(2),
+    });
+    assert!(e.finished(2).is_err_and(|m| m.contains("cancelled")));
+    assert_eq!(e.driver.cancels(), 0, "the export was not touched");
+
+    // A second export waits for the session; cancelling it does not touch the first.
+    e.export_query(2, "select 1");
+    assert!(e.started(2));
+    e.backend.send(Command::CancelExport(JobId(2)));
+    assert_eq!(e.outcome_of(2), ExportOutcome::Cancelled);
+    assert_eq!(e.driver.cancels(), 0);
+
+    e.execute_on(3, "select 3");
+    assert!(!e.driver.executed().contains(&"select 3".to_owned()));
+    e.gate.open();
+    assert!(matches!(e.outcome_of(1), ExportOutcome::Done(_)));
+    e.finished(3)
+        .expect("the waiting statement runs afterwards");
+}
+
+#[test]
+fn cancelling_the_export_that_holds_the_session_stops_it() {
+    let e = job_env();
+    e.ran(&["BEGIN", "select 1"]);
+    e.export_query(1, "select 1");
+    e.progress_of(1);
+    e.backend.send(Command::CancelExport(JobId(1)));
+    assert_eq!(e.outcome_of(1), ExportOutcome::Cancelled);
+    assert!(e.driver.cancels() >= 1);
+    assert!(e.files.text("q1.csv").is_none());
+    e.ran(&["select 2"]);
+}
+
+#[test]
+fn an_export_waiting_for_a_running_statement_can_be_cancelled_without_stopping_it() {
+    let e = job_env();
+    e.ran(&["SET a = 1", "select 1"]);
+    e.execute_on(2, "select slow");
+    e.export_query(1, "select 1");
+    assert!(e.started(1));
+    e.backend.send(Command::CancelExport(JobId(1)));
+    assert_eq!(e.outcome_of(1), ExportOutcome::Cancelled);
+    assert_eq!(e.driver.cancels(), 0, "the tab's statement goes on");
+
+    // The tab's own cancel does stop it.
+    e.backend.send(Command::Cancel {
+        session: e.session,
+        tab: TabId(2),
+    });
+    assert!(e.finished(2).is_err_and(|m| m.contains("cancelled")));
+    assert_eq!(e.driver.cancels(), 1);
+}
+
+#[test]
+fn a_table_export_from_a_session_with_state_runs_there() {
+    let e = job_env();
+    e.ran(&["CREATE TEMPORARY TABLE big (id int)"]);
+    e.start(1, "big.csv");
+    assert!(e.started(1));
+    e.progress_of(1);
+    assert_eq!(e.driver.open_sessions(), 1);
+    // Closing the connection cancels it like any other.
+    e.backend.send(Command::Disconnect(e.session));
+    assert_eq!(e.outcome_of(1), ExportOutcome::Cancelled);
+    assert!(e.files.text("big.csv").is_none());
+}
+
+#[test]
+fn results_whose_session_state_changed_or_is_gone_are_not_run_again() {
+    let mut e = job_env();
+    e.ran(&["SET search_path = a", "select 1"]);
+    // Another tab of the same session changes it after the result was shown.
+    e.execute_on(2, "SET search_path = b");
+    e.finished(2).expect("statement");
+    let before = e.driver.executed().len();
+    e.export_query(1, "select 1");
+    assert!(e.refusal(1).contains("Run the query again"));
+    assert_eq!(e.driver.executed().len(), before, "nothing was executed");
+
+    // The session is closed and the database opened again: its state is gone.
+    e.ran(&["select 1"]);
+    e.backend.send(Command::Disconnect(e.session));
+    e.backend.send(Command::Connect(e.connection));
+    let mut seen = e.until(|ev| matches!(ev, Event::Connected { .. }));
+    let Some(Event::Connected {
+        result: Ok(session),
+        ..
+    }) = seen.pop()
+    else {
+        panic!("connect")
+    };
+    e.backend.send(Command::StartExport {
+        job: JobId(2),
+        session,
+        tab: Some(TabId(1)),
+        confirmed: false,
+        connection: e.connection,
+        database: None,
+        source: ExportSource::Query("select 1".into()),
+        destination: "Memory".into(),
+        folder: String::new(),
+        name: "gone".into(),
+        format: ExportFormat::Csv,
+        table: None,
+    });
+    assert!(e.refusal(2).contains("Run the query again"));
+
+    // A statement the backend never ran for that tab.
+    e.session = session;
+    e.export_query(3, "select 'something else'");
+    assert!(e.refusal(3).contains("Run the query again"));
+}
+
+#[test]
+fn the_backend_refuses_to_run_a_write_again_whatever_the_front_end_sends() {
+    let e = job_env();
+    e.ran(&["DELETE FROM t RETURNING *"]);
+    e.export_query(1, "DELETE FROM t RETURNING *");
+    assert!(e.refusal(1).contains("rows on screen"));
+    assert_eq!(
+        e.driver.executed(),
+        ["DELETE FROM t RETURNING *"],
+        "only once"
+    );
 }

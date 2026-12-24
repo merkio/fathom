@@ -12,6 +12,7 @@ workspace = true
 domain = { path = "../../core/domain" }
 application = { path = "../../core/application" }
 client-core = { path = "../../ui/client-core" }
+sql-tools = { path = "../../core/sql-tools" }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time"] }
 futures = "0.3"
 secrecy = "0.10"

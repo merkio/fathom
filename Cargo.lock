@@ -1074,6 +1074,7 @@ dependencies = [
  "domain",
  "futures",
  "secrecy",
+ "sql-tools",
  "tempfile",
  "test-support",
  "tokio",
