@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use domain::{ConnectionProfile, Dialect, DriverKind, LimitStyle};
+use domain::{ConnectionProfile, DatabaseModel, Dialect, DriverKind, LimitStyle};
 use ports::{DatabaseDriver, DbError, DbSession};
 use rusqlite::{Connection, OpenFlags};
 use secrecy::SecretString;
@@ -12,6 +12,7 @@ pub(crate) const SQLITE_DIALECT: Dialect = Dialect {
     // SQLite compares identifiers case-insensitively, so mixed case needs no quoting.
     quote_mixed_case: false,
     limit_style: LimitStyle::Limit,
+    databases: DatabaseModel::Single,
     keywords: &[
         "SELECT",
         "FROM",

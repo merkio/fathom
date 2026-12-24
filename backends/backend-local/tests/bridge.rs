@@ -952,6 +952,7 @@ fn ui_prefs_round_trip_through_the_backend() {
         explorer: false,
         results: true,
         side_panel: false,
+        all_databases: true,
     };
     e.backend.send(Command::SaveUiPrefs(saved));
     e.backend.send(Command::LoadUiPrefs);
@@ -1596,4 +1597,132 @@ fn storage_connections_can_be_added_tested_listed_and_deleted() {
         panic!("expected Destinations")
     };
     assert!(items.iter().all(|i| i.name != "Mine"));
+}
+
+// ---- databases of a server and stored tabs ------------------------------------------------
+
+/// A backend whose driver has two databases, and the saved connection in it.
+fn databases_env() -> (Backend, Receiver<Event>, FakeDriver, domain::ConnectionId) {
+    let info = |name: &str| domain::DatabaseInfo {
+        name: name.into(),
+        accessible: true,
+        system: false,
+    };
+    let driver = FakeDriver::new("fake").with_databases(domain::DatabaseList {
+        current: Some("app".into()),
+        databases: vec![info("app"), info("shop")],
+    });
+    let mut drivers = DriverRegistry::new();
+    drivers.register(Arc::new(driver.clone()));
+    let use_cases = UseCases::new(
+        Ports {
+            connections: Arc::new(InMemoryConnections::default()),
+            history: Arc::new(InMemoryHistory::default()),
+            secrets: Arc::new(InMemorySecrets::default()),
+            clock: Arc::new(SystemClock),
+            drivers: Arc::new(drivers),
+            providers: Arc::new(LlmRegistry::new()),
+            settings: Arc::new(InMemorySettings::default()),
+            saved_queries: Arc::new(InMemorySavedQueries::default()),
+        },
+        ExecuteOptions::default(),
+    );
+    let (backend, events) = Backend::spawn(Arc::new(use_cases), || {});
+    let profile = ConnectionProfile::new("fake", DriverKind::new("fake"), "localhost");
+    let id = profile.id;
+    backend.send(Command::SaveConnection {
+        profile,
+        password: None,
+    });
+    assert!(matches!(next(&events), Event::Saved(Ok(_))));
+    (backend, events, driver, id)
+}
+
+#[test]
+fn a_second_database_gets_its_own_session() {
+    let (backend, events, driver, id) = databases_env();
+    backend.send(Command::Connect(id));
+    let Event::Connected {
+        result: Ok(first), ..
+    } = next(&events)
+    else {
+        panic!("expected a session")
+    };
+    backend.send(Command::OpenDatabase {
+        connection: id,
+        database: "shop".into(),
+    });
+    let Event::DatabaseOpened {
+        database,
+        result: Ok(second),
+        ..
+    } = next(&events)
+    else {
+        panic!("expected the database")
+    };
+    assert_eq!(database, "shop");
+    assert_ne!(first, second);
+    assert_eq!(driver.connected_to(), [None, Some("shop".into())]);
+
+    backend.send(Command::LoadDatabases(second));
+    assert!(matches!(next(&events),
+        Event::Databases { session, result: Ok(list) }
+            if session == second
+                && list.current.as_deref() == Some("shop")
+                && list.databases.len() == 2));
+    backend.send(Command::LoadDatabases(SessionId(99)));
+    assert!(matches!(
+        next(&events),
+        Event::Databases { result: Err(_), .. }
+    ));
+}
+
+#[test]
+fn the_default_database_is_saved_and_used_by_the_next_connect() {
+    let (backend, events, driver, id) = databases_env();
+    backend.send(Command::SetDefaultDatabase {
+        connection: id,
+        database: "shop".into(),
+    });
+    assert!(matches!(next(&events),
+        Event::DefaultDatabaseSaved(Ok(p)) if p.database.as_deref() == Some("shop")));
+    backend.send(Command::Connect(id));
+    assert!(matches!(
+        next(&events),
+        Event::Connected { result: Ok(_), .. }
+    ));
+    assert_eq!(driver.connected_to(), [Some("shop".into())]);
+    backend.send(Command::SetDefaultDatabase {
+        connection: domain::ConnectionId::new(),
+        database: "shop".into(),
+    });
+    assert!(matches!(next(&events), Event::DefaultDatabaseSaved(Err(_))));
+}
+
+#[test]
+fn tabs_round_trip_per_connection_through_the_backend() {
+    use application::usecases::SavedTab;
+    let (backend, events, _, id) = databases_env();
+    let tabs = vec![SavedTab {
+        title: "one".into(),
+        text: "select 1".into(),
+        database: Some("shop".into()),
+        saved: None,
+    }];
+    backend.send(Command::SaveTabs {
+        connection: id,
+        tabs: tabs.clone(),
+    });
+    // Saving is ordered and silent; wait for it through another ordered command.
+    backend.send(Command::SetDefaultDatabase {
+        connection: id,
+        database: "app".into(),
+    });
+    assert!(matches!(next(&events), Event::DefaultDatabaseSaved(Ok(_))));
+    backend.send(Command::LoadTabs(id));
+    assert!(matches!(next(&events),
+        Event::Tabs { result: Ok(t), .. } if t == tabs));
+    backend.send(Command::LoadTabs(domain::ConnectionId::new()));
+    assert!(matches!(next(&events),
+        Event::Tabs { result: Ok(t), .. } if t.is_empty()));
 }

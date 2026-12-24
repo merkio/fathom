@@ -70,8 +70,8 @@ impl Presenter {
         let open = self
             .open
             .iter()
-            .find(|o| o.session == tab.session)
-            .ok_or("The connection of this tab is closed.")?;
+            .find(|o| Some(o.session) == tab.session)
+            .ok_or("The database of this tab is not open yet.")?;
         let driver = self
             .connections
             .iter()

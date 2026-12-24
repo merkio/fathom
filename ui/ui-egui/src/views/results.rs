@@ -455,8 +455,13 @@ pub fn review_dialog(ctx: &egui::Context, p: &mut Presenter) {
         .count();
     let connection = p
         .selected_tab()
-        .and_then(|t| p.open.iter().find(|o| o.session == t.session))
-        .map(|o| o.name.clone())
+        .and_then(|t| {
+            let open = p.open.iter().find(|o| o.connection == t.connection)?;
+            Some(match &t.database {
+                Some(db) => format!("{} / {db}", open.name),
+                None => open.name.clone(),
+            })
+        })
         .unwrap_or_default();
     let (mut apply, mut cancel) = (false, false);
     let mut unstage_pick: Option<usize> = None;

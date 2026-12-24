@@ -2,7 +2,7 @@
 //! and call the methods; a `Client` drains `take_commands` into the gateway and feeds events to
 //! `handle`. The state lives here; behaviour is split by feature into the child modules.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use web_time::Instant;
@@ -10,10 +10,10 @@ use web_time::Instant;
 use application::ports::HistoryEntry;
 use application::usecases::{AiSettings, CompleteSql, InlineSettings, ThemePreference, UiPrefs};
 use domain::{
-    ConnectionId, ConnectionProfile, Dialect, DriverKind, ModelId, ProviderId, QueryResult,
-    SchemaTree,
+    ConnectionId, ConnectionProfile, DatabaseInfo, DatabaseModel, Dialect, DriverKind, ModelId,
+    ProviderId, QueryResult, SchemaTree,
 };
-use sql_tools::{CompletionRequest, Suggestion, changes_schema};
+use sql_tools::{CompletionRequest, Suggestion, changes_databases, changes_schema};
 
 use crate::ai::{AiMode, AiRun, AiRunState, AiState, Followup};
 use application::registry::DestinationInfo;
@@ -22,11 +22,14 @@ use crate::bridge::{AiAsk, AiTask, Command, Event, SessionId, TabId};
 use crate::form::ConnectionForm;
 use crate::inline::{Ghost, InlineState, Snapshot};
 
+mod databases;
 mod export;
 mod grid;
 mod instances;
 mod palette;
 mod saved;
+mod saved_tabs;
+pub use databases::{DatabaseNode, DatabaseState};
 pub use export::{ExportUi, StorageForm, TestState};
 pub use grid::{GridState, NULL_TEXT, ReviewKind, ReviewLine};
 pub use instances::{DatabaseRow, InstanceTab, InstancesState};
@@ -53,6 +56,14 @@ pub struct OpenConnection {
     pub name: String,
     pub dialect: Dialect,
     pub schema: Load<SchemaTree>,
+    /// The database of the server this session is in (`None` for single-database engines, and
+    /// until the server said which one when the profile names none).
+    pub database: Option<String>,
+    /// `LoadDatabases` commands not yet answered.
+    lists_in_flight: u32,
+    /// A script with `USE` was run here, so the database is not known for sure until the
+    /// server says it again. Nothing runs meanwhile.
+    use_pending: bool,
 }
 
 #[derive(Debug)]
@@ -81,7 +92,15 @@ pub struct CompletionState {
 #[derive(Debug)]
 pub struct QueryTab {
     pub id: TabId,
-    pub session: SessionId,
+    pub connection: ConnectionId,
+    /// The session it runs in; `None` while its database is not open.
+    pub session: Option<SessionId>,
+    /// The database it shows. SQL never runs in another one.
+    pub database: Option<String>,
+    /// The database the user asked to switch to, while it is being opened.
+    pub switching: Option<String>,
+    /// The database the statement last sent for execution ran in.
+    ran_in: Option<String>,
     pub title: String,
     pub text: String,
     /// The statement last sent for execution (the text may be edited while it runs).
@@ -161,6 +180,20 @@ pub struct Presenter {
     pub explorer_selected: Option<(SessionId, String, String)>,
     /// Where the editor cursor was last drawn (tab, byte offset), for the status bar.
     last_cursor: Option<(TabId, usize)>,
+    /// The databases of each connected server.
+    databases: HashMap<ConnectionId, Vec<DatabaseInfo>>,
+    /// Connections asked to disconnect and not yet gone: nothing more is opened on them.
+    closing: HashSet<ConnectionId>,
+    /// Databases being opened.
+    opening: HashSet<(ConnectionId, String)>,
+    /// Databases that could not be opened, with why.
+    open_errors: HashMap<(ConnectionId, String), String>,
+    /// A switch waiting for the user to confirm that staged row edits may be dropped.
+    pub confirm_switch: Option<(TabId, String)>,
+    /// Connections whose stored tabs have been loaded (only those are ever saved).
+    tab_sync: HashMap<ConnectionId, saved_tabs::TabSync>,
+    /// The blank tab opened on connect, replaced by the stored ones.
+    initial_tabs: HashMap<ConnectionId, TabId>,
     dialects: Vec<(DriverKind, Dialect)>,
     next_tab: u64,
     outbox: Vec<Command>,
@@ -237,6 +270,13 @@ impl Presenter {
             explorer_filter: String::new(),
             explorer_selected: None,
             last_cursor: None,
+            databases: HashMap::new(),
+            closing: HashSet::new(),
+            opening: HashSet::new(),
+            open_errors: HashMap::new(),
+            confirm_switch: None,
+            tab_sync: HashMap::new(),
+            initial_tabs: HashMap::new(),
             dialects,
             next_tab: 1,
             outbox,
@@ -259,6 +299,12 @@ impl Presenter {
     }
 
     pub fn take_commands(&mut self) -> Vec<Command> {
+        self.take_commands_at(Instant::now())
+    }
+
+    /// [`Self::take_commands`] at a given time, which paces the saving of the tabs.
+    pub fn take_commands_at(&mut self, now: Instant) -> Vec<Command> {
+        self.save_changed_tabs(now);
         std::mem::take(&mut self.outbox)
     }
 }

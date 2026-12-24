@@ -9,7 +9,7 @@ impl Presenter {
         let Some(tab) = self.tabs.iter().find(|t| t.id == id) else {
             return Vec::new();
         };
-        let Some(open) = self.open.iter().find(|o| o.session == tab.session) else {
+        let Some(open) = self.open.iter().find(|o| Some(o.session) == tab.session) else {
             return Vec::new();
         };
         let Load::Ready(schema) = &open.schema else {
@@ -107,7 +107,7 @@ impl Presenter {
         self.tabs
             .iter()
             .find(|t| t.id == id)
-            .and_then(|t| self.open.iter().find(|o| o.session == t.session))
+            .and_then(|t| self.open.iter().find(|o| o.connection == t.connection))
             .map_or(Dialect::ANSI, |o| o.dialect)
     }
 }

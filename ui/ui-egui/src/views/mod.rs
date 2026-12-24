@@ -70,12 +70,42 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
         .show(ui, |ui| editor::show(ui, p));
     connections::show_form(ui.ctx(), p);
     results::review_dialog(ui.ctx(), p);
+    switch_dialog(ui.ctx(), p);
     storage::show(ui.ctx(), p);
     export::show(ui.ctx(), p);
     saved::save_dialog(ui.ctx(), p);
     instances::show(ui.ctx(), p);
     shortcuts_dialog::show(ui.ctx(), p);
     palette::show(ui.ctx(), p);
+}
+
+/// Asks before a database switch drops staged row edits.
+fn switch_dialog(ctx: &egui::Context, p: &mut Presenter) {
+    let Some((_, database)) = p.confirm_switch.clone() else {
+        return;
+    };
+    let escape = p.palette.is_none()
+        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+    let (mut switch, mut keep) = (false, false);
+    egui::Window::new("Switch database?")
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(ctx, |ui| {
+            ui.label(format!(
+                "This tab has row edits that are not applied. Switching to `{database}` drops them."
+            ));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                switch = ui.button("Discard and switch").clicked();
+                keep = ui.button("Cancel").clicked();
+            });
+        });
+    if switch {
+        p.confirm_database_switch();
+    } else if keep || escape {
+        p.cancel_database_switch();
+    }
 }
 
 /// Window-wide shortcuts. The palette owns the keyboard while it is open.
@@ -128,9 +158,12 @@ fn header(ui: &mut egui::Ui, p: &mut Presenter) {
             let connection = p
                 .open
                 .iter()
-                .find(|o| o.session == t.session)
+                .find(|o| o.connection == t.connection)
                 .map_or("", |o| o.name.as_str());
-            format!("{connection} / {}", t.title)
+            match &t.database {
+                Some(db) => format!("{connection} / {db} / {}", t.title),
+                None => format!("{connection} / {}", t.title),
+            }
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
@@ -197,14 +230,15 @@ fn status_bar(ui: &mut egui::Ui, p: &Presenter) {
     let pal = *theme::palette(ui);
     ui.horizontal(|ui| {
         let tab = p.selected_tab();
-        let open = tab.and_then(|t| p.open.iter().find(|o| o.session == t.session));
+        let open = tab.and_then(|t| p.open.iter().find(|o| o.connection == t.connection));
         let profile = open.and_then(|o| p.connections.iter().find(|c| c.id == o.connection));
         match (open, profile) {
             (Some(o), Some(c)) => {
                 ui.label(RichText::new("\u{2713} Connected").color(pal.success));
                 let place = place_label(c);
-                let db = database_label(c);
-                let text = if db.is_empty() || c.driver_kind.as_str() == "sqlite" {
+                // The tab's real database; a SQLite file is already the place.
+                let db = tab.and_then(|t| t.database.clone()).unwrap_or_default();
+                let text = if db.is_empty() {
                     place
                 } else {
                     format!("{place} / {db}")

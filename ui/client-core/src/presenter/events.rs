@@ -108,6 +108,14 @@ impl Presenter {
                     Err(e) => Status::Error(e),
                 });
             }
+            Event::DatabaseOpened {
+                connection,
+                database,
+                result,
+            } => self.on_database_opened(connection, database, result),
+            Event::Databases { session, result } => self.on_databases(session, result),
+            Event::DefaultDatabaseSaved(result) => self.on_default_saved(result),
+            Event::Tabs { connection, result } => self.on_tabs(connection, result),
             Event::Connected { connection, result } => {
                 self.connecting.remove(&connection);
                 match result {
@@ -150,28 +158,30 @@ impl Presenter {
     }
 
     pub(super) fn on_connected(&mut self, connection: ConnectionId, session: SessionId) {
-        let name = self
-            .connections
-            .iter()
-            .find(|p| p.id == connection)
-            .map(|p| p.name.clone())
-            .unwrap_or_else(|| "connection".into());
-        let dialect = self
-            .connections
-            .iter()
-            .find(|p| p.id == connection)
-            .and_then(|p| self.dialects.iter().find(|(k, _)| *k == p.driver_kind))
-            .map_or(Dialect::ANSI, |(_, d)| *d);
+        let profile = self.connections.iter().find(|p| p.id == connection);
+        let name = profile.map_or_else(|| "connection".into(), |p| p.name.clone());
+        let dialect = profile.map_or(Dialect::ANSI, |p| self.dialect_of(&p.driver_kind));
+        let database = profile
+            .filter(|_| dialect.databases != DatabaseModel::Single)
+            .and_then(|p| p.database.clone())
+            .filter(|d| !d.is_empty());
         self.open.push(OpenConnection {
             session,
             connection,
             name: name.clone(),
             dialect,
             schema: Load::Loading,
+            database,
+            lists_in_flight: 0,
+            use_pending: false,
         });
         self.outbox.push(Command::LoadSchema(session));
-        self.new_tab(session);
+        if let Some(tab) = self.new_tab(session) {
+            self.initial_tabs.insert(connection, tab);
+        }
         self.outbox.push(Command::LoadVisibility(connection));
+        self.load_databases(session);
+        self.outbox.push(Command::LoadTabs(connection));
         if self.choose_after_connect == Some(connection) {
             self.choose_after_connect = None;
             self.open_instances(Some(connection));
@@ -180,11 +190,26 @@ impl Presenter {
     }
 
     pub(super) fn on_disconnected(&mut self, session: SessionId) {
-        self.open.retain(|o| o.session != session);
+        // A session closed on its own (one database) is already gone from `open`.
+        let Some(connection) = self
+            .open
+            .iter()
+            .find(|o| o.session == session)
+            .map(|o| o.connection)
+        else {
+            return;
+        };
+        self.closing.remove(&connection);
+        self.tab_sync.remove(&connection);
+        self.initial_tabs.remove(&connection);
+        self.databases.remove(&connection);
+        self.opening.retain(|(c, _)| *c != connection);
+        self.open_errors.retain(|(c, _), _| *c != connection);
+        self.open.retain(|o| o.connection != connection);
         let closing: Vec<TabId> = self
             .tabs
             .iter()
-            .filter(|t| t.session == session)
+            .filter(|t| t.connection == connection)
             .map(|t| t.id)
             .collect();
         for id in closing {
@@ -200,23 +225,25 @@ impl Presenter {
         let Some(tab) = self.tab_mut(id) else { return };
         let session = tab.session;
         let executed = tab.executed.clone();
-        let stale_schema = result.is_ok()
-            && self
-                .open
-                .iter()
-                .find(|o| o.session == session)
-                .is_some_and(|o| changes_schema(&executed, &o.dialect));
-        let Some(tab) = self.tab_mut(id) else { return };
+        let succeeded = result.is_ok();
         tab.state = match result {
             Ok(r) => TabState::Done(r),
             Err(e) => TabState::Failed(e),
         };
         // A new result: whatever was staged for the old one no longer applies.
         tab.grid = GridState::default();
-        if stale_schema {
-            // The statement changed the schema, so the cached metadata (and with it the
-            // autocomplete data) is out of date.
-            self.refresh_schema(session);
+        if let Some(open) = self.open.iter().find(|o| Some(o.session) == session) {
+            let (session, dialect) = (open.session, open.dialect);
+            if succeeded && changes_schema(&executed, &dialect) {
+                // The statement changed the schema, so the cached metadata (and with it the
+                // autocomplete data) is out of date.
+                self.refresh_schema(session);
+            }
+            // Also after a failure: the statements before it did run.
+            if dialect.databases != DatabaseModel::Single && changes_databases(&executed, &dialect)
+            {
+                self.load_databases(session);
+            }
         }
         if let Some(connection) = self.tab_connection(id)
             && self.selected.and_then(|s| self.tab_connection(s)) == Some(connection)

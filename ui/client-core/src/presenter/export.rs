@@ -276,13 +276,13 @@ impl Presenter {
             )
         };
         let table = self.grid_source(id).map(|s| s.table);
-        let Some(tab) = self.tabs.iter().find(|t| t.id == id) else {
+        let Some(session) = self.runnable_session(id) else {
             return;
         };
         self.export.running = true;
         self.outbox.push(Command::Export {
             tab: id,
-            session: tab.session,
+            session,
             connection,
             source,
             destination,

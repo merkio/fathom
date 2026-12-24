@@ -14,8 +14,8 @@ use crate::registry::{DestinationRegistry, DriverRegistry, LlmRegistry};
 use crate::usecases::{
     AiSettingsStore, ApiKeys, ApplyChanges, Assistant, BrowseSchema, CloseSession,
     DeleteConnection, ExecuteOptions, ExecuteQuery, ExplorerVisibilityStore, ListConnections,
-    ListModels, OpenSession, QueryHistory, SaveConnection, SavedQueries, StorageConnections,
-    SuggestInline, TestConnection, UiPrefsStore,
+    ListModels, OpenSession, QueryHistory, SaveConnection, SavedQueries, SetDefaultDatabase,
+    StorageConnections, SuggestInline, TabsStore, TestConnection, UiPrefsStore,
 };
 
 /// The adapters (as ports) the use cases need.
@@ -54,6 +54,8 @@ pub struct UseCases {
     pub test_connection: TestConnection,
     pub open_session: OpenSession,
     pub close_session: CloseSession,
+    pub set_default_database: SetDefaultDatabase,
+    pub tabs: TabsStore,
     pub browse_schema: BrowseSchema,
     pub execute_query: ExecuteQuery,
     pub apply_changes: ApplyChanges,
@@ -92,6 +94,8 @@ impl UseCases {
             save_connection: SaveConnection::new(connections.clone(), secrets.clone()),
             delete_connection: DeleteConnection::new(connections.clone(), secrets.clone()),
             test_connection: TestConnection::new(drivers.clone(), secrets.clone()),
+            set_default_database: SetDefaultDatabase::new(connections.clone()),
+            tabs: TabsStore::new(settings.clone()),
             open_session: OpenSession::new(connections, drivers.clone(), secrets.clone()),
             close_session: CloseSession,
             browse_schema: BrowseSchema,

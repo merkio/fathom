@@ -161,11 +161,17 @@ impl Presenter {
             self.select_tab(existing);
             return;
         }
-        let session = q
-            .connection
-            .and_then(|c| self.open.iter().find(|o| o.connection == c))
-            .map(|o| o.session)
-            .or_else(|| self.selected_tab().map(|t| t.session))
+        let current = self
+            .selected_tab()
+            .filter(|t| q.connection.is_none_or(|c| c == t.connection))
+            .and_then(|t| t.session);
+        let session = current
+            .or_else(|| {
+                q.connection
+                    .and_then(|c| self.open.iter().find(|o| o.connection == c))
+                    .map(|o| o.session)
+            })
+            .or_else(|| self.selected_tab().and_then(|t| t.session))
             .or_else(|| self.open.first().map(|o| o.session));
         let Some(session) = session else {
             self.status = Some(Status::Error(

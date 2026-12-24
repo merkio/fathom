@@ -24,6 +24,23 @@ optional LLM assistance. It connects to PostgreSQL, MySQL/MariaDB, ClickHouse an
   explain, optimize, fix from an error, chat about the schema. Optional inline (ghost text) suggestions
 - Generated SQL is classified (read / write / DDL), shown for review, and **never run automatically**
 
+## Servers and databases
+
+A connection is a server. The **Database** field is optional: it is only where the connection
+starts (PostgreSQL falls back to the database named after the user, then `postgres`, then
+`template1`).
+
+- The explorer lists every database your credentials allow, empty ones included. **All databases**
+  also shows system databases and ones you may not open. **Manage...** chooses which to show.
+- Each editor tab is in one database, picked next to the connection name. **Set as default** makes
+  it the one the connection starts in. A statement only ever runs in the database its tab shows.
+- PostgreSQL sees one database per session, so expanding a database (or switching a tab to it)
+  opens another session; **Close** in the database's menu ends it. MySQL, MariaDB and ClickHouse
+  read all databases from one session, and running `USE name` on its own switches the tab.
+- Switching a tab drops its result; staged row edits are only dropped after you confirm.
+- Tabs that hold text are kept per connection (in the local SQLite file, like the query history)
+  and come back when you connect again.
+
 ## Editing rows
 
 Results of a plain `SELECT` from one table that has a primary key can be edited in the grid:

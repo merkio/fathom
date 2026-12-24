@@ -2,7 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use domain::{Catalog, Column, DataType, ForeignKey, Index, Schema, SchemaTree, Table, TableKind};
+use domain::{
+    Catalog, Column, DataType, DatabaseInfo, DatabaseList, ForeignKey, Index, Schema, SchemaTree,
+    Table, TableKind,
+};
 use ports::{DbError, IntrospectScope};
 use sqlx::postgres::PgConnection;
 use sqlx::{AssertSqlSafe, Row};
@@ -18,6 +21,31 @@ const RELATION_FILTER: &str = "c.relkind IN ('r', 'p', 'v', 'm')
 
 // Only the static `RELATION_FILTER` is interpolated into the queries below, never user input.
 type Key = (String, String); // (schema, table)
+
+/// Every database of the server. Templates are the server's own.
+pub(crate) async fn databases(conn: &mut PgConnection) -> Result<DatabaseList, DbError> {
+    let rows = sqlx::query(
+        "SELECT datname::text, datallowconn AND has_database_privilege(oid, 'CONNECT'),
+                datistemplate, datname = current_database()
+         FROM pg_database ORDER BY datname",
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(map_error)?;
+    let mut list = DatabaseList::default();
+    for r in rows {
+        let info = DatabaseInfo {
+            name: r.try_get(0).map_err(map_error)?,
+            accessible: r.try_get(1).map_err(map_error)?,
+            system: r.try_get(2).map_err(map_error)?,
+        };
+        if r.try_get(3).map_err(map_error)? {
+            list.current = Some(info.name.clone());
+        }
+        list.databases.push(info);
+    }
+    Ok(list)
+}
 
 pub(crate) async fn load(
     conn: &mut PgConnection,

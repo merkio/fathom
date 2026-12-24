@@ -5,8 +5,8 @@ use std::time::Instant;
 use async_trait::async_trait;
 use clickhouse::Client;
 use domain::{
-    ApplyOutcome, DataType, QueryLanguage, QueryRequest, QueryResult, ResultColumn, SchemaTree,
-    TableChanges, Value,
+    ApplyOutcome, DataType, DatabaseList, QueryLanguage, QueryRequest, QueryResult, ResultColumn,
+    SchemaTree, TableChanges, Value,
 };
 use ports::{DbError, DbSession, IntrospectScope};
 use serde_json::Value as Json;
@@ -166,6 +166,10 @@ impl ClickHouseSession {
 
 #[async_trait]
 impl DbSession for ClickHouseSession {
+    async fn list_databases(&self) -> Result<DatabaseList, DbError> {
+        introspect::databases(&self.client).await
+    }
+
     async fn introspect(&self, scope: IntrospectScope) -> Result<SchemaTree, DbError> {
         introspect::load(&self.client, &scope).await
     }

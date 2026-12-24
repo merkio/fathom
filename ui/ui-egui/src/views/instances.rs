@@ -147,7 +147,7 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
                                 ("Host", profile.host.clone()),
                                 ("Port", port.clone()),
                                 (
-                                    "Database",
+                                    "Default database",
                                     profile.database.clone().unwrap_or_else(|| "-".into()),
                                 ),
                                 ("User", profile.username.clone()),
@@ -273,7 +273,12 @@ fn databases_tab(
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
-                            RichText::new(format!("{} tables", row.tables)).color(pal.text_muted),
+                            RichText::new(if row.counted {
+                                format!("{} tables", row.tables)
+                            } else {
+                                "not open".to_owned()
+                            })
+                            .color(pal.text_muted),
                         );
                     });
                 });

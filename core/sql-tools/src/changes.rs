@@ -189,6 +189,17 @@ pub struct EditableSource {
 /// is guaranteed to carry every primary key column. Joins, grouping, `DISTINCT`, subqueries,
 /// expressions and aliases make a result non-editable.
 pub fn editable_source(sql: &str, tree: &SchemaTree) -> Option<EditableSource> {
+    editable_source_in(sql, tree, None)
+}
+
+/// [`editable_source`] for a session in `default_schema`: an unqualified table name can then only
+/// mean a table of that schema (on MySQL and ClickHouse the tree holds every database, and a
+/// namesake in another one must never be edited).
+pub fn editable_source_in(
+    sql: &str,
+    tree: &SchemaTree,
+    default_schema: Option<&str>,
+) -> Option<EditableSource> {
     let statements = Parser::parse_sql(&GenericDialect {}, sql).ok()?;
     let [Statement::Query(query)] = statements.as_slice() else {
         return None;
@@ -247,7 +258,8 @@ pub fn editable_source(sql: &str, tree: &SchemaTree) -> Option<EditableSource> {
         .find(|(s, t)| {
             t.name.eq_ignore_ascii_case(&table_name)
                 && schema_hint
-                    .as_ref()
+                    .as_deref()
+                    .or(default_schema)
                     .is_none_or(|h| s.name.eq_ignore_ascii_case(h))
         })?;
     if table.kind != domain::TableKind::Table || table.primary_key.is_empty() {

@@ -11,6 +11,7 @@ const THEME_KEY: &str = "ui.theme";
 const EXPLORER_KEY: &str = "ui.panel.explorer";
 const RESULTS_KEY: &str = "ui.panel.results";
 const SIDE_PANEL_KEY: &str = "ui.panel.side";
+const ALL_DATABASES_KEY: &str = "ui.explorer.all_databases";
 
 /// Which colour scheme to use. `System` follows the operating system.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -48,6 +49,9 @@ pub struct UiPrefs {
     pub explorer: bool,
     pub results: bool,
     pub side_panel: bool,
+    /// List system databases and ones the user may not open.
+    #[serde(default)]
+    pub all_databases: bool,
 }
 
 impl Default for UiPrefs {
@@ -57,6 +61,7 @@ impl Default for UiPrefs {
             explorer: true,
             results: true,
             side_panel: false,
+            all_databases: false,
         }
     }
 }
@@ -88,6 +93,7 @@ impl UiPrefsStore {
             explorer: flag(self.settings.get(EXPLORER_KEY).await?, d.explorer),
             results: flag(self.settings.get(RESULTS_KEY).await?, d.results),
             side_panel: flag(self.settings.get(SIDE_PANEL_KEY).await?, d.side_panel),
+            all_databases: flag(self.settings.get(ALL_DATABASES_KEY).await?, d.all_databases),
         })
     }
 
@@ -98,6 +104,9 @@ impl UiPrefsStore {
         self.settings.set(RESULTS_KEY, b(prefs.results)).await?;
         self.settings
             .set(SIDE_PANEL_KEY, b(prefs.side_panel))
+            .await?;
+        self.settings
+            .set(ALL_DATABASES_KEY, b(prefs.all_databases))
             .await?;
         Ok(())
     }
@@ -141,6 +150,7 @@ mod tests {
             explorer: false,
             results: false,
             side_panel: true,
+            all_databases: true,
         };
         block_on(store.save(&prefs)).unwrap();
         assert_eq!(block_on(store.load()).unwrap(), prefs);

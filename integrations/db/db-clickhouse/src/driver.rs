@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use clickhouse::Client;
-use domain::{ConnectionProfile, Dialect, DriverKind, LimitStyle};
+use domain::{ConnectionProfile, DatabaseModel, Dialect, DriverKind, LimitStyle};
 use ports::{DatabaseDriver, DbError, DbSession};
 use secrecy::{ExposeSecret, SecretString};
 
@@ -13,6 +13,7 @@ pub(crate) const CLICKHOUSE_DIALECT: Dialect = Dialect {
     // Identifiers are case-sensitive.
     quote_mixed_case: true,
     limit_style: LimitStyle::Limit,
+    databases: DatabaseModel::Shared,
     keywords: &[
         "SELECT",
         "FROM",

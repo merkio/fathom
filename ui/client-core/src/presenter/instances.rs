@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use domain::ConnectionId;
+use domain::{ConnectionId, DatabaseModel};
 
 use super::{Load, Presenter};
 use crate::bridge::Command;
@@ -30,6 +30,8 @@ pub struct InstancesState {
 pub struct DatabaseRow {
     pub name: String,
     pub tables: usize,
+    /// `tables` is known (a database that is not open cannot be counted).
+    pub counted: bool,
 }
 
 impl Presenter {
@@ -54,20 +56,70 @@ impl Presenter {
         }
     }
 
+    /// The saved choice that applies, if any. On engines with isolated databases, older versions
+    /// saved schema names here: when none of the saved names is a database of the server, nothing
+    /// counts as chosen. An explicitly empty choice stays empty.
+    fn choice(&self, id: ConnectionId) -> Option<&Vec<String>> {
+        let saved = self.visibility.get(&id)?;
+        if !saved.is_empty()
+            && self.model_of(id) == DatabaseModel::Isolated
+            && let Some(listed) = self.databases.get(&id)
+            && !listed.iter().any(|d| saved.contains(&d.name))
+        {
+            return None;
+        }
+        Some(saved)
+    }
+
     /// What starts ticked: the saved choice, or everything when nothing was chosen yet.
-    fn initial_checked(&self, id: ConnectionId) -> BTreeSet<String> {
-        match self.visibility.get(&id) {
+    pub(super) fn initial_checked(&self, id: ConnectionId) -> BTreeSet<String> {
+        match self.choice(id) {
             Some(saved) => saved.iter().cloned().collect(),
             None => self.databases_of(id).into_iter().map(|d| d.name).collect(),
         }
     }
 
-    /// The databases of an instance that is open and whose schema has loaded.
+    /// The databases of an open instance that the dialog lets the user choose from: the server's
+    /// user databases, or the loaded schemas of a single-database engine.
     pub fn databases_of(&self, id: ConnectionId) -> Vec<DatabaseRow> {
-        let Some(open) = self.open.iter().find(|o| o.connection == id) else {
+        let sessions = || self.open.iter().filter(move |o| o.connection == id);
+        let model = self.model_of(id);
+        if model != DatabaseModel::Single
+            && let Some(listed) = self.databases.get(&id)
+        {
+            // A shared engine's tree omits empty databases.
+            let empty = model == DatabaseModel::Shared
+                && sessions().any(|o| matches!(o.schema, Load::Ready(_)));
+            return listed
+                .iter()
+                .filter(|d| d.accessible && !d.system)
+                .map(|d| {
+                    let tables = sessions().find_map(|o| match &o.schema {
+                        // A session of an isolated engine only knows its own database.
+                        Load::Ready(tree) if model == DatabaseModel::Isolated => {
+                            (o.database.as_ref() == Some(&d.name)).then(|| tree.tables().count())
+                        }
+                        Load::Ready(tree) => tree
+                            .catalogs
+                            .iter()
+                            .flat_map(|c| &c.schemas)
+                            .find(|s| s.name == d.name)
+                            .map(|s| s.tables.len()),
+                        _ => None,
+                    });
+                    DatabaseRow {
+                        name: d.name.clone(),
+                        tables: tables.unwrap_or(0),
+                        counted: tables.is_some() || empty,
+                    }
+                })
+                .collect();
+        }
+        // An isolated engine's choice is between databases, never one session's schemas.
+        if model == DatabaseModel::Isolated {
             return Vec::new();
-        };
-        let Load::Ready(tree) = &open.schema else {
+        }
+        let Some(Load::Ready(tree)) = sessions().next().map(|o| &o.schema) else {
             return Vec::new();
         };
         tree.catalogs
@@ -76,6 +128,7 @@ impl Presenter {
             .map(|s| DatabaseRow {
                 name: s.name.clone(),
                 tables: s.tables.len(),
+                counted: true,
             })
             .collect()
     }
@@ -134,6 +187,7 @@ impl Presenter {
             .map(|o| o.session);
         if let Some(session) = session {
             self.refresh_schema(session);
+            self.load_databases(session);
         }
     }
 
@@ -169,8 +223,7 @@ impl Presenter {
 
     /// Whether the explorer shows `database` of `connection`.
     pub fn is_database_visible(&self, connection: ConnectionId, database: &str) -> bool {
-        self.visibility
-            .get(&connection)
+        self.choice(connection)
             .is_none_or(|v| v.iter().any(|n| n == database))
     }
 

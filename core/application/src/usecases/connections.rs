@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use domain::{ConnectionId, ConnectionProfile, SecretRef};
+use domain::{ConnectionId, ConnectionProfile, DatabaseModel, SecretRef};
 use secrecy::SecretString;
 
 use crate::error::UseCaseError;
@@ -152,13 +152,57 @@ impl OpenSession {
         &self,
         id: ConnectionId,
     ) -> Result<(ConnectionProfile, Box<dyn DbSession>), UseCaseError> {
-        let profile = match self.repo.get(id).await {
+        self.execute_in(id, None).await
+    }
+
+    /// Like [`Self::execute_with_profile`], in the named database of the server instead of the
+    /// profile's default one. Ignored by engines with a single database, where the profile's
+    /// `database` is the file itself.
+    pub async fn execute_in(
+        &self,
+        id: ConnectionId,
+        database: Option<String>,
+    ) -> Result<(ConnectionProfile, Box<dyn DbSession>), UseCaseError> {
+        let mut profile = match self.repo.get(id).await {
             Ok(p) => p,
             Err(StorageError::NotFound) => return Err(UseCaseError::ConnectionNotFound(id)),
             Err(e) => return Err(e.into()),
         };
+        let single = self
+            .drivers
+            .get(&profile.driver_kind)
+            .is_some_and(|d| d.dialect().databases == DatabaseModel::Single);
+        if let Some(database) = database.filter(|_| !single) {
+            profile.database = Some(database);
+        }
         let session = connect(&self.drivers, self.secrets.as_ref(), &profile, None).await?;
         Ok((profile, session))
+    }
+}
+
+/// Remembers the database a connection starts in.
+pub struct SetDefaultDatabase {
+    repo: Arc<dyn ConnectionRepository>,
+}
+
+impl SetDefaultDatabase {
+    pub fn new(repo: Arc<dyn ConnectionRepository>) -> Self {
+        Self { repo }
+    }
+
+    pub async fn execute(
+        &self,
+        id: ConnectionId,
+        database: String,
+    ) -> Result<ConnectionProfile, UseCaseError> {
+        let mut profile = match self.repo.get(id).await {
+            Ok(p) => p,
+            Err(StorageError::NotFound) => return Err(UseCaseError::ConnectionNotFound(id)),
+            Err(e) => return Err(e.into()),
+        };
+        profile.database = Some(database);
+        self.repo.save(profile.clone()).await?;
+        Ok(profile)
     }
 }
 

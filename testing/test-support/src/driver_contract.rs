@@ -8,7 +8,10 @@ use std::fmt::Debug;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use domain::{ConnectionProfile, QueryRequest, RowChange, SchemaTree, Table, TableChanges, Value};
+use domain::{
+    ConnectionProfile, DatabaseModel, QueryRequest, RowChange, SchemaTree, Table, TableChanges,
+    Value,
+};
 use futures::future::BoxFuture;
 use ports::{DatabaseDriver, DbError, DbSession, IntrospectScope};
 use secrecy::SecretString;
@@ -107,6 +110,7 @@ pub async fn run_database_driver_contract(
     values(session.as_ref()).await;
     errors(session.as_ref()).await;
     introspection(session.as_ref(), f).await;
+    databases(driver, session.as_ref(), f).await;
     writes_and_limits(session.as_ref(), f).await;
     row_changes(session.as_ref(), f).await;
     timeout_and_cancel(session.as_ref(), f, &sleep).await;
@@ -236,6 +240,68 @@ async fn introspection(session: &dyn DbSession, f: &DriverFixture) {
         0,
         "contract: unknown schema returned tables"
     );
+}
+
+/// Listing databases, connecting to a chosen one, and connecting without naming one.
+async fn databases(driver: &dyn DatabaseDriver, session: &dyn DbSession, f: &DriverFixture) {
+    const EMPTY: &str = "fathom_contract_empty";
+    let list = must(session.list_databases().await, "list databases");
+    let current = match &list.current {
+        Some(c) => c.clone(),
+        None => panic!("contract: the session's database is not reported"),
+    };
+    assert!(
+        list.databases
+            .iter()
+            .any(|d| d.name == current && d.accessible && !d.system),
+        "contract: the current database is missing from {list:?}"
+    );
+    if driver.dialect().databases == DatabaseModel::Single {
+        assert_eq!(list.databases.len(), 1);
+        return;
+    }
+    assert_eq!(Some(&current), f.profile.database.as_ref());
+    assert!(
+        list.databases.iter().any(|d| d.system),
+        "contract: system databases are listed and marked"
+    );
+
+    run(session, &format!("DROP DATABASE IF EXISTS {EMPTY}")).await;
+    run(session, &format!("CREATE DATABASE {EMPTY}")).await;
+    let list = must(session.list_databases().await, "list databases again");
+    assert!(
+        list.databases
+            .iter()
+            .any(|d| d.name == EMPTY && d.accessible && !d.system),
+        "contract: an empty database must be listed"
+    );
+
+    let mut profile = f.profile.clone();
+    profile.database = Some(EMPTY.into());
+    let other = must(
+        driver.connect(&profile, f.password.clone()).await,
+        "connect to another database",
+    );
+    let list = must(other.list_databases().await, "list from another database");
+    assert_eq!(list.current.as_deref(), Some(EMPTY));
+    if driver.dialect().databases == DatabaseModel::Isolated {
+        let tree = must(other.introspect(IntrospectScope::All).await, "introspect");
+        assert!(tree.find_table("contract_parent").is_none());
+    }
+    other.close().await;
+    run(session, &format!("DROP DATABASE {EMPTY}")).await;
+
+    profile.database = None;
+    let unnamed = must(
+        driver.connect(&profile, f.password.clone()).await,
+        "connect without a database",
+    );
+    let list = must(unnamed.list_databases().await, "list without a database");
+    assert!(
+        list.databases.iter().any(|d| d.name == current),
+        "contract: databases must be listed without naming one"
+    );
+    unnamed.close().await;
 }
 
 async fn writes_and_limits(session: &dyn DbSession, f: &DriverFixture) {

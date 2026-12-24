@@ -7,7 +7,10 @@
 use std::collections::BTreeMap;
 
 use clickhouse::Client;
-use domain::{Catalog, Column, DataType, Index, Schema, SchemaTree, Table, TableKind};
+use domain::{
+    Catalog, Column, DataType, DatabaseInfo, DatabaseList, Index, Schema, SchemaTree, Table,
+    TableKind,
+};
 use ports::{DbError, IntrospectScope};
 use serde_json::Value as Json;
 
@@ -45,16 +48,44 @@ async fn fetch(client: &Client, sql: &str, scope: Option<&str>) -> Result<Rows, 
         .unwrap_or_default())
 }
 
+/// The databases the user may see (the server hides the others). Empty ones included.
+pub(crate) async fn databases(client: &Client) -> Result<DatabaseList, DbError> {
+    let rows = fetch(
+        client,
+        &format!(
+            "SELECT name, toUInt8(name IN ({SYSTEM_DATABASES})), currentDatabase() \
+             FROM system.databases ORDER BY name"
+        ),
+        None,
+    )
+    .await?;
+    Ok(DatabaseList {
+        current: rows.first().map(|r| s(r, 2)),
+        databases: rows
+            .iter()
+            .map(|r| DatabaseInfo {
+                name: s(r, 0),
+                accessible: true,
+                system: flag(r, 1),
+            })
+            .collect(),
+    })
+}
+
 pub(crate) async fn load(client: &Client, scope: &IntrospectScope) -> Result<SchemaTree, DbError> {
+    // User databases plus the session's own, or one named database.
     let (filter, bind) = match scope {
-        IntrospectScope::All => (String::new(), None),
-        IntrospectScope::Schema(name) => (" AND database = ?".to_owned(), Some(name.as_str())),
+        IntrospectScope::All => (
+            format!("(database NOT IN ({SYSTEM_DATABASES}) OR database = currentDatabase())"),
+            None,
+        ),
+        IntrospectScope::Schema(name) => ("database = ?".to_owned(), Some(name.as_str())),
     };
     let tables = fetch(
         client,
         &format!(
             "SELECT database, name, engine FROM system.tables \
-             WHERE database NOT IN ({SYSTEM_DATABASES}){filter} ORDER BY database, name"
+             WHERE {filter} ORDER BY database, name"
         ),
         bind,
     )
@@ -63,7 +94,7 @@ pub(crate) async fn load(client: &Client, scope: &IntrospectScope) -> Result<Sch
         client,
         &format!(
             "SELECT database, table, name, type, default_kind, default_expression, is_in_primary_key \
-             FROM system.columns WHERE database NOT IN ({SYSTEM_DATABASES}){filter} \
+             FROM system.columns WHERE {filter} \
              ORDER BY database, table, position"
         ),
         bind,
@@ -73,7 +104,7 @@ pub(crate) async fn load(client: &Client, scope: &IntrospectScope) -> Result<Sch
         client,
         &format!(
             "SELECT database, table, name, expr FROM system.data_skipping_indices \
-             WHERE database NOT IN ({SYSTEM_DATABASES}){filter} ORDER BY database, table, name"
+             WHERE {filter} ORDER BY database, table, name"
         ),
         bind,
     )

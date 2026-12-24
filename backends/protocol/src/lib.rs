@@ -11,12 +11,12 @@
 
 use application::secret_wire;
 use client_core::{Command, Event};
-use domain::{Dialect, DriverKind, LimitStyle, ProviderId};
+use domain::{DatabaseModel, Dialect, DriverKind, LimitStyle, ProviderId};
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 /// Bumped on any incompatible change to a message. Client and server must match exactly.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// What the front end sends.
 #[derive(Debug, Serialize, Deserialize)]
@@ -59,6 +59,7 @@ pub struct DialectInfo {
     pub identifier_quote: char,
     pub quote_mixed_case: bool,
     pub limit_style: LimitStyle,
+    pub databases: DatabaseModel,
     pub keywords: Vec<String>,
     pub functions: Vec<String>,
 }
@@ -71,6 +72,7 @@ impl DialectInfo {
             identifier_quote: dialect.identifier_quote,
             quote_mixed_case: dialect.quote_mixed_case,
             limit_style: dialect.limit_style,
+            databases: dialect.databases,
             keywords: dialect.keywords.iter().map(|k| (*k).to_owned()).collect(),
             functions: dialect.functions.iter().map(|k| (*k).to_owned()).collect(),
         }
@@ -99,6 +101,7 @@ impl DialectInfo {
             identifier_quote: self.identifier_quote,
             quote_mixed_case: self.quote_mixed_case,
             limit_style: self.limit_style,
+            databases: self.databases,
             keywords: leak_all(&self.keywords),
             functions: leak_all(&self.functions),
         };

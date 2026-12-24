@@ -52,6 +52,7 @@ fn loaded_layout_replaces_the_defaults_and_errors_are_reported() {
         explorer: false,
         results: true,
         side_panel: false,
+        all_databases: false,
     };
     p.handle(Event::UiPrefs(Ok(saved)));
     assert_eq!(p.prefs, saved);

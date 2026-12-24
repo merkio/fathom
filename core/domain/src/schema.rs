@@ -81,6 +81,23 @@ pub struct Catalog {
     pub schemas: Vec<Schema>,
 }
 
+/// One database of a server, as listed for the current user.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseInfo {
+    pub name: String,
+    /// The current user may connect to it.
+    pub accessible: bool,
+    /// It belongs to the server itself (`template1`, `mysql`, `system`, ...).
+    pub system: bool,
+}
+
+/// The databases of a server and the one the session is in.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatabaseList {
+    pub current: Option<String>,
+    pub databases: Vec<DatabaseInfo>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SchemaTree {
     pub catalogs: Vec<Catalog>,

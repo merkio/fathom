@@ -5,6 +5,8 @@
 
 use application::usecases::ThemePreference;
 
+use domain::DatabaseModel;
+
 use super::Presenter;
 use crate::bridge::SessionId;
 use crate::keymap::Action;
@@ -262,30 +264,44 @@ impl Presenter {
                 .take(MAX_TABLE_RESULTS)
                 .collect();
             items.extend(saved);
-            let tables = self.open.iter().flat_map(|o| {
-                let schema = match &o.schema {
-                    super::Load::Ready(tree) => Some(tree),
-                    _ => None,
+            // The selected tab's session first: on a shared engine every session lists the
+            // same tables, and each is shown once.
+            let current = self.selected_tab().and_then(|t| t.session);
+            let mut sessions: Vec<_> = self.open.iter().collect();
+            sessions.sort_by_key(|o| Some(o.session) != current);
+            let mut seen = std::collections::HashSet::new();
+            let mut tables = Vec::new();
+            for o in sessions {
+                let super::Load::Ready(tree) = &o.schema else {
+                    continue;
                 };
-                schema.into_iter().flat_map(move |tree| {
-                    tree.tables().map(move |(schema, t)| {
-                        item(
-                            PaletteAction::OpenTable {
-                                session: o.session,
-                                schema: schema.to_owned(),
-                                table: t.name.clone(),
-                            },
-                            "Tables",
-                            &t.name,
-                            &format!("{schema} \u{00B7} {}", o.name),
-                            None,
-                            None,
-                        )
-                    })
-                })
-            });
+                let isolated = o.dialect.databases == DatabaseModel::Isolated;
+                let database = o.database.as_deref().filter(|_| isolated);
+                for (schema, t) in tree.tables() {
+                    if !seen.insert((o.connection, database, schema, t.name.as_str())) {
+                        continue;
+                    }
+                    let place = match database {
+                        Some(db) => format!("{} / {db}", o.name),
+                        None => o.name.clone(),
+                    };
+                    tables.push(item(
+                        PaletteAction::OpenTable {
+                            session: o.session,
+                            schema: schema.to_owned(),
+                            table: t.name.clone(),
+                        },
+                        "Tables",
+                        &t.name,
+                        &format!("{schema} \u{00B7} {place}"),
+                        None,
+                        None,
+                    ));
+                }
+            }
             items.extend(
                 tables
+                    .into_iter()
                     .filter(|it| matches(&state.query, it))
                     .take(MAX_TABLE_RESULTS),
             );
@@ -336,13 +352,7 @@ impl Presenter {
             PaletteAction::ResetLayout => self.reset_layout(),
             PaletteAction::KeyboardShortcuts => self.shortcuts_dialog = true,
             PaletteAction::NewQuery => {
-                let session = self
-                    .selected_tab()
-                    .map(|t| t.session)
-                    .or_else(|| self.open.first().map(|o| o.session));
-                if let Some(session) = session {
-                    self.new_tab(session);
-                }
+                self.new_query();
             }
             PaletteAction::OpenTable {
                 session,
@@ -356,6 +366,8 @@ impl Presenter {
     pub fn reset_layout(&mut self) {
         let fresh = application::usecases::UiPrefs {
             theme: self.prefs.theme,
+            // Which databases are listed is not part of the layout.
+            all_databases: self.prefs.all_databases,
             ..application::usecases::UiPrefs::default()
         };
         if fresh != self.prefs {
@@ -395,7 +407,7 @@ impl Presenter {
         // An empty editor of the same instance is filled in; otherwise a new tab is opened.
         let reuse = self
             .selected_tab()
-            .filter(|t| t.session == session && t.text.trim().is_empty() && t.saved.is_none())
+            .filter(|t| t.session == Some(session) && t.text.trim().is_empty() && t.saved.is_none())
             .map(|t| t.id);
         let id = reuse.or_else(|| self.new_tab(session));
         if let Some(tab) = id.and_then(|id| self.tab_mut(id)) {

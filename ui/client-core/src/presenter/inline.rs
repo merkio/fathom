@@ -29,12 +29,7 @@ impl Presenter {
     ) -> Option<Duration> {
         let (session, connection, text) = {
             let t = self.tabs.iter().find(|t| t.id == tab)?;
-            let connection = self
-                .open
-                .iter()
-                .find(|o| o.session == t.session)?
-                .connection;
-            (t.session, connection, t.text.clone())
+            (t.session?, t.connection, t.text.clone())
         };
         // A completion popup has priority: ghost text only shows when no popup is open.
         let enabled = focused && !popup_open && self.inline_enabled_for(connection);

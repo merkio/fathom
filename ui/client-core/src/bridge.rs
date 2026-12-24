@@ -5,11 +5,12 @@
 use application::export::ExportFormat;
 use application::ports::{HistoryEntry, ModelInfo};
 use application::usecases::{
-    AiSettings, AssistReply, AssistTask, InlineCompletion, InlineSettings, PromptPreview, UiPrefs,
+    AiSettings, AssistReply, AssistTask, InlineCompletion, InlineSettings, PromptPreview, SavedTab,
+    UiPrefs,
 };
 use domain::{
-    ChatMessage, ConnectionId, ConnectionProfile, DriverKind, ModelId, ProviderId, QueryResult,
-    SchemaTree,
+    ChatMessage, ConnectionId, ConnectionProfile, DatabaseList, DriverKind, ModelId, ProviderId,
+    QueryResult, SchemaTree,
 };
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
@@ -97,8 +98,26 @@ pub enum Command {
         password: Option<SecretString>,
     },
     Connect(ConnectionId),
+    /// Opens another session of a connection, in the named database.
+    OpenDatabase {
+        connection: ConnectionId,
+        database: String,
+    },
     Disconnect(SessionId),
     LoadSchema(SessionId),
+    /// Lists the databases of the session's server.
+    LoadDatabases(SessionId),
+    /// Makes `database` the one the connection starts in.
+    SetDefaultDatabase {
+        connection: ConnectionId,
+        database: String,
+    },
+    /// The editor tabs a connection had when it was last open.
+    LoadTabs(ConnectionId),
+    SaveTabs {
+        connection: ConnectionId,
+        tabs: Vec<SavedTab>,
+    },
     Execute {
         tab: TabId,
         session: SessionId,
@@ -203,6 +222,8 @@ impl Command {
                 | Command::SaveInlineSettings(_)
                 | Command::SaveUiPrefs(_)
                 | Command::SaveVisibility { .. }
+                | Command::SetDefaultDatabase { .. }
+                | Command::SaveTabs { .. }
                 | Command::SaveQuery { .. }
                 | Command::DeleteSavedQuery(_)
                 | Command::SaveApiKey { .. }
@@ -232,7 +253,22 @@ pub enum Event {
         connection: ConnectionId,
         result: Result<SessionId, String>,
     },
+    DatabaseOpened {
+        connection: ConnectionId,
+        database: String,
+        result: Result<SessionId, String>,
+    },
     Disconnected(SessionId),
+    Databases {
+        session: SessionId,
+        result: Result<DatabaseList, String>,
+    },
+    /// The connection with its new default database.
+    DefaultDatabaseSaved(Result<ConnectionProfile, String>),
+    Tabs {
+        connection: ConnectionId,
+        result: Result<Vec<SavedTab>, String>,
+    },
     Schema {
         session: SessionId,
         result: Result<SchemaTree, String>,

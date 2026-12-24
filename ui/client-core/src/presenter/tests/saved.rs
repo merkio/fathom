@@ -112,7 +112,10 @@ fn opening_prefers_the_queries_own_connection_and_never_runs_it() {
     let opened = p.selected.expect("tab");
     assert_ne!(opened, tab);
     assert_eq!(
-        p.tabs.iter().find(|t| t.id == opened).map(|t| t.session),
+        p.tabs
+            .iter()
+            .find(|t| t.id == opened)
+            .and_then(|t| t.session),
         Some(session)
     );
     assert!(

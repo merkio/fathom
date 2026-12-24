@@ -6,8 +6,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use domain::{QueryResult, RowChange, TableChanges, Value};
-use sql_tools::changes::{EditableSource, editable_source};
+use domain::{DatabaseModel, QueryResult, RowChange, TableChanges, Value};
+use sql_tools::changes::{EditableSource, editable_source_in};
 
 use super::{Load, Presenter, Status, TabState};
 use crate::bridge::{Command, TabId};
@@ -83,9 +83,14 @@ impl Presenter {
     /// The table this tab's result can be edited in, or `None` (joins, aliases, read-only
     /// connections, tables without a primary key, ...). Cached until the next result.
     pub fn grid_source(&mut self, tab: TabId) -> Option<EditableSource> {
-        let (session, executed, checked) = {
+        let (session, ran_in, executed, checked) = {
             let t = self.tabs.iter().find(|t| t.id == tab)?;
-            (t.session, t.executed.clone(), t.grid.source.clone())
+            (
+                t.session,
+                t.ran_in.clone(),
+                t.executed.clone(),
+                t.grid.source.clone(),
+            )
         };
         if let Some(known) = checked {
             return known;
@@ -93,7 +98,8 @@ impl Presenter {
         // No result yet: say "no" without remembering it.
         self.result_of(tab)?;
         let connection = self.tab_connection(tab)?;
-        let open = self.open.iter().find(|o| o.session == session)?;
+        let open = self.open.iter().find(|o| Some(o.session) == session)?;
+        let default_schema = ran_in.filter(|_| open.dialect.databases == DatabaseModel::Shared);
         // Wait for the schema instead of caching a "no" that only means "not loaded yet".
         let Load::Ready(tree) = &open.schema else {
             return None;
@@ -101,7 +107,7 @@ impl Presenter {
         let source = if self.is_read_only(connection) {
             None
         } else {
-            editable_source(&executed, tree).filter(|s| {
+            editable_source_in(&executed, tree, default_schema.as_deref()).filter(|s| {
                 // The result must carry every key column under its own name.
                 self.result_of(tab).is_some_and(|r| {
                     s.primary_key
@@ -125,6 +131,9 @@ impl Presenter {
 
     /// Starts typing in a cell. Key columns cannot be edited (rows are identified by them).
     pub fn begin_cell_edit(&mut self, tab: TabId, row: usize, col: usize) {
+        if self.is_switching(tab) {
+            return;
+        }
         let Some(source) = self.grid_source(tab) else {
             return;
         };
@@ -198,6 +207,9 @@ impl Presenter {
 
     /// Marks the ticked rows for deletion (staged only).
     pub fn stage_delete_selected(&mut self, tab: TabId) {
+        if self.is_switching(tab) {
+            return;
+        }
         if let Some(g) = self.grid_mut(tab) {
             let rows: Vec<usize> = g.selected.iter().copied().collect();
             for row in rows {
@@ -298,7 +310,7 @@ impl Presenter {
         let tree = self
             .open
             .iter()
-            .find(|o| o.session == session)
+            .find(|o| Some(o.session) == session)
             .and_then(|o| match &o.schema {
                 Load::Ready(t) => Some(t.clone()),
                 _ => None,
@@ -424,7 +436,7 @@ impl Presenter {
         self.tabs
             .iter()
             .find(|t| t.id == tab)
-            .and_then(|t| self.open.iter().find(|o| o.session == t.session))
+            .and_then(|t| self.open.iter().find(|o| o.connection == t.connection))
             .is_none_or(|o| o.dialect.name != "clickhouse")
     }
 
@@ -576,7 +588,7 @@ impl Presenter {
             ));
             return;
         };
-        let Some(session) = self.tabs.iter().find(|t| t.id == tab).map(|t| t.session) else {
+        let Some(session) = self.runnable_session(tab) else {
             return;
         };
         if let Some(g) = self.grid_mut(tab) {
@@ -623,6 +635,9 @@ impl Presenter {
         let Some(connection) = self.tab_connection(id) else {
             return;
         };
+        let Some(session) = self.runnable_session(id) else {
+            return;
+        };
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
             return;
         };
@@ -632,7 +647,7 @@ impl Presenter {
         tab.state = TabState::Running;
         self.outbox.push(Command::Execute {
             tab: id,
-            session: tab.session,
+            session,
             connection,
             text: tab.executed.clone(),
         });
