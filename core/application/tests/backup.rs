@@ -688,6 +688,31 @@ fn hooks_run_only_when_the_database_is_about_to_change() {
 }
 
 #[test]
+fn something_written_while_sessions_are_closed_still_stops_the_restore() {
+    struct Write(Arc<Server>);
+    #[async_trait]
+    impl RestoreHooks for Write {
+        async fn before_change(&self, _: ConnectionId, database: &str) {
+            let mut databases = self.0.databases.lock().unwrap();
+            databases.insert(database.into(), b"late".to_vec());
+        }
+    }
+    let w = world();
+    let backup = w.backup();
+    w.set("copy", b"");
+    let result = block_on(w.backups.restore(
+        &w.storage,
+        &w.request(&backup, "copy", RestoreMode::Existing),
+        &Write(w.server.clone()),
+        &CancelSignal::default(),
+        &mut |_, _, _| {},
+    ));
+    assert!(result.unwrap_err().message.contains("Type its name"));
+    assert!(w.changes().is_empty());
+    assert_eq!(w.database("copy"), Some(b"late".to_vec()));
+}
+
+#[test]
 fn the_check_says_what_will_be_needed_without_changing_anything() {
     let w = world();
     let backup = w.backup();

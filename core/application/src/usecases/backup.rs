@@ -599,12 +599,19 @@ impl Backups {
         }
 
         // Looked at again, now: checking a large file takes time.
-        let (prepare, in_use) = prepare(&target, &manifest, request).await?;
-        confirmed(&target, request, in_use)?;
+        confirmed(
+            &target,
+            request,
+            prepare(&target, &manifest, request).await?.1,
+        )?;
         let reader = storage.open(&data).await?;
         hooks
             .before_change(request.connection, &request.database)
             .await;
+        // And once more, right before the change: a statement of a session that was just
+        // closed may still have written something.
+        let (prepare, in_use) = prepare(&target, &manifest, request).await?;
+        confirmed(&target, request, in_use)?;
         if cancel.is_cancelled() {
             return Err(UseCaseError::Cancelled);
         }

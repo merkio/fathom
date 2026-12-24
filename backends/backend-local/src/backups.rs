@@ -46,6 +46,11 @@ impl Restoring {
         self.lock().sessions.get(&id).cloned()
     }
 
+    /// The front end disconnected a session that is closed for a restore: it stays closed.
+    pub(super) fn forget(&self, id: SessionId) {
+        self.lock().sessions.remove(&id);
+    }
+
     pub(super) fn database(
         &self,
         connection: ConnectionId,
@@ -130,16 +135,19 @@ async fn reopen(sh: &Arc<Shared>, connection: ConnectionId, database: &str, ids:
     }
     let mut reopened = Vec::new();
     for id in ids {
-        match super::new_session(sh, connection, Some(database.to_owned())).await {
-            Ok(open) => {
+        if sh.restoring.session(id).is_none() {
+            continue; // disconnected meanwhile
+        }
+        let open = super::new_session(sh, connection, Some(database.to_owned())).await;
+        let wanted = sh.restoring.lock().sessions.remove(&id).is_some();
+        match open {
+            Ok(open) if wanted => {
                 sh.sessions.lock().await.insert(id, Arc::new(open));
-                sh.restoring.lock().sessions.remove(&id);
                 reopened.push(id);
             }
-            Err(_) => {
-                sh.restoring.lock().sessions.remove(&id);
-                sh.emit(Event::SessionClosed(id));
-            }
+            Ok(open) => sh.use_cases.close_session.execute(open.session).await,
+            Err(_) if wanted => sh.emit(Event::SessionClosed(id)),
+            Err(_) => {}
         }
     }
     if !reopened.is_empty() {

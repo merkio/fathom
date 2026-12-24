@@ -272,6 +272,7 @@ async fn handle(sh: Arc<Shared>, command: Command) {
             }
         }
         Command::Disconnect(id) => {
+            sh.restoring.forget(id);
             let (removed, closed) = {
                 let mut sessions = sh.sessions.lock().await;
                 let removed = sessions.remove(&id);
