@@ -10,7 +10,7 @@ as the feature. "-" means not built yet.
 | Tabs come back on reconnect | yes | - | - |
 | Explorer, visibility, filter | yes | - | - |
 | Editor, completion, inline suggestions | yes | - | - |
-| Results grid, row editing | yes | - | - |
+| Results grid, row editing (also inside your own transaction), refresh of plain reads | yes | - | - |
 | Saved queries, history, command palette | yes | - | - |
 | AI assistant | yes | - | - |
 | Storage connections (folders, SMB, NFS, S3 with server-side encryption) | yes | - | - |

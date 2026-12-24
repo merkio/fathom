@@ -114,10 +114,7 @@ async fn statements_the_prepared_protocol_refuses_work() {
 
     // Errors of refused statements are reported as usual, and several statements at once stay
     // refused.
-    for bad in [
-        "HANDLER no_such_table OPEN",
-        "BEGIN; DELETE FROM fathom_tx",
-    ] {
+    for bad in ["HANDLER no_such_table OPEN", "BEGIN; DELETE FROM fathom_tx"] {
         let err = a.execute(QueryRequest::sql(bad)).await.err();
         assert!(matches!(err, Some(DbError::Query(_))), "{bad}: {err:?}");
     }

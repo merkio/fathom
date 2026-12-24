@@ -50,7 +50,10 @@ async fn in_transaction(conn: &mut MySqlConnection) -> Result<bool, DbError> {
 
 /// Runs the batch inside the user's open transaction, behind a savepoint: a failure undoes the
 /// batch and nothing else, and nothing is committed.
-async fn apply_in_transaction(conn: &mut MySqlConnection, plans: &[StatementPlan]) -> Result<u64, DbError> {
+async fn apply_in_transaction(
+    conn: &mut MySqlConnection,
+    plans: &[StatementPlan],
+) -> Result<u64, DbError> {
     text_statement(conn, "SAVEPOINT fathom_apply")
         .await
         .map_err(map_error)?;
