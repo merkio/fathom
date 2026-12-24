@@ -7,6 +7,7 @@ pub mod fake_llm;
 pub mod generated;
 pub mod in_memory;
 pub mod llm_contract;
+pub mod memory;
 pub mod storage_contract;
 
 pub use fake_driver::{FakeDriver, FakeSession};

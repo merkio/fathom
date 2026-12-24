@@ -16,4 +16,9 @@ ports = { path = "../../../core/ports" }
 parquet = { version = "60", default-features = false, features = ["snap"] }
 
 [dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }
+async-trait = "0.1"
+test-support = { path = "../../../testing/test-support" }
+application = { path = "../../../core/application" }
+cap = { version = "0.1", features = ["stats"] }
 bytes = "1"

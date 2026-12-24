@@ -1420,6 +1420,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "cap"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6f125eb85b84a24c36b02ed1d22c9dd8632f53b3cde6e4d23512f94021030003"
+
+[[package]]
 name = "cbc"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1871,6 +1877,7 @@ name = "db-clickhouse"
 version = "0.2.0"
 dependencies = [
  "async-trait",
+ "cap",
  "clickhouse",
  "domain",
  "ports",
@@ -1887,6 +1894,7 @@ name = "db-mysql"
 version = "0.2.0"
 dependencies = [
  "async-trait",
+ "cap",
  "domain",
  "futures",
  "ports",
@@ -1903,6 +1911,7 @@ name = "db-postgres"
 version = "0.2.0"
 dependencies = [
  "async-trait",
+ "cap",
  "domain",
  "futures",
  "ports",
@@ -1919,6 +1928,7 @@ name = "db-sqlite"
 version = "0.2.0"
 dependencies = [
  "async-trait",
+ "cap",
  "domain",
  "ports",
  "rusqlite",
@@ -2448,7 +2458,9 @@ dependencies = [
 name = "export-local"
 version = "0.2.0"
 dependencies = [
+ "application",
  "async-trait",
+ "cap",
  "domain",
  "ports",
  "tempfile",
@@ -2460,20 +2472,27 @@ dependencies = [
 name = "export-parquet"
 version = "0.2.0"
 dependencies = [
+ "application",
+ "async-trait",
  "bytes",
+ "cap",
  "domain",
  "parquet",
  "ports",
+ "test-support",
+ "tokio",
 ]
 
 [[package]]
 name = "export-s3"
 version = "0.2.0"
 dependencies = [
+ "application",
  "async-trait",
  "aws-config",
  "aws-sdk-s3",
  "aws-smithy-http-client",
+ "cap",
  "domain",
  "ports",
  "secrecy",
