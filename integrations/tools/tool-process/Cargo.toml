@@ -1,0 +1,23 @@
+[package]
+name = "tool-process"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ports = { path = "../../../core/ports" }
+async-trait = "0.1"
+secrecy = "0.10"
+tokio = { version = "1", features = ["process", "io-util", "time", "rt", "macros"] }
+
+# A tool is asked to end (SIGTERM) before it is killed, so that `podman run` and `docker run`
+# pass it on to the container instead of leaving it running.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
