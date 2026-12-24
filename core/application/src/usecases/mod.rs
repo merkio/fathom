@@ -3,6 +3,7 @@
 pub mod ai;
 pub mod assistant;
 pub mod autocomplete;
+pub mod backup;
 pub mod bundle;
 pub mod connections;
 pub mod data;
@@ -18,6 +19,11 @@ pub mod ui_prefs;
 pub use ai::{AiSettings, AiSettingsStore, ApiKeys, ListModels};
 pub use assistant::{AssistReply, AssistRequest, AssistTask, Assistant, PromptPreview};
 pub use autocomplete::CompleteSql;
+pub use backup::{
+    BackupDone, BackupEntry, BackupList, BackupOptions, BackupRequest, Backups, NoBackupHistory,
+    NoHooks, RestoreCheck, RestoreDone, RestoreFailed, RestoreHooks, RestoreMode, RestorePhase,
+    RestoreRequest,
+};
 pub use bundle::{ExportOptions, Ports, UseCases};
 pub use connections::{
     CloseSession, DeleteConnection, ListConnections, OpenSession, SaveConnection,

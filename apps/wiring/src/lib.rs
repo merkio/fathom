@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Context;
-use application::ports::{FileStorageFactory, SecretStore, SystemClock};
-use application::registry::{DriverRegistry, LlmRegistry};
+use application::ports::{FileStorageFactory, SecretStore, SystemClock, ToolRunner, Tools};
+use application::registry::{BackupRegistry, DriverRegistry, LlmRegistry};
 use application::usecases::{ExecuteOptions, ExportOptions, Ports, StorageConnections, UseCases};
 #[cfg(any(feature = "llm-anthropic", feature = "llm-openai"))]
 use domain::SecretRef;
@@ -142,6 +142,29 @@ fn export_encoders() -> application::export::Encoders {
     encoders
 }
 
+/// Backup engines: one line each, beside the driver of the same database. The tools they run
+/// come from `[backup.tools]` or `PATH`.
+#[allow(unused_mut, unused_variables)] // every adapter is a Cargo feature
+pub fn backup_engines(tools: &Tools) -> BackupRegistry {
+    let runner: Arc<dyn ToolRunner> = Arc::new(tool_process::ProcessRunner::new());
+    let mut engines = BackupRegistry::new();
+    #[cfg(feature = "db-postgres")]
+    engines.register(Arc::new(db_postgres::PostgresBackup::new(
+        runner.clone(),
+        tools.clone(),
+    )));
+    #[cfg(feature = "db-mysql")]
+    engines.register(Arc::new(db_mysql::MySqlBackup::new(
+        runner.clone(),
+        tools.clone(),
+    )));
+    #[cfg(feature = "db-sqlite")]
+    engines.register(Arc::new(db_sqlite::SqliteBackup::new()));
+    #[cfg(feature = "db-clickhouse")]
+    engines.register(Arc::new(db_clickhouse::ClickHouseBackup::new()));
+    engines
+}
+
 /// Reads `fathom.toml` (or the file named by `FATHOM_CONFIG`). A missing file is normal; a broken
 /// one is reported and ignored, so the application always starts.
 pub fn load_config(data: &std::path::Path) -> config::Config {
@@ -219,7 +242,7 @@ pub fn build() -> anyhow::Result<Wired> {
             connections: store.clone(),
             history: store.clone(),
             settings: store.clone(),
-            saved_queries: store,
+            saved_queries: store.clone(),
             secrets,
             clock: Arc::new(SystemClock),
             drivers: Arc::new(drivers),
@@ -231,6 +254,7 @@ pub fn build() -> anyhow::Result<Wired> {
         max_rows: config.max_export_rows,
     })
     .with_encoders(export_encoders())
+    .with_backups(backup_engines(&config.tools), store)
     .with_destinations(storage);
 
     Ok(Wired {

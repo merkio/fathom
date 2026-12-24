@@ -243,12 +243,14 @@ dependencies = [
  "async-trait",
  "bytes",
  "domain",
+ "flate2",
  "futures",
  "insta",
  "ports",
  "secrecy",
  "serde",
  "serde_json",
+ "sha2",
  "sql-tools",
  "sqlparser",
  "test-support",
@@ -1878,11 +1880,14 @@ name = "db-clickhouse"
 version = "0.2.0"
 dependencies = [
  "async-trait",
+ "bytes",
  "cap",
  "clickhouse",
  "domain",
+ "futures",
  "ports",
  "secrecy",
+ "serde",
  "serde_json",
  "sql-tools",
  "test-support",
@@ -1922,6 +1927,7 @@ dependencies = [
  "test-support",
  "testcontainers-modules",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -6963,6 +6969,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tool-process"
+version = "0.2.0"
+dependencies = [
+ "async-trait",
+ "ports",
+ "rustix 1.1.6",
+ "secrecy",
+ "tokio",
+]
+
+[[package]]
 name = "tower"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8251,7 +8268,9 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "application",
+ "async-trait",
  "backend-local",
+ "cap",
  "client-core",
  "db-clickhouse",
  "db-mysql",
@@ -8269,12 +8288,14 @@ dependencies = [
  "secrecy",
  "secrets-keyring",
  "secrets-memory",
+ "serde_json",
  "storage-sqlite",
  "tempfile",
  "test-support",
  "testcontainers-modules",
  "tokio",
  "toml",
+ "tool-process",
  "tracing",
  "tracing-subscriber",
 ]

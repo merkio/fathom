@@ -14,11 +14,12 @@ ports = { path = "../../../core/ports" }
 sql-tools = { path = "../../../core/sql-tools" }
 async-trait = "0.1"
 secrecy = "0.10"
-rusqlite = { version = "0.43", features = ["bundled", "column_decltype"] }
-tokio = { version = "1", features = ["rt", "sync", "time"] }
+rusqlite = { version = "0.43", features = ["backup", "bundled", "column_decltype"] }
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+# The private temporary copy a backup is made into and restored from.
+tempfile = "3"
 
 [dev-dependencies]
 cap = { version = "0.1", features = ["stats"] }
 test-support = { path = "../../../testing/test-support" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
-tempfile = "3"

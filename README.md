@@ -97,6 +97,57 @@ Fathom) and Parquet.
   in SQLite, where a column may hold anything), the export fails and names the column and row;
   nothing is converted silently. CSV and JSON take any value.
 
+## Backup and restore
+
+**Back up...** (on a server or database in the explorer, or in the palette) saves one or more
+databases to a storage connection. **Restore a backup...** lists what a storage holds, restores
+it, or deletes it. **Backup history** shows what was made from this computer. Backups and
+restores run as jobs with progress and **Cancel**, like exports.
+
+| Engine | How | Contents and tables |
+|---|---|---|
+| PostgreSQL | `pg_dump` custom format (default) or plain SQL; `pg_restore` / `psql` | all three; chosen tables |
+| MySQL, MariaDB | `mysqldump` / `mariadb-dump` (matching the server), consistent snapshot, routines, triggers, events, gzip | all three; chosen tables |
+| SQLite | its own online backup, gzip | full only |
+| ClickHouse | definitions plus data over HTTP in one gzipped archive, in dependency order | all three; chosen tables |
+
+- **Where:** `<folder>/<connection>/<database>/<UTC time>/` holds the data file and a
+  `manifest.json` written last (engine, versions, database, scope, size, SHA-256; no host names,
+  user names or secrets). Without a manifest a backup is incomplete and is not listed. Any Fathom
+  install can restore what it finds in storage.
+- **Fathom does not encrypt backups.** Protect the storage (S3 can encrypt on the server).
+- **Restoring runs the SQL in the backup** with the connection's rights: only restore backups you
+  trust. A hostile dump cannot run programs on your machine (`psql` runs in restricted mode, the
+  `mysql` clients in binary mode with the sandbox), but it can do anything the database user can.
+- **Into what:** a new database (default), or an existing empty one. Overwriting one that holds
+  something needs its name typed, which is checked against the server just before anything
+  changes. The whole file's checksum is verified first. Read-only connections refuse restores
+  (backups are allowed), and system databases are never restored into (on PostgreSQL this
+  includes `postgres`). Sessions of the tabs on an overwritten database are closed and opened
+  again; on PostgreSQL other users' sessions on it are disconnected.
+- **A failed or cancelled restore** says what it left behind; Fathom deletes nothing by itself.
+- **Data only** loads into an existing database that already has the tables. Its triggers and
+  materialized views run while loading (PostgreSQL switches triggers off when a superuser
+  restores the custom format).
+- **Not included:** PostgreSQL roles and tablespaces (owners and privileges are not restored
+  unless you tick the option), MySQL users and grants, ClickHouse users. Chosen tables come
+  without the types and functions they use. ClickHouse has **no snapshot across tables**.
+
+### Client tools
+
+PostgreSQL and MySQL/MariaDB backups need the database's client tools, found on `PATH` or set
+under `[backup.tools]` in `fathom.toml` (see [`fathom.example.toml`](fathom.example.toml)). A
+tool may be a container command, so nothing has to be installed:
+
+```toml
+[backup.tools]
+pg_dump = ["podman", "run", "--rm", "-i", "--init", "--network=host", "-e", "PGPASSWORD", "docker.io/library/postgres:18", "pg_dump"]
+```
+
+Use tools of the server's major version: `pg_dump` must not be older than the server, a dump
+made or restored by a much newer tool may not load into an older server, and restoring a plain
+SQL dump needs a `psql` with `\restrict` (13.22, 14.19, 15.14, 16.10, 17.6, 18 or later).
+
 ## SQL scripts on storage
 
 **Save to storage** writes the editor's text as a new `.sql` file to a destination; **Open from
@@ -249,6 +300,7 @@ testcontainers (needs Docker or Podman). `FATHOM_TEST_IMAGE_TAG` picks the serve
 
 ```sh
 cargo test -p db-postgres   --features containers     # FATHOM_TEST_IMAGE_TAG=16 for PostgreSQL 16
+cargo test -p wiring --features containers           # backups and exports end to end; tools run from the servers' images
 cargo test -p db-mysql      --features containers     # FATHOM_TEST_FLAVOR=mariadb, FATHOM_TEST_IMAGE_TAG=11
 cargo test -p db-clickhouse --features containers
 cargo test -p export-s3     --features containers     # moto S3 emulator and SeaweedFS

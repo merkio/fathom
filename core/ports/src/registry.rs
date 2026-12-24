@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use domain::{DriverKind, ProviderId, SecretRef};
 
-use crate::{DatabaseDriver, FileStorage, LlmProvider};
+use crate::{BackupEngine, DatabaseDriver, FileStorage, LlmProvider};
 
 #[derive(Default)]
 pub struct DriverRegistry {
@@ -36,6 +36,31 @@ impl DriverRegistry {
             .iter()
             .map(|(k, d)| (k.clone(), d.dialect()))
             .collect()
+    }
+}
+
+/// Backup implementations, one per database kind.
+#[derive(Default)]
+pub struct BackupRegistry {
+    engines: BTreeMap<DriverKind, Arc<dyn BackupEngine>>,
+}
+
+impl BackupRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Registers an engine under its own `kind()`, replacing any previous one.
+    pub fn register(&mut self, engine: Arc<dyn BackupEngine>) {
+        self.engines.insert(engine.kind(), engine);
+    }
+
+    pub fn get(&self, kind: &DriverKind) -> Option<Arc<dyn BackupEngine>> {
+        self.engines.get(kind).cloned()
+    }
+
+    pub fn kinds(&self) -> Vec<DriverKind> {
+        self.engines.keys().cloned().collect()
     }
 }
 

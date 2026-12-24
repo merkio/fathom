@@ -3,10 +3,11 @@
 //! Errors cross the bridge as display strings: the UI only shows them.
 
 use application::export::ExportFormat;
-use application::ports::{HistoryEntry, Listing, ModelInfo};
+use application::ports::{BackupRecord, HistoryEntry, Listing, ModelInfo};
 use application::usecases::{
-    AiSettings, AssistReply, AssistTask, InlineCompletion, InlineSettings, PromptPreview, SavedTab,
-    UiPrefs,
+    AiSettings, AssistReply, AssistTask, BackupDone, BackupList, BackupOptions, BackupRequest,
+    InlineCompletion, InlineSettings, PromptPreview, RestoreCheck, RestoreDone, RestorePhase,
+    RestoreRequest, SavedTab, UiPrefs,
 };
 use domain::{
     ChatMessage, ConnectionId, ConnectionProfile, DatabaseList, DriverKind, ModelId, ProviderId,
@@ -23,7 +24,7 @@ pub struct SessionId(pub u64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct TabId(pub u64);
 
-/// One export, chosen by the front end that starts it.
+/// One job (an export, a backup or a restore), chosen by the front end that starts it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct JobId(pub u64);
 
@@ -204,7 +205,34 @@ pub enum Command {
         /// The table the rows came from, for the SQL format.
         table: Option<String>,
     },
+    /// Cancels a job of any kind.
     CancelExport(JobId),
+    /// What can be backed up of one database, for the dialog.
+    LoadBackupOptions {
+        connection: ConnectionId,
+        database: String,
+    },
+    /// Backs up one database, as a job: `JobRunning`, `JobProgress`, `BackupFinished`.
+    StartBackup {
+        job: JobId,
+        request: BackupRequest,
+    },
+    /// The backups in a storage connection, found by their manifests.
+    ListBackups(String),
+    /// What a restore would meet. Changes nothing.
+    CheckRestore(RestoreRequest),
+    /// Restores a backup, as a job: `JobRunning`, `JobProgress`, `RestoreFinished`. Only sent
+    /// by the user's explicit action.
+    StartRestore {
+        job: JobId,
+        request: RestoreRequest,
+    },
+    /// Deletes a backup (only sent after the user confirmed it).
+    DeleteBackup {
+        destination: String,
+        path: String,
+    },
+    LoadBackupHistory,
     /// Saves the text as a new `.sql` file in a destination.
     SaveScript {
         destination: String,
@@ -262,6 +290,8 @@ impl Command {
             self,
             // A job is registered before a later cancel or disconnect is looked at.
             Command::StartExport { .. }
+                | Command::StartBackup { .. }
+                | Command::StartRestore { .. }
                 | Command::CancelExport(_)
                 | Command::SaveAiSettings(_)
                 | Command::SaveInlineSettings(_)
@@ -295,6 +325,23 @@ pub enum ExportOutcome {
     /// Stopped on request (or because its connection was closed); no file was left.
     Cancelled,
     /// Failed; no file was left.
+    Failed(String),
+}
+
+/// How a backup ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BackupOutcome {
+    Done(BackupDone),
+    /// No file was left.
+    Cancelled,
+    Failed(String),
+}
+
+/// How a restore ended. The messages say what was left behind.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RestoreOutcome {
+    Done(RestoreDone),
+    Cancelled(String),
     Failed(String),
 }
 
@@ -413,6 +460,55 @@ pub enum Event {
         job: JobId,
         outcome: ExportOutcome,
     },
+    BackupOptions {
+        connection: ConnectionId,
+        database: String,
+        result: Result<BackupOptions, String>,
+    },
+    /// A backup or restore left the queue and is running.
+    JobRunning {
+        job: JobId,
+    },
+    JobProgress {
+        job: JobId,
+        /// For a restore: whether it still checks the file or restores it.
+        phase: Option<RestorePhase>,
+        bytes: u64,
+        /// The size of the data file, when it is known.
+        total: Option<u64>,
+    },
+    BackupFinished {
+        job: JobId,
+        outcome: BackupOutcome,
+    },
+    RestoreFinished {
+        job: JobId,
+        connection: ConnectionId,
+        database: String,
+        outcome: RestoreOutcome,
+    },
+    /// Sessions on an overwritten database were closed and opened again.
+    SessionsReopened {
+        database: String,
+        sessions: Vec<SessionId>,
+    },
+    /// A session closed for a restore could not be opened again.
+    SessionClosed(SessionId),
+    Backups {
+        destination: String,
+        result: Result<BackupList, String>,
+    },
+    RestoreChecked {
+        request: RestoreRequest,
+        /// Boxed: it carries a whole manifest, far more than other events.
+        result: Result<Box<RestoreCheck>, String>,
+    },
+    BackupDeleted {
+        destination: String,
+        path: String,
+        result: Result<(), String>,
+    },
+    BackupHistory(Result<Vec<BackupRecord>, String>),
     /// Where the saved script is.
     ScriptSaved(Result<String, String>),
     Scripts {

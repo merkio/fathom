@@ -22,7 +22,7 @@ llm-ollama = ["dep:llm-ollama"]
 export-s3 = ["dep:export-s3"]
 keyring = ["dep:secrets-keyring"]
 # Tests of whole exports against real servers, started with testcontainers (needs Docker).
-containers = ["db-postgres", "db-mysql", "dep:testcontainers-modules"]
+containers = ["db-postgres", "db-mysql", "db-clickhouse", "export-s3", "dep:testcontainers-modules"]
 
 [dependencies]
 domain = { path = "../../core/domain" }
@@ -37,6 +37,7 @@ db-clickhouse = { path = "../../integrations/db/db-clickhouse", optional = true 
 export-local = { path = "../../integrations/export/export-local" }
 export-s3 = { path = "../../integrations/export/export-s3", optional = true }
 export-parquet = { path = "../../integrations/export/export-parquet" }
+tool-process = { path = "../../integrations/tools/tool-process" }
 llm-anthropic = { path = "../../integrations/llm/llm-anthropic", optional = true }
 llm-ollama = { path = "../../integrations/llm/llm-ollama", optional = true }
 llm-openai = { path = "../../integrations/llm/llm-openai", optional = true }
@@ -47,12 +48,16 @@ secrecy = "0.10"
 toml = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-testcontainers-modules = { version = "0.15", features = ["postgres", "mysql", "mariadb"], optional = true }
+testcontainers-modules = { version = "0.15", features = ["postgres", "mysql", "mariadb", "clickhouse", "blocking"], optional = true }
 
 
 [dev-dependencies]
+async-trait = "0.1"
+serde_json = "1"
 backend-local = { path = "../../backends/backend-local" }
 client-core = { path = "../../ui/client-core" }
 test-support = { path = "../../testing/test-support" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 tempfile = "3"
+# Peak memory of a large backup and restore.
+cap = { version = "0.1", features = ["stats"] }

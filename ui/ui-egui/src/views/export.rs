@@ -1,10 +1,10 @@
 use application::export::ExportFormat;
-use application::usecases::Rerun;
+use application::usecases::{Rerun, RestorePhase};
 use eframe::egui::{self, Frame, Margin, RichText, Stroke};
 
 use crate::theme;
 use client_core::JobId;
-use client_core::presenter::{ExportJob, JobState, Presenter};
+use client_core::presenter::{ExportJob, JobKind, JobState, Presenter};
 
 /// A readable name for an adapter kind.
 pub fn kind_label(kind: &str) -> String {
@@ -39,6 +39,51 @@ pub fn size_label(bytes: u64) -> String {
     format!("{value:.1} {}", UNITS[unit])
 }
 
+/// Where a job stands, and in which colour.
+fn job_status(job: &ExportJob, pal: &theme::Palette) -> (String, egui::Color32) {
+    let progress = match job.kind {
+        JobKind::Export => format!("{} rows, {}", job.rows, size_label(job.bytes)),
+        JobKind::Backup => format!("{} written", size_label(job.bytes)),
+        JobKind::Restore => {
+            let doing = match job.phase {
+                Some(RestorePhase::Restoring) => "Restoring",
+                _ => "Checking the file",
+            };
+            let total = job
+                .total
+                .map_or_else(String::new, |t| format!(" of {}", size_label(t)));
+            format!("{doing}: {}{total}", size_label(job.bytes))
+        }
+    };
+    match &job.state {
+        JobState::Queued => ("Waiting for a free slot".to_owned(), pal.text_muted),
+        JobState::Running => (progress, pal.text_muted),
+        JobState::Cancelling => ("Cancelling...".to_owned(), pal.text_muted),
+        JobState::Done(done) => {
+            let text = match job.kind {
+                JobKind::Export => {
+                    let more = if done.truncated {
+                        " (row limit reached)"
+                    } else {
+                        ""
+                    };
+                    format!("Done: {progress}{more} - {}", done.location)
+                }
+                JobKind::Backup => {
+                    format!("Backed up: {} - {}", size_label(done.bytes), done.location)
+                }
+                JobKind::Restore => format!("Restored into {}", done.location),
+            };
+            (text, pal.success)
+        }
+        JobState::Cancelled => match job.kind {
+            JobKind::Restore => ("Cancelled".to_owned(), pal.text_muted),
+            _ => ("Cancelled; no file was written".to_owned(), pal.text_muted),
+        },
+        JobState::Failed(message) => (message.clone(), pal.danger),
+    }
+}
+
 /// One job: its file, how far it is, and Cancel while it runs. Returns the job to cancel.
 pub fn job_row(ui: &mut egui::Ui, job: &ExportJob) -> Option<JobId> {
     let pal = *theme::palette(ui);
@@ -47,7 +92,12 @@ pub fn job_row(ui: &mut egui::Ui, job: &ExportJob) -> Option<JobId> {
         if matches!(job.state, JobState::Running | JobState::Cancelling) {
             ui.spinner();
         }
-        ui.label(RichText::new(&job.file).strong());
+        let title = match job.kind {
+            JobKind::Export => job.file.clone(),
+            JobKind::Backup => format!("Backup of {}", job.file),
+            JobKind::Restore => format!("Restore into {}", job.file),
+        };
+        ui.label(RichText::new(title).strong());
         ui.label(RichText::new(&job.destination).color(pal.text_muted));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if job.state.is_active()
@@ -62,26 +112,11 @@ pub fn job_row(ui: &mut egui::Ui, job: &ExportJob) -> Option<JobId> {
             }
         });
     });
-    let progress = format!("{} rows, {}", job.rows, size_label(job.bytes));
-    let (text, color) = match &job.state {
-        JobState::Queued => ("Waiting for a free slot".to_owned(), pal.text_muted),
-        JobState::Running => (progress, pal.text_muted),
-        JobState::Cancelling => ("Cancelling...".to_owned(), pal.text_muted),
-        JobState::Done(done) => {
-            let more = if done.truncated {
-                " (row limit reached)"
-            } else {
-                ""
-            };
-            (
-                format!("Done: {progress}{more} - {}", done.location),
-                pal.success,
-            )
-        }
-        JobState::Cancelled => ("Cancelled; no file was written".to_owned(), pal.text_muted),
-        JobState::Failed(message) => (message.clone(), pal.danger),
-    };
+    let (text, color) = job_status(job, &pal);
     ui.label(RichText::new(text).size(11.0).color(color));
+    if let Some(note) = &job.note {
+        ui.label(RichText::new(note).size(11.0).color(pal.warning));
+    }
     if job.holds_session && job.state.is_active() {
         ui.label(
             RichText::new(

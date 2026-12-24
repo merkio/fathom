@@ -12,6 +12,38 @@ impl Presenter {
                 self.on_export_progress(job, rows, bytes);
             }
             Event::ExportFinished { job, outcome } => self.on_export_finished(job, outcome),
+            Event::BackupOptions {
+                connection,
+                database,
+                result,
+            } => self.on_backup_options(connection, &database, result),
+            Event::JobRunning { job } => self.on_job_running(job),
+            Event::JobProgress {
+                job,
+                phase,
+                bytes,
+                total,
+            } => self.on_job_progress(job, phase, bytes, total),
+            Event::BackupFinished { job, outcome } => self.on_backup_finished(job, outcome),
+            Event::RestoreFinished {
+                job,
+                connection,
+                database,
+                outcome,
+            } => self.on_restore_finished(job, connection, &database, outcome),
+            Event::SessionsReopened { database, sessions } => {
+                self.on_sessions_reopened(&database, &sessions);
+            }
+            Event::SessionClosed(session) => self.on_session_closed(session),
+            Event::Backups {
+                destination,
+                result,
+            } => self.on_backups(&destination, result),
+            Event::RestoreChecked { request, result } => {
+                self.on_restore_checked(&request, result);
+            }
+            Event::BackupDeleted { result, .. } => self.on_backup_deleted(result),
+            Event::BackupHistory(result) => self.on_backup_history(result),
             Event::ScriptSaved(result) => self.on_script_saved(result),
             Event::Scripts {
                 destination,

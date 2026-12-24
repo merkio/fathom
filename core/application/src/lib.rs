@@ -1,5 +1,6 @@
 //! Use cases and ports (traits). Adapters implement the ports; only `app` wires concrete types.
 
+pub mod backup;
 pub mod error;
 pub mod error_text;
 pub mod export;

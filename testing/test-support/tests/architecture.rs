@@ -67,7 +67,8 @@ fn role_of(name: &str) -> Option<Role> {
             || n.starts_with("storage-")
             || n.starts_with("secrets-")
             || n.starts_with("llm-")
-            || n.starts_with("export-") =>
+            || n.starts_with("export-")
+            || n.starts_with("tool-") =>
         {
             Some(Role::Adapter)
         }

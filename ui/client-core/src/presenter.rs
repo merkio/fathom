@@ -18,10 +18,11 @@ use sql_tools::{CompletionRequest, Suggestion, changes_databases, changes_schema
 use crate::ai::{AiMode, AiRun, AiRunState, AiState, Followup};
 use application::registry::DestinationInfo;
 
-use crate::bridge::{AiAsk, AiTask, Command, Event, SessionId, TabId};
+use crate::bridge::{AiAsk, AiTask, Command, Event, ExportDone, SessionId, TabId};
 use crate::form::ConnectionForm;
 use crate::inline::{Ghost, InlineState, Snapshot};
 
+mod backup;
 mod databases;
 mod export;
 mod grid;
@@ -30,8 +31,9 @@ mod palette;
 mod saved;
 mod saved_tabs;
 mod scripts;
+pub use backup::{BackupDialog, RestoreDialog};
 pub use databases::{DatabaseNode, DatabaseState};
-pub use export::{ExportJob, ExportUi, JobState, StorageForm, TableRef, TestState};
+pub use export::{ExportJob, ExportUi, JobKind, JobState, StorageForm, TableRef, TestState};
 pub use grid::{GridState, NULL_TEXT, ReviewKind, ReviewLine};
 pub use instances::{DatabaseRow, InstanceTab, InstancesState};
 pub use palette::{PaletteAction, PaletteItem, PaletteState};
@@ -142,8 +144,16 @@ pub struct Presenter {
     pub ai: AiState,
     pub inline: InlineState,
     pub export: ExportUi,
-    /// The export jobs, oldest first.
+    /// The jobs (exports, backups, restores), oldest first.
     pub jobs: Vec<ExportJob>,
+    /// The backup dialog, when open.
+    pub backup_dialog: Option<BackupDialog>,
+    /// The restore dialog with the list of backups, when open.
+    pub restore_dialog: Option<RestoreDialog>,
+    /// What to add to the message of the restore that is ending.
+    reconnected: Option<String>,
+    /// The backups made from this installation, when showing.
+    pub backup_history: Option<Load<Vec<application::ports::BackupRecord>>>,
     /// The list of export jobs is showing.
     pub jobs_open: bool,
     next_job: u64,
@@ -261,6 +271,10 @@ impl Presenter {
             inline: InlineState::new(),
             export: ExportUi::default(),
             jobs: Vec::new(),
+            backup_dialog: None,
+            restore_dialog: None,
+            backup_history: None,
+            reconnected: None,
             jobs_open: false,
             next_job: 1,
             picked_tables: Vec::new(),

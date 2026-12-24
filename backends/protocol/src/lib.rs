@@ -16,7 +16,7 @@ use secrecy::SecretString;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 /// Bumped on any incompatible change to a message. Client and server must match exactly.
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 
 /// What the front end sends.
 #[derive(Debug, Serialize, Deserialize)]
@@ -264,5 +264,51 @@ mod tests {
     fn garbage_is_a_codec_error_not_a_panic() {
         assert!(decode::<ClientFrame>("{\"nope\":1}").is_err());
         assert!(decode::<ClientFrame>("").is_err());
+    }
+
+    #[test]
+    fn backup_and_restore_messages_round_trip() {
+        use client_core::{BackupOutcome, Command, Event, JobId, RestoreOutcome};
+
+        let request = application::usecases::RestoreRequest {
+            destination: "Backups".into(),
+            path: "a/b".into(),
+            connection: domain::ConnectionId::new(),
+            database: "--foo".into(),
+            mode: application::usecases::RestoreMode::Existing,
+            confirmation: Some("--foo".into()),
+            owners: true,
+        };
+        let frame = ClientFrame::Command(Box::new(Command::StartRestore {
+            job: JobId(3),
+            request: request.clone(),
+        }));
+        let back: ClientFrame = decode(&encode(&frame).expect("encode")).expect("decode");
+        assert!(matches!(
+            back,
+            ClientFrame::Command(c)
+                if matches!(&*c, Command::StartRestore { request: r, .. } if *r == request)
+        ));
+        for event in [
+            Event::BackupFinished {
+                job: JobId(1),
+                outcome: BackupOutcome::Failed("no".into()),
+            },
+            Event::RestoreFinished {
+                job: JobId(3),
+                connection: request.connection,
+                database: "d".into(),
+                outcome: RestoreOutcome::Cancelled("left behind".into()),
+            },
+            Event::RestoreChecked {
+                request: request.clone(),
+                result: Err("refused".into()),
+            },
+        ] {
+            let frame = ServerFrame::Event(Box::new(event));
+            let text = encode(&frame).expect("encode");
+            let back: ServerFrame = decode(&text).expect("decode");
+            assert_eq!(encode(&back).expect("encode"), text);
+        }
     }
 }

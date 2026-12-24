@@ -22,6 +22,8 @@ enum Act {
     OpenDatabase(ConnectionId, String),
     RefreshDatabase(ConnectionId, String),
     CloseDatabase(ConnectionId, String),
+    Backup(ConnectionId, Option<String>),
+    Restore(ConnectionId, Option<String>),
     Edit(ConnectionId),
     Delete(ConnectionId),
     OpenTable(SessionId, String, String),
@@ -126,6 +128,8 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
         Some(Act::OpenDatabase(c, db)) => p.open_database(c, &db),
         Some(Act::RefreshDatabase(c, db)) => p.refresh_database(c, &db),
         Some(Act::CloseDatabase(c, db)) => p.close_database(c, &db),
+        Some(Act::Backup(c, db)) => p.open_backup_dialog(Some(c), db.as_deref()),
+        Some(Act::Restore(c, db)) => p.open_restore_dialog(Some(c), db.as_deref()),
         Some(Act::Edit(id)) => p.edit_connection(id),
         Some(Act::Delete(id)) => p.delete_connection(id),
         Some(Act::OpenTable(s, schema, table)) => p.open_table(s, &schema, &table),
@@ -208,6 +212,15 @@ fn instance(
                             ui.close();
                         }
                     }
+                }
+                ui.separator();
+                if open.is_some() && ui.button("Back up...").clicked() {
+                    *act = Some(Act::Backup(id, None));
+                    ui.close();
+                }
+                if ui.button("Restore a backup...").clicked() {
+                    *act = Some(Act::Restore(id, None));
+                    ui.close();
                 }
                 ui.separator();
                 if ui.button("Edit...").clicked() {
@@ -342,6 +355,14 @@ fn database(
                     }
                     if ui.button("Refresh").clicked() {
                         *act = Some(Act::RefreshDatabase(connection, db()));
+                        ui.close();
+                    }
+                    if ui.button("Back up...").clicked() {
+                        *act = Some(Act::Backup(connection, Some(db())));
+                        ui.close();
+                    }
+                    if !node.system && ui.button("Restore into...").clicked() {
+                        *act = Some(Act::Restore(connection, Some(db())));
                         ui.close();
                     }
                     if ui

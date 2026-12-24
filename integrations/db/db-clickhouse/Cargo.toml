@@ -21,7 +21,11 @@ sql-tools = { path = "../../../core/sql-tools" }
 async-trait = "0.1"
 secrecy = "0.10"
 serde_json = "1"
-tokio = { version = "1", features = ["time", "sync"] }
+# The headers inside the backup archive, and the pieces of data sent back to the server.
+serde = { version = "1", features = ["derive"] }
+bytes = "1"
+futures = "0.3"
+tokio = { version = "1", features = ["macros", "time", "sync"] }
 testcontainers-modules = { version = "0.15", features = ["clickhouse"], optional = true }
 # The official ClickHouse client (HTTP interface). TLS through rustls with the ring provider
 # and the platform's root certificates, like the other adapters.

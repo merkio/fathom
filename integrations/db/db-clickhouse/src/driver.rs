@@ -191,7 +191,10 @@ fn url(profile: &ConnectionProfile, tls: bool) -> String {
     format!("{}://{host}:{port}", if tls { "https" } else { "http" })
 }
 
-fn client(profile: &ConnectionProfile, secret: Option<SecretString>) -> Result<Client, DbError> {
+pub(crate) fn client(
+    profile: &ConnectionProfile,
+    secret: Option<SecretString>,
+) -> Result<Client, DbError> {
     let tls = use_tls(profile)?;
     let mut client = Client::default()
         .with_url(url(profile, tls))

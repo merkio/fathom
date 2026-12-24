@@ -57,3 +57,30 @@ pub trait SavedQueryRepository: Send + Sync {
     async fn save(&self, query: domain::SavedQuery) -> Result<(), StorageError>;
     async fn delete(&self, id: domain::SavedQueryId) -> Result<(), StorageError>;
 }
+
+/// One backup made from this installation: extra information only. Backups themselves are found
+/// by their manifests in storage.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct BackupRecord {
+    pub connection_id: ConnectionId,
+    pub database: String,
+    pub engine: String,
+    /// The storage connection's name.
+    pub destination: String,
+    /// The backup's folder there (empty when it failed before there was one).
+    pub path: String,
+    pub content: domain::BackupContent,
+    pub started_at: SystemTime,
+    pub size: u64,
+    /// `None` when it succeeded.
+    pub error: Option<String>,
+}
+
+#[async_trait]
+pub trait BackupHistoryRepository: Send + Sync {
+    async fn record(&self, record: BackupRecord) -> Result<(), StorageError>;
+    /// Most recent first.
+    async fn backups(&self, limit: usize) -> Result<Vec<BackupRecord>, StorageError>;
+    /// Removes the entries of a backup that was deleted.
+    async fn forget(&self, destination: &str, path: &str) -> Result<(), StorageError>;
+}

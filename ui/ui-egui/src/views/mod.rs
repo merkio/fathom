@@ -3,6 +3,7 @@
 
 mod ai;
 mod ai_card;
+mod backup;
 mod code_editor;
 mod connections;
 mod editor;
@@ -76,6 +77,7 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
     storage::show(ui.ctx(), p);
     export::show(ui.ctx(), p);
     scripts::show(ui.ctx(), p);
+    backup::show(ui.ctx(), p);
     jobs::show(ui.ctx(), p);
     saved::save_dialog(ui.ctx(), p);
     instances::show(ui.ctx(), p);

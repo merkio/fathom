@@ -19,6 +19,7 @@ use tokio::sync::{Mutex, Semaphore, mpsc, oneshot};
 
 use client_core::{AiAsk, AiId, Command, Event, Gateway, Notify, SessionId, TabId};
 
+mod backups;
 mod exports;
 mod scripts;
 mod sessions;
@@ -34,6 +35,8 @@ const SHUTDOWN_WAIT: Duration = Duration::from_secs(5);
 
 struct OpenSession {
     connection: ConnectionId,
+    /// The database it was opened in (`None`: whichever the server chose).
+    database: Option<String>,
     session: Box<dyn DbSession>,
     state: SessionState,
     dialect: Dialect,
@@ -56,6 +59,8 @@ struct Shared {
     export_slots: Semaphore,
     /// The statements the tabs sent.
     tabs: Tabs,
+    /// Databases being restored into, and the sessions closed for it.
+    restoring: backups::Restoring,
     events: Sender<Event>,
     notify: Box<dyn Fn() + Send + Sync>,
 }
@@ -68,6 +73,9 @@ impl Shared {
     }
 
     async fn session(&self, id: SessionId) -> Result<Arc<OpenSession>, String> {
+        if let Some(database) = self.restoring.session(id) {
+            return Err(backups::being_restored(&database));
+        }
         self.sessions
             .lock()
             .await
@@ -101,6 +109,7 @@ impl Backend {
             jobs: Jobs::default(),
             export_slots: Semaphore::new(RUNNING_EXPORTS),
             tabs: Tabs::default(),
+            restoring: backups::Restoring::default(),
             events,
             notify: Box::new(notify),
         });
@@ -190,7 +199,7 @@ async fn handle(sh: Arc<Shared>, command: Command) {
             sh.emit(Event::Saved(result));
         }
         Command::DeleteConnection(id) => {
-            sh.jobs.cancel_connection(id);
+            sh.jobs.cancel_deleted(id);
             let result = uc
                 .delete_connection
                 .execute(id)
@@ -263,6 +272,7 @@ async fn handle(sh: Arc<Shared>, command: Command) {
             }
         }
         Command::Disconnect(id) => {
+            sh.restoring.forget(id);
             let (removed, closed) = {
                 let mut sessions = sh.sessions.lock().await;
                 let removed = sessions.remove(&id);
@@ -525,6 +535,18 @@ async fn handle(sh: Arc<Shared>, command: Command) {
             },
         ),
         Command::CancelExport(job) => exports::cancel(&sh, job),
+        Command::LoadBackupOptions {
+            connection,
+            database,
+        } => backups::options(&sh, connection, database).await,
+        Command::StartBackup { job, request } => backups::start_backup(&sh, job, request),
+        Command::ListBackups(destination) => backups::list(&sh, destination).await,
+        Command::CheckRestore(request) => backups::check(&sh, request).await,
+        Command::StartRestore { job, request } => backups::start_restore(&sh, job, request),
+        Command::DeleteBackup { destination, path } => {
+            backups::delete(&sh, destination, path).await
+        }
+        Command::LoadBackupHistory => backups::history(&sh).await,
         Command::SaveScript {
             destination,
             folder,
@@ -643,20 +665,13 @@ async fn open_session(
     connection: domain::ConnectionId,
     database: Option<String>,
 ) -> Result<SessionId, String> {
-    let uc = &sh.use_cases;
-    match uc.open_session.execute_in(connection, database).await {
-        Ok((profile, session)) => {
+    if let Some(database) = sh.restoring.database(connection, database.as_deref()) {
+        return Err(backups::being_restored(&database));
+    }
+    match new_session(sh, connection, database).await {
+        Ok(open) => {
             let id = SessionId(sh.next_session.fetch_add(1, Ordering::Relaxed));
-            let open = Arc::new(OpenSession {
-                connection,
-                session,
-                state: SessionState::default(),
-                dialect: uc.dialect_for(&profile.driver_kind),
-                read_only: profile.read_only(),
-                inline_override: profile.inline_ai(),
-                schema: std::sync::Mutex::new(None),
-            });
-            sh.sessions.lock().await.insert(id, open);
+            sh.sessions.lock().await.insert(id, Arc::new(open));
             tracing::info!(connection = %connection.0, session = id.0, "connected");
             Ok(id)
         }
@@ -666,6 +681,25 @@ async fn open_session(
             Err(message)
         }
     }
+}
+
+async fn new_session(
+    sh: &Shared,
+    connection: domain::ConnectionId,
+    database: Option<String>,
+) -> Result<OpenSession, UseCaseError> {
+    let uc = &sh.use_cases;
+    let (profile, session) = uc.open_session.execute_in(connection, database).await?;
+    Ok(OpenSession {
+        connection,
+        database: profile.database.clone(),
+        session,
+        state: SessionState::default(),
+        dialect: uc.dialect_for(&profile.driver_kind),
+        read_only: profile.read_only(),
+        inline_override: profile.inline_ai(),
+        schema: std::sync::Mutex::new(None),
+    })
 }
 
 fn emit_destinations(sh: &Arc<Shared>) {
