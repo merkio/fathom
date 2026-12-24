@@ -13,8 +13,10 @@ domain = { path = "../../../core/domain" }
 ports = { path = "../../../core/ports" }
 async-trait = "0.1"
 tokio = { version = "1", features = ["rt"] }
+# Temporary files renamed into place without replacing anything (`persist_noclobber`), which
+# needs platform calls that std does not offer.
+tempfile = "3"
 
 [dev-dependencies]
 test-support = { path = "../../../testing/test-support" }
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
-tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }

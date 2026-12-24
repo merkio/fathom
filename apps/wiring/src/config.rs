@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use application::ports::{DestinationConfig, DestinationFactory};
+use application::ports::{FileStorageConfig, FileStorageFactory};
 use application::registry::DestinationRegistry;
 use secrecy::SecretString;
 
@@ -32,7 +32,7 @@ pub struct Config {
     /// Adapter kinds that may be used. Default: only `local`.
     pub enabled: Vec<String>,
     pub max_export_rows: Option<u32>,
-    pub destinations: Vec<DestinationConfig>,
+    pub destinations: Vec<FileStorageConfig>,
     /// The `[keys]` table: action id → key combinations (an empty list unbinds the action).
     pub keys: std::collections::BTreeMap<String, Vec<String>>,
     /// Things wrong with individual entries (those entries are skipped).
@@ -98,7 +98,7 @@ fn parse_destination(
     env: EnvLookup<'_>,
     read_file: &dyn Fn(&str) -> Option<String>,
     home: Option<&Path>,
-) -> Result<DestinationConfig, String> {
+) -> Result<FileStorageConfig, String> {
     let name = entry
         .get("name")
         .and_then(toml::Value::as_str)
@@ -129,7 +129,7 @@ fn parse_destination(
             settings.insert(key.clone(), text);
         }
     }
-    Ok(DestinationConfig {
+    Ok(FileStorageConfig {
         name,
         kind,
         settings,
@@ -243,7 +243,7 @@ pub fn default_enabled() -> Vec<String> {
 /// when nothing usable was configured, so exporting always has somewhere to go.
 pub fn build_registry(
     config: &Config,
-    factories: &[Box<dyn DestinationFactory>],
+    factories: &[Box<dyn FileStorageFactory>],
     default_local: &Path,
 ) -> DestinationRegistry {
     let mut registry = DestinationRegistry::new();
@@ -275,7 +275,7 @@ pub fn build_registry(
     {
         let mut settings = BTreeMap::new();
         settings.insert("path".to_owned(), default_local.display().to_string());
-        let fallback = DestinationConfig {
+        let fallback = FileStorageConfig {
             name: "Local exports".into(),
             kind: "local".into(),
             settings,
@@ -429,7 +429,7 @@ path = "/tmp/y"
 
     // ---- building the registry ---------------------------------------------------------------
 
-    fn factories() -> Vec<Box<dyn DestinationFactory>> {
+    fn factories() -> Vec<Box<dyn FileStorageFactory>> {
         vec![
             Box::new(export_local::FolderFactory::local()),
             Box::new(export_local::FolderFactory::smb()),
@@ -559,7 +559,7 @@ path = "/tmp/mine"
         assert!(registry.problems().is_empty(), "{:?}", registry.problems());
     }
 
-    fn factories_all() -> Vec<Box<dyn DestinationFactory>> {
+    fn factories_all() -> Vec<Box<dyn FileStorageFactory>> {
         vec![
             Box::new(export_local::FolderFactory::local()),
             Box::new(export_local::FolderFactory::smb()),

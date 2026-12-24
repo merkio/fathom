@@ -10,7 +10,7 @@ use domain::{ConnectionId, Dialect, QueryRequest};
 
 use crate::error::UseCaseError;
 use crate::export::{Encoders, ExportFormat, SqlOptions, render, write_with};
-use crate::ports::{DbSession, ExportDestination, ExportError};
+use crate::ports::{DbSession, FileStorage, FileStorageError};
 use crate::usecases::ExecuteQuery;
 
 /// Default cap on exported rows. Results are held in memory, so this is a deliberate limit.
@@ -104,7 +104,7 @@ pub struct Delivered {
 /// Renders `result` and writes it through `destination` at the path built from `folder` and
 /// `name`. The destination never overwrites an existing file.
 pub async fn deliver(
-    destination: &dyn ExportDestination,
+    destination: &dyn FileStorage,
     folder: &str,
     name: &str,
     format: ExportFormat,
@@ -116,7 +116,7 @@ pub async fn deliver(
     let data =
         render(result, format, sql, encoders).map_err(|e| UseCaseError::Io(e.to_string()))?;
     let bytes = data.len();
-    let location = destination.put(&key, data).await?;
+    let location = crate::ports::storage::write_file(destination, &key, &data).await?;
     Ok(Delivered { location, bytes })
 }
 
@@ -125,8 +125,12 @@ pub async fn deliver(
 /// An empty name means `fathom-export`; a missing extension is added. Folders and names that try
 /// to leave the destination (`..`, absolute paths, NUL) are refused here, and again by every
 /// destination.
-pub fn export_key(folder: &str, name: &str, format: ExportFormat) -> Result<String, ExportError> {
-    let invalid = |m: &str| Err(ExportError::Invalid(m.to_owned()));
+pub fn export_key(
+    folder: &str,
+    name: &str,
+    format: ExportFormat,
+) -> Result<String, FileStorageError> {
+    let invalid = |m: &str| Err(FileStorageError::Invalid(m.to_owned()));
     let normalise = |s: &str| s.trim().replace('\\', "/");
     let (folder, name) = (normalise(folder), normalise(name));
     if folder.contains('\0') || name.contains('\0') {
@@ -169,7 +173,7 @@ pub fn export_key(folder: &str, name: &str, format: ExportFormat) -> Result<Stri
 mod key_tests {
     use super::*;
 
-    fn key(folder: &str, name: &str) -> Result<String, ExportError> {
+    fn key(folder: &str, name: &str) -> Result<String, FileStorageError> {
         export_key(folder, name, ExportFormat::Csv)
     }
 
@@ -220,34 +224,68 @@ mod key_tests {
 #[cfg(test)]
 mod deliver_tests {
     use std::collections::BTreeMap;
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
     use async_trait::async_trait;
     use domain::{DataType, QueryResult, ResultColumn, Value};
 
     use super::*;
+    use crate::ports::{FileReader, FileWriter, Listing};
 
-    #[derive(Default)]
-    struct Memory(Mutex<BTreeMap<String, Vec<u8>>>);
+    #[derive(Default, Clone)]
+    struct Memory(Arc<Mutex<BTreeMap<String, Vec<u8>>>>);
+
+    struct MemoryWriter(Memory, String, Vec<u8>);
 
     #[async_trait]
-    impl ExportDestination for Memory {
+    impl FileWriter for MemoryWriter {
+        async fn write(&mut self, data: &[u8]) -> Result<(), FileStorageError> {
+            self.2.extend_from_slice(data);
+            Ok(())
+        }
+        async fn finish(self: Box<Self>) -> Result<String, FileStorageError> {
+            let mut files = self.0.0.lock().unwrap();
+            if files.contains_key(&self.1) {
+                return Err(FileStorageError::AlreadyExists(self.1));
+            }
+            let location = format!("memory://{}", self.1);
+            files.insert(self.1, self.2);
+            Ok(location)
+        }
+        async fn abort(self: Box<Self>) -> Result<(), FileStorageError> {
+            Ok(())
+        }
+    }
+
+    #[async_trait]
+    impl FileStorage for Memory {
         fn kind(&self) -> &'static str {
             "memory"
         }
         fn describe(&self) -> String {
             "memory://".into()
         }
-        async fn test(&self) -> Result<(), ExportError> {
+        async fn test(&self) -> Result<(), FileStorageError> {
             Ok(())
         }
-        async fn put(&self, path: &str, data: Vec<u8>) -> Result<String, ExportError> {
-            let mut files = self.0.lock().unwrap();
-            if files.contains_key(path) {
-                return Err(ExportError::AlreadyExists(path.into()));
+        async fn create(&self, path: &str) -> Result<Box<dyn FileWriter>, FileStorageError> {
+            if self.0.lock().unwrap().contains_key(path) {
+                return Err(FileStorageError::AlreadyExists(path.into()));
             }
-            files.insert(path.into(), data);
-            Ok(format!("memory://{path}"))
+            Ok(Box::new(MemoryWriter(
+                self.clone(),
+                path.into(),
+                Vec::new(),
+            )))
+        }
+        async fn open(&self, path: &str) -> Result<Box<dyn FileReader>, FileStorageError> {
+            Err(FileStorageError::NotFound(path.into()))
+        }
+        async fn list(&self, _: &str, _: usize) -> Result<Listing, FileStorageError> {
+            Ok(Listing::default())
+        }
+        async fn delete(&self, _: &str) -> Result<(), FileStorageError> {
+            Ok(())
         }
     }
 
@@ -292,7 +330,7 @@ mod deliver_tests {
         let again = deliver_it(&d, "", "a");
         assert!(matches!(
             again,
-            Err(UseCaseError::Export(ExportError::AlreadyExists(_)))
+            Err(UseCaseError::Files(FileStorageError::AlreadyExists(_)))
         ));
     }
 

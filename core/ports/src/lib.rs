@@ -9,14 +9,12 @@ pub mod registry;
 pub mod repositories;
 pub mod rows;
 pub mod secrets;
+pub mod storage;
 pub mod streaming;
 
 pub use clock::{Clock, SystemClock};
 pub use database::{DatabaseDriver, DbError, DbSession, IntrospectScope};
-pub use export::{
-    DestinationConfig, DestinationFactory, Encoders, ExportDestination, ExportError, ExportFormat,
-    ResultEncoder,
-};
+pub use export::{Encoders, ExportFormat, ResultEncoder};
 pub use llm::{LlmChunk, LlmError, LlmProvider, LlmRequest, LlmResponse, ModelInfo, Usage};
 pub use repositories::{
     ConnectionRepository, HistoryEntry, QueryHistoryRepository, SavedQueryRepository,
@@ -24,3 +22,7 @@ pub use repositories::{
 };
 pub use rows::{BATCH_BYTES, BATCH_ROWS, Batcher, Push, RowSink, StreamOutcome};
 pub use secrets::{SecretError, SecretStore};
+pub use storage::{
+    FileReader, FileStorage, FileStorageConfig, FileStorageError, FileStorageFactory, FileWriter,
+    Listing, StoredFile,
+};

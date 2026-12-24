@@ -994,54 +994,105 @@ fn explorer_visibility_round_trips_per_connection_through_the_backend() {
 // ---- export, friendly errors and logging --------------------------------------------------
 
 use application::export::ExportFormat;
+use application::ports::{
+    FileReader, FileStorage, FileStorageConfig, FileStorageError, FileStorageFactory, FileWriter,
+    Listing, StoredFile,
+};
 use application::usecases::ExportOptions;
 use client_core::ExportDone;
 
 /// An export destination that keeps files in memory and, like every real one, never overwrites.
-#[derive(Default)]
-struct MemoryDestination(std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>>);
+#[derive(Default, Clone)]
+struct MemoryDestination(Arc<std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>>>);
+
+struct MemoryWriter(MemoryDestination, String, Vec<u8>);
 
 #[async_trait::async_trait]
-impl application::ports::ExportDestination for MemoryDestination {
+impl FileWriter for MemoryWriter {
+    async fn write(&mut self, data: &[u8]) -> Result<(), FileStorageError> {
+        self.2.extend_from_slice(data);
+        Ok(())
+    }
+    async fn finish(self: Box<Self>) -> Result<String, FileStorageError> {
+        let mut files = self.0.0.lock().expect("lock");
+        if files.contains_key(&self.1) {
+            return Err(FileStorageError::AlreadyExists(self.1));
+        }
+        let location = format!("memory://{}", self.1);
+        files.insert(self.1, self.2);
+        Ok(location)
+    }
+    async fn abort(self: Box<Self>) -> Result<(), FileStorageError> {
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl FileStorage for MemoryDestination {
     fn kind(&self) -> &'static str {
         "memory"
     }
     fn describe(&self) -> String {
         "memory://".into()
     }
-    async fn test(&self) -> Result<(), application::ports::ExportError> {
+    async fn test(&self) -> Result<(), FileStorageError> {
         Ok(())
     }
-    async fn put(
-        &self,
-        path: &str,
-        data: Vec<u8>,
-    ) -> Result<String, application::ports::ExportError> {
-        use application::ports::ExportError;
-        if path.split('/').any(|s| s == "..") {
-            return Err(ExportError::Invalid("outside".into()));
+    async fn create(&self, path: &str) -> Result<Box<dyn FileWriter>, FileStorageError> {
+        application::ports::storage::file_segments(path)?;
+        if self.0.lock().expect("lock").contains_key(path) {
+            return Err(FileStorageError::AlreadyExists(path.into()));
         }
-        let mut files = self.0.lock().expect("lock");
-        if files.contains_key(path) {
-            return Err(ExportError::AlreadyExists(path.into()));
+        Ok(Box::new(MemoryWriter(
+            self.clone(),
+            path.into(),
+            Vec::new(),
+        )))
+    }
+    async fn open(&self, path: &str) -> Result<Box<dyn FileReader>, FileStorageError> {
+        let data = self.0.lock().expect("lock").get(path).cloned();
+        data.map(|d| Box::new(MemoryReader(Some(d))) as Box<dyn FileReader>)
+            .ok_or_else(|| FileStorageError::NotFound(path.into()))
+    }
+    async fn list(&self, _: &str, _: usize) -> Result<Listing, FileStorageError> {
+        let files = self.0.lock().expect("lock");
+        Ok(Listing {
+            files: files
+                .iter()
+                .map(|(path, data)| StoredFile {
+                    path: path.clone(),
+                    size: data.len() as u64,
+                    modified: None,
+                })
+                .collect(),
+            truncated: false,
+        })
+    }
+    async fn delete(&self, path: &str) -> Result<(), FileStorageError> {
+        match self.0.lock().expect("lock").remove(path) {
+            Some(_) => Ok(()),
+            None => Err(FileStorageError::NotFound(path.into())),
         }
-        files.insert(path.into(), data);
-        Ok(format!("memory://{path}"))
+    }
+}
+
+struct MemoryReader(Option<Vec<u8>>);
+
+#[async_trait::async_trait]
+impl FileReader for MemoryReader {
+    async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, FileStorageError> {
+        Ok(self.0.take().filter(|d| !d.is_empty()))
     }
 }
 
 /// Creates in-memory destinations, so connections can be added through the backend.
 struct MemoryFactory;
 
-impl application::ports::DestinationFactory for MemoryFactory {
+impl FileStorageFactory for MemoryFactory {
     fn kind(&self) -> &'static str {
         "memory"
     }
-    fn create(
-        &self,
-        _: &application::ports::DestinationConfig,
-    ) -> Result<Arc<dyn application::ports::ExportDestination>, application::ports::ExportError>
-    {
+    fn create(&self, _: &FileStorageConfig) -> Result<Arc<dyn FileStorage>, FileStorageError> {
         Ok(Arc::new(MemoryDestination::default()))
     }
 }
@@ -1060,7 +1111,7 @@ struct ExportEnv {
     backend: Backend,
     events: Receiver<Event>,
     driver: FakeDriver,
-    files: Arc<MemoryDestination>,
+    files: MemoryDestination,
 }
 
 fn export_env(row_count: i64, max_rows: u32) -> ExportEnv {
@@ -1083,9 +1134,9 @@ fn export_env(row_count: i64, max_rows: u32) -> ExportEnv {
     let driver = FakeDriver::new("fake").with_result(result);
     let mut drivers = DriverRegistry::new();
     drivers.register(Arc::new(driver.clone()));
-    let files = Arc::new(MemoryDestination::default());
+    let files = MemoryDestination::default();
     let mut destinations = application::registry::DestinationRegistry::new();
-    destinations.register("Memory", files.clone());
+    destinations.register("Memory", Arc::new(files.clone()));
     let use_cases = UseCases::new(
         Ports {
             connections: Arc::new(InMemoryConnections::default()),

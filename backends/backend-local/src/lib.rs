@@ -515,7 +515,7 @@ async fn handle(sh: Arc<Shared>, command: Command) {
                 Some(destination) => destination
                     .test()
                     .await
-                    .map_err(|e| text(UseCaseError::Export(e))),
+                    .map_err(|e| text(UseCaseError::Files(e))),
                 None => Err(format!("`{name}` is not a configured destination.")),
             };
             tracing::info!(ok = result.is_ok(), "destination tested");
