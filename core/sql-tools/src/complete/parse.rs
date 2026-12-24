@@ -759,6 +759,14 @@ impl Parser<'_, '_> {
                         i = end.max(i + 1);
                         continue;
                     }
+                    // A second statement typed without `;` before it: sources would mix.
+                    let again = self.p.blocks[block]
+                        .clauses
+                        .iter()
+                        .any(|c| c.0 == Clause::Select);
+                    if again || matches!(kind, BlockKind::Update | BlockKind::Delete) {
+                        self.p.blocks[block].unsure = true;
+                    }
                     self.marker(block, Clause::Select, i);
                 }
                 "FROM" => {

@@ -169,6 +169,9 @@ fn silent_when_unsure() {
             "SELECT anything FROM otherdb.sometable",
             "SELECT * FROM (SELECT 1 + 1 FROM customers) t WHERE t.x = 1",
             "SELECT nope FROM customers PIVOT (sum(id) FOR name IN ('a'))",
+            // A second statement typed without `;`.
+            "SELECT name FROM customers\nSELECT id FROM orders",
+            "UPDATE orders SET total = 1\nSELECT id FROM customers",
             // Not a query.
             "ALTER TABLE nope DROP COLUMN x",
             "GRANT SELECT ON nope TO someone",
