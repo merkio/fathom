@@ -2,7 +2,8 @@ use application::export::ExportFormat;
 use eframe::egui::{self, Frame, Margin, RichText, Stroke};
 
 use crate::theme;
-use client_core::presenter::Presenter;
+use client_core::JobId;
+use client_core::presenter::{ExportJob, JobState, Presenter};
 
 /// A readable name for an adapter kind.
 pub fn kind_label(kind: &str) -> String {
@@ -22,6 +23,67 @@ const FORMATS: &[(ExportFormat, &str)] = &[
     (ExportFormat::Parquet, "Parquet"),
 ];
 
+/// "1.2 MB", for progress.
+pub fn size_label(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
+    if bytes < 1000 {
+        return format!("{bytes} B");
+    }
+    let mut value = bytes as f64 / 1000.0;
+    let mut unit = 0;
+    while value >= 999.95 && unit + 1 < UNITS.len() {
+        value /= 1000.0;
+        unit += 1;
+    }
+    format!("{value:.1} {}", UNITS[unit])
+}
+
+/// One job: its file, how far it is, and Cancel while it runs. Returns the job to cancel.
+pub fn job_row(ui: &mut egui::Ui, job: &ExportJob) -> Option<JobId> {
+    let pal = *theme::palette(ui);
+    let mut cancel = None;
+    ui.horizontal(|ui| {
+        if matches!(job.state, JobState::Running | JobState::Cancelling) {
+            ui.spinner();
+        }
+        ui.label(RichText::new(&job.file).strong());
+        ui.label(RichText::new(&job.destination).color(pal.text_muted));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if job.state.is_active()
+                && ui
+                    .add_enabled(
+                        job.state != JobState::Cancelling,
+                        egui::Button::new("Cancel"),
+                    )
+                    .clicked()
+            {
+                cancel = Some(job.id);
+            }
+        });
+    });
+    let progress = format!("{} rows, {}", job.rows, size_label(job.bytes));
+    let (text, color) = match &job.state {
+        JobState::Queued => ("Waiting for a free slot".to_owned(), pal.text_muted),
+        JobState::Running => (progress, pal.text_muted),
+        JobState::Cancelling => ("Cancelling...".to_owned(), pal.text_muted),
+        JobState::Done(done) => {
+            let more = if done.truncated {
+                " (row limit reached)"
+            } else {
+                ""
+            };
+            (
+                format!("Done: {progress}{more} - {}", done.location),
+                pal.success,
+            )
+        }
+        JobState::Cancelled => ("Cancelled; no file was written".to_owned(), pal.text_muted),
+        JobState::Failed(message) => (message.clone(), pal.danger),
+    };
+    ui.label(RichText::new(text).size(11.0).color(color));
+    cancel
+}
+
 /// The "Export results" dialog. Draws nothing unless it was opened.
 pub fn show(ctx: &egui::Context, p: &mut Presenter) {
     if !p.export.dialog_open {
@@ -39,7 +101,17 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
     let mut selected_only = p.export.selected_only;
     let ticked = p.selected_row_count();
     let hint = p.export_row_hint();
-    let running = p.export.running;
+    let watched: Vec<ExportJob> = p
+        .export
+        .watching
+        .iter()
+        .filter_map(|id| p.job(*id).cloned())
+        .collect();
+    let running = !watched.is_empty();
+    let tables = p.export_table_files();
+    let error = p.export.error.clone();
+    let mut cancel_job = None;
+    let mut cancel_jobs = false;
     let current = p
         .export
         .destination
@@ -71,11 +143,37 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
                 .inner_margin(Margin::same(20)),
         )
         .show(ctx, |ui| {
-            ui.label(RichText::new("Export results").size(20.0).strong());
-            ui.label(
-                RichText::new("Take your query results wherever you work.").color(pal.text_muted),
-            );
+            let title = match tables.len() {
+                0 => "Export results".to_owned(),
+                1 => "Export table".to_owned(),
+                n => format!("Export {n} tables"),
+            };
+            ui.label(RichText::new(title).size(20.0).strong());
+            ui.label(RichText::new("Take your data wherever you work.").color(pal.text_muted));
             ui.add_space(8.0);
+            if running {
+                egui::ScrollArea::vertical()
+                    .max_height(320.0)
+                    .show(ui, |ui| {
+                        for job in &watched {
+                            cancel_job = cancel_job.or(job_row(ui, job));
+                            ui.add_space(4.0);
+                        }
+                    });
+                ui.label(
+                    RichText::new("Closing this window does not stop the export.")
+                        .size(11.0)
+                        .color(pal.text_muted),
+                );
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        cancel = ui.add(theme::primary_button("Run in background")).clicked();
+                        cancel_jobs = ui.button("Cancel export").clicked();
+                    });
+                });
+                return;
+            }
 
             theme::section_label(ui, "Destination");
             if p.destinations.is_empty() {
@@ -141,16 +239,32 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
                             .desired_width(330.0),
                     );
                 });
-                ui.vertical(|ui| {
-                    ui.label(RichText::new("File name").size(12.0).color(pal.text_muted));
-                    ui.add(
-                        egui::TextEdit::singleline(&mut name)
-                            .hint_text(format!("fathom-export.{}", format.extension()))
-                            .desired_width(250.0),
-                    );
-                });
+                if tables.is_empty() {
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("File name").size(12.0).color(pal.text_muted));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut name)
+                                .hint_text(format!("fathom-export.{}", format.extension()))
+                                .desired_width(250.0),
+                        );
+                    });
+                }
             });
-            if let Some(cur) = &current
+            if !tables.is_empty() {
+                ui.label(
+                    RichText::new("One file per table:")
+                        .size(12.0)
+                        .color(pal.text_muted),
+                );
+                egui::ScrollArea::vertical()
+                    .id_salt("export_table_files")
+                    .max_height(100.0)
+                    .show(ui, |ui| {
+                        for file in &tables {
+                            ui.label(RichText::new(file).size(11.0));
+                        }
+                    });
+            } else if let Some(cur) = &current
                 && let Ok(key) = application::usecases::export_key(&folder, &name, format)
             {
                 ui.label(
@@ -175,9 +289,15 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
                 });
                 ui.add_space(40.0);
                 ui.vertical(|ui| {
+                    if !tables.is_empty() {
+                        theme::section_label(ui, "Rows");
+                        ui.label("All");
+                        return;
+                    }
                     theme::section_label(ui, "Rows");
                     ui.horizontal(|ui| {
-                        ui.selectable_value(&mut selected_only, false, format!("All ({hint}+)"));
+                        ui.selectable_value(&mut selected_only, false, format!("All ({hint}+)"))
+                            .on_hover_text("The query is run again, without the grid's limit");
                         ui.add_enabled_ui(ticked > 0, |ui| {
                             ui.selectable_value(
                                 &mut selected_only,
@@ -196,7 +316,12 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
                 .inner_margin(Margin::symmetric(12, 8))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.label(RichText::new("Exports the last executed result.").strong());
+                    let what = if tables.is_empty() {
+                        "Exports the last executed result."
+                    } else {
+                        "Exports every row of each table."
+                    };
+                    ui.label(RichText::new(what).strong());
                     ui.label(
                         RichText::new(
                             "Pending edits are not included. Existing files are never overwritten.",
@@ -214,22 +339,23 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
                         );
                     }
                 });
+            if let Some(error) = &error {
+                ui.add_space(6.0);
+                ui.label(RichText::new(error).color(pal.danger));
+            }
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let n = if selected_only { ticked } else { hint };
+                    let label = match tables.len() {
+                        0 if selected_only => format!("Export {ticked} rows"),
+                        0 => "Export".to_owned(),
+                        1 => "Export table".to_owned(),
+                        n => format!("Export {n} tables"),
+                    };
                     export = ui
-                        .add_enabled(
-                            !running && current.is_some(),
-                            theme::primary_button(format!("Export {n} rows")),
-                        )
+                        .add_enabled(current.is_some(), theme::primary_button(label))
                         .clicked();
-                    cancel = ui
-                        .add_enabled(!running, egui::Button::new("Cancel"))
-                        .clicked();
-                    if running {
-                        ui.spinner();
-                    }
+                    cancel = ui.button("Cancel").clicked();
                 });
             });
         });
@@ -243,6 +369,12 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
     }
     if manage {
         p.open_storage_dialog();
+    }
+    if let Some(job) = cancel_job {
+        p.cancel_job(job);
+    }
+    if cancel_jobs {
+        p.cancel_watched_jobs();
     }
     if export {
         p.start_export();

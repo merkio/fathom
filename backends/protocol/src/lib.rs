@@ -16,7 +16,7 @@ use secrecy::SecretString;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 /// Bumped on any incompatible change to a message. Client and server must match exactly.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 /// What the front end sends.
 #[derive(Debug, Serialize, Deserialize)]
@@ -176,6 +176,56 @@ mod tests {
             panic!("wrong frame");
         };
         assert!(matches!(*event, Event::Disconnected(SessionId(9))));
+    }
+
+    #[test]
+    fn export_jobs_and_scripts_cross_the_wire() {
+        let text = encode(&ClientFrame::Command(Box::new(Command::StartExport {
+            job: client_core::JobId(7),
+            session: SessionId(1),
+            connection: domain::ConnectionId::new(),
+            database: Some("shop".into()),
+            source: client_core::ExportSource::Table {
+                schema: "public".into(),
+                table: "orders".into(),
+            },
+            destination: "Archive".into(),
+            folder: "dump".into(),
+            name: "orders.csv".into(),
+            format: application::export::ExportFormat::Csv,
+            table: None,
+        })))
+        .expect("encode");
+        let Ok(ClientFrame::Command(command)) = decode::<ClientFrame>(&text) else {
+            panic!("wrong frame");
+        };
+        assert!(matches!(
+            *command,
+            Command::StartExport { job, ref database, .. }
+                if job.0 == 7 && database.as_deref() == Some("shop")
+        ));
+
+        let listing = application::ports::Listing {
+            files: vec![application::ports::StoredFile {
+                path: "a.sql".into(),
+                size: 3,
+                modified: Some(std::time::SystemTime::UNIX_EPOCH),
+            }],
+            truncated: true,
+        };
+        for event in [
+            Event::Scripts {
+                destination: "Archive".into(),
+                result: Ok(listing),
+            },
+            Event::ExportFinished {
+                job: client_core::JobId(7),
+                outcome: client_core::ExportOutcome::Cancelled,
+            },
+        ] {
+            let text = encode(&ServerFrame::Event(Box::new(event))).expect("encode");
+            assert!(decode::<ServerFrame>(&text).is_ok(), "{text}");
+        }
     }
 
     #[test]

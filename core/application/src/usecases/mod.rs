@@ -10,6 +10,7 @@ pub mod explorer;
 pub mod export;
 pub mod inline;
 pub mod saved_queries;
+pub mod scripts;
 pub mod storage_connections;
 pub mod tabs;
 pub mod ui_prefs;
@@ -25,12 +26,14 @@ pub use connections::{
 pub use data::{ApplyChanges, BrowseSchema, ExecuteOptions, ExecuteQuery, QueryHistory};
 pub use explorer::ExplorerVisibilityStore;
 pub use export::{
-    DEFAULT_MAX_EXPORT_ROWS, Delivered, ExportResult, ExportSummary, deliver, export_key,
+    CancelSignal, ExportData, ExportProgress, ExportResult, ExportTarget, Exported,
+    PROGRESS_INTERVAL, export_key, table_statement,
 };
 pub use inline::{
     InlineCompletion, InlineRequest, InlineSettings, InlineSettingsStore, SuggestInline,
 };
 pub use saved_queries::{SaveDraft, SavedQueries};
+pub use scripts::{MAX_SCRIPT_BYTES, Scripts, script_path};
 pub use storage_connections::{ConnectionDraft, FieldSpec, StorageConnections, form_for};
 pub use tabs::{SavedTab, TabsStore};
 pub use ui_prefs::{ThemePreference, UiPrefs, UiPrefsStore};

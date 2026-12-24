@@ -24,6 +24,8 @@ pub enum UseCaseError {
     Io(String),
     #[error(transparent)]
     Files(#[from] FileStorageError),
+    #[error("cancelled")]
+    Cancelled,
     #[error("no driver registered for `{}`", .0.as_str())]
     UnknownDriver(DriverKind),
     #[error("connection {} not found", .0.0)]

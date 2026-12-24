@@ -1,27 +1,253 @@
-//! Exporting a query's result to CSV or JSON.
+//! Exporting to a storage: the statement of a tab, a whole table, or rows already on screen.
 //!
-//! The query is run again with a higher row limit than the grid uses, so an export can hold more
-//! than what is on screen. It goes through the same read-only guard as any execution.
+//! Rows are streamed from the database through an incremental encoder into the storage, so an
+//! export of any size needs a bounded amount of memory. A statement goes through the same
+//! read-only guard as any execution. An export that fails or is cancelled leaves no file.
 
-use std::io::Write;
-use std::time::Duration;
+use std::future::Future;
+use std::io;
+use std::ops::ControlFlow;
+use std::pin::pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::task::Poll;
+use std::time::{Duration, Instant};
 
-use domain::{ConnectionId, Dialect, QueryRequest};
+use async_trait::async_trait;
+use domain::{ConnectionId, Dialect, QueryRequest, QueryResult, ResultColumn, Value};
+use futures::future::{Either, poll_fn, select};
+use futures::task::AtomicWaker;
 
 use crate::error::UseCaseError;
-use crate::export::{Encoders, ExportFormat, SqlOptions, render, write_with};
-use crate::ports::{DbSession, FileStorage, FileStorageError};
+use crate::export::{Encoders, ExportFormat, RowEncoder, SqlOptions, encoder};
+use crate::ports::{BATCH_ROWS, DbSession, FileStorage, FileStorageError, FileWriter, RowSink};
 use crate::usecases::ExecuteQuery;
 
-/// Default cap on exported rows. Results are held in memory, so this is a deliberate limit.
-pub const DEFAULT_MAX_EXPORT_ROWS: u32 = 100_000;
-const EXPORT_TIMEOUT: Duration = Duration::from_secs(600);
+/// Encoded bytes are handed to the storage once there are this many.
+const WRITE_AT: usize = 256 * 1024;
+/// Progress is reported at most this often.
+pub const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
 
+/// Asks a running export to stop. Clones share the request.
+#[derive(Debug, Clone, Default)]
+pub struct CancelSignal(Arc<Signal>);
+
+#[derive(Debug, Default)]
+struct Signal {
+    requests: AtomicU32,
+    waker: AtomicWaker,
+}
+
+impl CancelSignal {
+    /// May be called again if the export does not stop: the database is asked again too.
+    pub fn cancel(&self) {
+        self.0.requests.fetch_add(1, Ordering::SeqCst);
+        self.0.waker.wake();
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.requests.load(Ordering::SeqCst) > 0
+    }
+
+    /// Resolves with the number of requests once there are more than `seen`. One waiter only.
+    fn requested(&self, seen: u32) -> impl Future<Output = u32> {
+        poll_fn(move |cx| {
+            self.0.waker.register(cx.waker());
+            let now = self.0.requests.load(Ordering::SeqCst);
+            if now > seen {
+                Poll::Ready(now)
+            } else {
+                Poll::Pending
+            }
+        })
+    }
+
+    /// Resolves once cancelling was asked for.
+    pub async fn cancelled(&self) {
+        self.requested(0).await;
+    }
+}
+
+/// How far an export has come.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ExportProgress {
+    pub rows: u64,
+    /// Bytes of the file written so far.
+    pub bytes: u64,
+}
+
+/// A finished export.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ExportSummary {
-    pub rows: usize,
-    /// More rows existed than the cap allowed.
+pub struct Exported {
+    /// Where the file ended up, for display.
+    pub location: String,
+    pub rows: u64,
+    pub bytes: u64,
+    /// More rows existed than the row cap allowed.
     pub truncated: bool,
+}
+
+/// Where the rows come from.
+pub enum ExportData<'a> {
+    /// Run this statement and stream its result.
+    Statement {
+        connection: ConnectionId,
+        /// A session of the export's own: it is busy until the export ends.
+        session: &'a dyn DbSession,
+        sql: &'a str,
+        read_only: bool,
+    },
+    /// Exactly these rows (the user's selection).
+    Rows(&'a QueryResult),
+}
+
+/// Where the file goes and what it looks like.
+pub struct ExportTarget<'a> {
+    pub storage: &'a dyn FileStorage,
+    /// From [`export_key`].
+    pub path: &'a str,
+    pub format: ExportFormat,
+    /// The table name of the SQL format's `INSERT` statements.
+    pub table: &'a str,
+    pub dialect: &'a Dialect,
+}
+
+/// `SELECT * FROM <table>` with the names quoted for the database.
+pub fn table_statement(dialect: &Dialect, schema: &str, table: &str) -> String {
+    let table = dialect.quote_identifier(table);
+    if schema.is_empty() {
+        format!("SELECT * FROM {table}")
+    } else {
+        format!("SELECT * FROM {}.{table}", dialect.quote_identifier(schema))
+    }
+}
+
+/// Encodes what a stream delivers and writes it out.
+struct Sink<'a> {
+    writer: Box<dyn FileWriter>,
+    encoder: Option<Box<dyn RowEncoder>>,
+    buffer: Vec<u8>,
+    done: ExportProgress,
+    /// Why the sink broke off.
+    error: Option<UseCaseError>,
+    format: ExportFormat,
+    sql: SqlOptions<'a>,
+    encoders: &'a Encoders,
+    cancel: &'a CancelSignal,
+    report: &'a mut (dyn FnMut(ExportProgress) + Send),
+    reported: Option<Instant>,
+}
+
+fn io_error(e: io::Error) -> UseCaseError {
+    UseCaseError::Io(e.to_string())
+}
+
+impl Sink<'_> {
+    async fn flush(&mut self, at_least: usize) -> Result<(), UseCaseError> {
+        if self.buffer.len() >= at_least.max(1) {
+            self.writer.write(&self.buffer).await?;
+            self.done.bytes += self.buffer.len() as u64;
+            self.buffer.clear();
+        }
+        Ok(())
+    }
+
+    async fn start(&mut self, columns: &[ResultColumn]) -> Result<(), UseCaseError> {
+        if columns.is_empty() {
+            return Err(UseCaseError::Blocked(
+                "This statement returns no rows to export.".into(),
+            ));
+        }
+        self.encoder = Some(
+            encoder(
+                self.format,
+                columns,
+                &self.sql,
+                self.encoders,
+                &mut self.buffer,
+            )
+            .map_err(io_error)?,
+        );
+        self.flush(WRITE_AT).await
+    }
+
+    async fn append(&mut self, rows: &[Vec<Value>]) -> Result<(), UseCaseError> {
+        let Some(encoder) = self.encoder.as_mut() else {
+            return Err(UseCaseError::Io("rows arrived without columns".into()));
+        };
+        encoder.rows(rows, &mut self.buffer).map_err(io_error)?;
+        self.done.rows += rows.len() as u64;
+        self.flush(WRITE_AT).await?;
+        if self
+            .reported
+            .is_none_or(|at| at.elapsed() >= PROGRESS_INTERVAL)
+        {
+            self.reported = Some(Instant::now());
+            (self.report)(self.done);
+        }
+        Ok(())
+    }
+
+    fn flow(&mut self, result: Result<(), UseCaseError>) -> ControlFlow<()> {
+        match result {
+            Ok(()) if !self.cancel.is_cancelled() => ControlFlow::Continue(()),
+            Ok(()) => ControlFlow::Break(()),
+            Err(e) => {
+                self.error = Some(e);
+                ControlFlow::Break(())
+            }
+        }
+    }
+
+    /// Ends the file and makes it visible.
+    async fn complete(mut self, truncated: bool) -> Result<Exported, UseCaseError> {
+        let ended = match self.encoder.as_mut() {
+            Some(encoder) => encoder.finish(&mut self.buffer).map_err(io_error),
+            None => Err(UseCaseError::Blocked(
+                "This statement returns no rows to export.".into(),
+            )),
+        };
+        let written = match ended {
+            Ok(()) => self.flush(1).await,
+            Err(e) => Err(e),
+        };
+        if let Err(e) = written {
+            return Err(self.discard(e).await);
+        }
+        if self.cancel.is_cancelled() {
+            return Err(self.discard(UseCaseError::Cancelled).await);
+        }
+        let location = self.writer.finish().await?;
+        Ok(Exported {
+            location,
+            rows: self.done.rows,
+            bytes: self.done.bytes,
+            truncated,
+        })
+    }
+
+    /// Removes the unfinished file and returns why.
+    async fn discard(self, why: UseCaseError) -> UseCaseError {
+        match self.writer.abort().await {
+            Ok(()) => why,
+            Err(e) => UseCaseError::Files(FileStorageError::Other(format!(
+                "{why} (and the unfinished file could not be removed: {e})"
+            ))),
+        }
+    }
+}
+
+#[async_trait]
+impl RowSink for Sink<'_> {
+    async fn columns(&mut self, columns: Vec<ResultColumn>) -> ControlFlow<()> {
+        let result = self.start(&columns).await;
+        self.flow(result)
+    }
+
+    async fn rows(&mut self, rows: Vec<Vec<Value>>) -> ControlFlow<()> {
+        let result = self.append(&rows).await;
+        self.flow(result)
+    }
 }
 
 pub struct ExportResult<'a> {
@@ -43,81 +269,94 @@ impl<'a> ExportResult<'a> {
         self
     }
 
-    /// Runs the statement with the export row cap (same guard as any execution) and returns the
-    /// rows. Refuses statements that return no rows.
-    #[allow(clippy::too_many_arguments)] // one call site; each argument is a distinct input
-    pub async fn fetch(
-        &self,
-        connection: ConnectionId,
-        session: &dyn DbSession,
-        sql: &str,
-        dialect: &Dialect,
-        read_only: bool,
-        max_rows: u32,
-    ) -> Result<domain::QueryResult, UseCaseError> {
-        let mut req = QueryRequest::sql(sql);
-        req.row_limit = Some(max_rows.max(1));
-        req.timeout = Some(EXPORT_TIMEOUT);
-        let result = self
-            .execute
-            .execute_guarded(connection, session, req, dialect, read_only)
-            .await?;
-        if result.columns.is_empty() {
-            return Err(UseCaseError::Blocked(
-                "This statement returns no rows to export.".into(),
-            ));
-        }
-        Ok(result)
-    }
-
-    #[allow(clippy::too_many_arguments)] // one call site; each argument is a distinct input
+    /// Writes the data to a new file. `max_rows` caps a statement's rows (`None`: no cap);
+    /// `progress` is called while rows arrive, at most every [`PROGRESS_INTERVAL`].
     pub async fn run(
         &self,
-        connection: ConnectionId,
-        session: &dyn DbSession,
-        sql: &str,
-        dialect: &Dialect,
-        read_only: bool,
-        format: ExportFormat,
-        max_rows: u32,
-        out: &mut (dyn Write + Send),
-    ) -> Result<ExportSummary, UseCaseError> {
-        let result = self
-            .fetch(connection, session, sql, dialect, read_only, max_rows)
-            .await?;
-        write_with(&result, format, &SqlOptions::default(), &self.encoders, out)
-            .map_err(|e| UseCaseError::Io(e.to_string()))?;
-        Ok(ExportSummary {
-            rows: result.rows.len(),
-            truncated: result.truncated,
-        })
+        data: ExportData<'_>,
+        target: ExportTarget<'_>,
+        max_rows: Option<u32>,
+        cancel: &CancelSignal,
+        progress: &mut (dyn FnMut(ExportProgress) + Send),
+    ) -> Result<Exported, UseCaseError> {
+        let dialect = target.dialect;
+        // Refused before anything is created or sent.
+        if let ExportData::Statement { sql, read_only, .. } = data {
+            self.execute.check(sql, dialect, read_only)?;
+        }
+        if cancel.is_cancelled() {
+            return Err(UseCaseError::Cancelled);
+        }
+        let mut sink = Sink {
+            writer: target.storage.create(target.path).await?,
+            encoder: None,
+            buffer: Vec::new(),
+            done: ExportProgress::default(),
+            error: None,
+            format: target.format,
+            sql: SqlOptions {
+                table: target.table,
+                dialect,
+            },
+            encoders: &self.encoders,
+            cancel,
+            report: progress,
+            reported: None,
+        };
+
+        let truncated = match data {
+            ExportData::Rows(result) => {
+                let mut flow = sink.columns(result.columns.clone()).await;
+                for rows in result.rows.chunks(BATCH_ROWS) {
+                    if flow.is_break() {
+                        break;
+                    }
+                    let appended = sink.append(rows).await;
+                    flow = sink.flow(appended);
+                }
+                Ok(false)
+            }
+            ExportData::Statement {
+                connection,
+                session,
+                sql,
+                ..
+            } => {
+                let mut req = QueryRequest::sql(sql);
+                req.row_limit = max_rows.map(|n| n.max(1));
+                let started = Instant::now();
+                let outcome = {
+                    let mut running = session.stream(req, &mut sink);
+                    let mut seen = 0;
+                    loop {
+                        let asked = pin!(cancel.requested(seen));
+                        match select(running.as_mut(), asked).await {
+                            Either::Left((outcome, _)) => break outcome,
+                            Either::Right((requests, _)) => {
+                                seen = requests;
+                                let _ = session.cancel().await;
+                            }
+                        }
+                    }
+                };
+                self.execute
+                    .record(connection, sql.to_owned(), started, outcome.is_ok())
+                    .await;
+                outcome.map(|o| o.truncated)
+            }
+        };
+
+        if cancel.is_cancelled() {
+            return Err(sink.discard(UseCaseError::Cancelled).await);
+        }
+        if let Some(e) = sink.error.take() {
+            return Err(sink.discard(e).await);
+        }
+        match truncated {
+            Ok(truncated) => sink.complete(truncated).await,
+            Err(e) => Err(sink.discard(e.into()).await),
+        }
     }
-}
-
-/// Where an export ended up.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Delivered {
-    pub location: String,
-    pub bytes: usize,
-}
-
-/// Renders `result` and writes it through `destination` at the path built from `folder` and
-/// `name`. The destination never overwrites an existing file.
-pub async fn deliver(
-    destination: &dyn FileStorage,
-    folder: &str,
-    name: &str,
-    format: ExportFormat,
-    result: &domain::QueryResult,
-    sql: &SqlOptions<'_>,
-    encoders: &Encoders,
-) -> Result<Delivered, UseCaseError> {
-    let key = export_key(folder, name, format)?;
-    let data =
-        render(result, format, sql, encoders).map_err(|e| UseCaseError::Io(e.to_string()))?;
-    let bytes = data.len();
-    let location = crate::ports::storage::write_file(destination, &key, &data).await?;
-    Ok(Delivered { location, bytes })
 }
 
 /// Builds the `/`-separated path of an export inside a destination: `folder/name.ext`.
@@ -129,6 +368,26 @@ pub fn export_key(
     folder: &str,
     name: &str,
     format: ExportFormat,
+) -> Result<String, FileStorageError> {
+    let file = |name: &str| {
+        if name
+            .rsplit_once('.')
+            .is_some_and(|(stem, ext)| !stem.is_empty() && !ext.is_empty())
+        {
+            name.to_owned()
+        } else {
+            format!("{name}.{}", format.extension())
+        }
+    };
+    file_path(folder, name, "fathom-export", file)
+}
+
+/// `folder/file(name)`, refusing anything that could leave the destination.
+pub(crate) fn file_path(
+    folder: &str,
+    name: &str,
+    unnamed: &str,
+    file: impl FnOnce(&str) -> String,
 ) -> Result<String, FileStorageError> {
     let invalid = |m: &str| Err(FileStorageError::Invalid(m.to_owned()));
     let normalise = |s: &str| s.trim().replace('\\', "/");
@@ -152,20 +411,7 @@ pub fn export_key(
         }
         segments.push(segment.to_owned());
     }
-    let name = if name.is_empty() {
-        "fathom-export".to_owned()
-    } else {
-        name
-    };
-    let file = if name
-        .rsplit_once('.')
-        .is_some_and(|(stem, ext)| !stem.is_empty() && !ext.is_empty())
-    {
-        name
-    } else {
-        format!("{name}.{}", format.extension())
-    };
-    segments.push(file);
+    segments.push(file(if name.is_empty() { unnamed } else { &name }));
     Ok(segments.join("/"))
 }
 
@@ -219,125 +465,20 @@ mod key_tests {
             assert!(key(folder, name).is_err(), "{folder:?} {name:?}");
         }
     }
-}
-
-#[cfg(test)]
-mod deliver_tests {
-    use std::collections::BTreeMap;
-    use std::sync::{Arc, Mutex};
-
-    use async_trait::async_trait;
-    use domain::{DataType, QueryResult, ResultColumn, Value};
-
-    use super::*;
-    use crate::ports::{FileReader, FileWriter, Listing};
-
-    #[derive(Default, Clone)]
-    struct Memory(Arc<Mutex<BTreeMap<String, Vec<u8>>>>);
-
-    struct MemoryWriter(Memory, String, Vec<u8>);
-
-    #[async_trait]
-    impl FileWriter for MemoryWriter {
-        async fn write(&mut self, data: &[u8]) -> Result<(), FileStorageError> {
-            self.2.extend_from_slice(data);
-            Ok(())
-        }
-        async fn finish(self: Box<Self>) -> Result<String, FileStorageError> {
-            let mut files = self.0.0.lock().unwrap();
-            if files.contains_key(&self.1) {
-                return Err(FileStorageError::AlreadyExists(self.1));
-            }
-            let location = format!("memory://{}", self.1);
-            files.insert(self.1, self.2);
-            Ok(location)
-        }
-        async fn abort(self: Box<Self>) -> Result<(), FileStorageError> {
-            Ok(())
-        }
-    }
-
-    #[async_trait]
-    impl FileStorage for Memory {
-        fn kind(&self) -> &'static str {
-            "memory"
-        }
-        fn describe(&self) -> String {
-            "memory://".into()
-        }
-        async fn test(&self) -> Result<(), FileStorageError> {
-            Ok(())
-        }
-        async fn create(&self, path: &str) -> Result<Box<dyn FileWriter>, FileStorageError> {
-            if self.0.lock().unwrap().contains_key(path) {
-                return Err(FileStorageError::AlreadyExists(path.into()));
-            }
-            Ok(Box::new(MemoryWriter(
-                self.clone(),
-                path.into(),
-                Vec::new(),
-            )))
-        }
-        async fn open(&self, path: &str) -> Result<Box<dyn FileReader>, FileStorageError> {
-            Err(FileStorageError::NotFound(path.into()))
-        }
-        async fn list(&self, _: &str, _: usize) -> Result<Listing, FileStorageError> {
-            Ok(Listing::default())
-        }
-        async fn delete(&self, _: &str) -> Result<(), FileStorageError> {
-            Ok(())
-        }
-    }
-
-    fn result() -> QueryResult {
-        QueryResult {
-            columns: vec![ResultColumn {
-                name: "id".into(),
-                data_type: DataType::new("int"),
-            }],
-            rows: vec![vec![Value::Int(1)], vec![Value::Int(2)]],
-            ..QueryResult::empty()
-        }
-    }
-
-    fn deliver_it(d: &Memory, folder: &str, name: &str) -> Result<Delivered, UseCaseError> {
-        futures::executor::block_on(deliver(
-            d,
-            folder,
-            name,
-            ExportFormat::Csv,
-            &result(),
-            &SqlOptions::default(),
-            &Encoders::new(),
-        ))
-    }
 
     #[test]
-    fn the_rendered_file_lands_at_the_built_path() {
-        let d = Memory::default();
-        let done = deliver_it(&d, "exports/today", "customers").unwrap();
-        assert_eq!(done.location, "memory://exports/today/customers.csv");
-        let files = d.0.lock().unwrap();
-        let body = String::from_utf8(files["exports/today/customers.csv"].clone()).unwrap();
-        assert_eq!(body, "id\r\n1\r\n2\r\n");
-        assert_eq!(done.bytes, body.len());
-    }
-
-    #[test]
-    fn an_existing_file_is_never_overwritten() {
-        let d = Memory::default();
-        deliver_it(&d, "", "a").unwrap();
-        let again = deliver_it(&d, "", "a");
-        assert!(matches!(
-            again,
-            Err(UseCaseError::Files(FileStorageError::AlreadyExists(_)))
-        ));
-    }
-
-    #[test]
-    fn bad_paths_never_reach_the_destination() {
-        let d = Memory::default();
-        assert!(deliver_it(&d, "../x", "a").is_err());
-        assert!(d.0.lock().unwrap().is_empty());
+    fn table_names_are_quoted_for_the_dialect() {
+        let mysql = Dialect {
+            identifier_quote: '`',
+            ..Dialect::ANSI
+        };
+        assert_eq!(
+            table_statement(&mysql, "shop", "od`d; DROP TABLE x"),
+            "SELECT * FROM `shop`.`od``d; DROP TABLE x`"
+        );
+        assert_eq!(
+            table_statement(&Dialect::ANSI, "", "Order Items"),
+            "SELECT * FROM \"Order Items\""
+        );
     }
 }

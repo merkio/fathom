@@ -4,12 +4,14 @@
 pub mod driver_contract;
 pub mod fake_driver;
 pub mod fake_llm;
+pub mod generated;
 pub mod in_memory;
 pub mod llm_contract;
 pub mod storage_contract;
 
 pub use fake_driver::{FakeDriver, FakeSession};
 pub use fake_llm::FakeLlm;
+pub use generated::{Gate, GeneratedDriver, GeneratedSession};
 pub use in_memory::{
     FixedClock, InMemoryConnections, InMemoryHistory, InMemorySavedQueries, InMemorySecrets,
     InMemorySettings,

@@ -228,9 +228,7 @@ pub fn build() -> anyhow::Result<Wired> {
         ExecuteOptions::default(),
     )
     .with_export(ExportOptions {
-        max_rows: config
-            .max_export_rows
-            .unwrap_or(application::usecases::DEFAULT_MAX_EXPORT_ROWS),
+        max_rows: config.max_export_rows,
     })
     .with_encoders(export_encoders())
     .with_destinations(storage);

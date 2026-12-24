@@ -1,5 +1,22 @@
 use super::*;
 
+/// The job of the only `StartExport` in the commands.
+fn job_of(cmds: &[Command]) -> JobId {
+    match cmds {
+        [Command::StartExport { job, .. }] => *job,
+        _ => panic!("{cmds:?}"),
+    }
+}
+
+fn done(location: &str, rows: u64, truncated: bool) -> ExportOutcome {
+    ExportOutcome::Done(ExportDone {
+        location: location.into(),
+        rows,
+        bytes: rows * 10,
+        truncated,
+    })
+}
+
 #[test]
 fn startup_asks_for_the_configured_destinations() {
     let mut p = Presenter::new(vec![], vec![]);
@@ -37,7 +54,7 @@ fn export_sends_the_statement_that_ran_to_the_chosen_destination() {
     p.start_export();
     let cmds = p.take_commands();
     let [
-        Command::Export {
+        Command::StartExport {
             source,
             destination,
             folder,
@@ -59,7 +76,9 @@ fn export_sends_the_statement_that_ran_to_the_chosen_destination() {
         ("exports/today", "customers")
     );
     assert_eq!(*format, ExportFormat::Sql);
-    assert!(p.export.running);
+    assert_eq!(p.export.watching.len(), 1);
+    assert_eq!(p.active_jobs(), 1);
+    assert_eq!(p.jobs[0].file, "exports/today/customers.sql");
 }
 
 #[test]
@@ -72,7 +91,7 @@ fn selected_rows_export_exactly_those_rows_without_running_the_query_again() {
     p.start_export();
     let cmds = p.take_commands();
     let [
-        Command::Export {
+        Command::StartExport {
             source: ExportSource::Rows(r),
             ..
         },
@@ -133,45 +152,215 @@ fn a_failed_query_cannot_be_exported() {
 
 #[test]
 fn export_results_are_reported_and_the_dialog_closes_only_on_success() {
-    let (mut p, tab) = export_ready("select 1");
+    let (mut p, _) = export_ready("select 1");
     p.open_export_dialog();
     p.export.name = "x".into();
     p.start_export();
-    p.take_commands();
-    p.handle(Event::Exported {
-        tab,
-        result: Err("`x.csv` already exists".into()),
+    let job = job_of(&p.take_commands());
+    p.handle(Event::ExportFinished {
+        job,
+        outcome: ExportOutcome::Failed("`x.csv` already exists".into()),
     });
-    assert!(!p.export.running, "a failure frees the button");
+    assert!(p.export.watching.is_empty(), "a failure frees the button");
     assert!(p.export.dialog_open, "the name can be fixed and retried");
     assert_eq!(p.export.name, "x", "a failure keeps what was typed");
+    assert_eq!(p.export.error.as_deref(), Some("`x.csv` already exists"));
     assert!(matches!(&p.status, Some(Status::Error(m)) if m.contains("already exists")));
 
     p.start_export();
-    p.take_commands();
-    p.handle(Event::Exported {
-        tab,
-        result: Ok(ExportDone {
-            location: "s3://acme/exports/out.csv".into(),
-            rows: 42,
-            truncated: false,
-        }),
+    let job = job_of(&p.take_commands());
+    assert_eq!(p.export.error, None);
+    p.handle(Event::ExportFinished {
+        job,
+        outcome: done("s3://acme/exports/out.csv", 42, false),
     });
-    assert!(!p.export.dialog_open && !p.export.running);
+    assert!(!p.export.dialog_open && p.export.watching.is_empty());
     assert!(p.export.name.is_empty(), "the next export needs a new name");
     assert!(
         matches!(&p.status, Some(Status::Info(m)) if m.contains("42 row(s)") && m.contains("s3://acme/exports/out.csv") && !m.contains("limit"))
     );
 
-    p.handle(Event::Exported {
-        tab,
-        result: Ok(ExportDone {
-            location: "/tmp/big.csv".into(),
-            rows: 100_000,
-            truncated: true,
-        }),
+    p.open_export_dialog();
+    p.start_export();
+    let job = job_of(&p.take_commands());
+    p.handle(Event::ExportFinished {
+        job,
+        outcome: done("/tmp/big.csv", 100_000, true),
     });
     assert!(matches!(&p.status, Some(Status::Info(m)) if m.contains("more rows exist")));
+}
+
+#[test]
+fn a_job_shows_its_progress_and_keeps_running_when_the_dialog_is_closed() {
+    let (mut p, _) = export_ready("select 1");
+    p.open_export_dialog();
+    p.start_export();
+    let first = job_of(&p.take_commands());
+    assert_eq!(
+        p.job(first).map(|j| j.state.clone()),
+        Some(JobState::Queued)
+    );
+    p.handle(Event::ExportStarted(first));
+    p.handle(Event::ExportProgress {
+        job: first,
+        rows: 5000,
+        bytes: 64_000,
+    });
+    let job = p.job(first).expect("job");
+    assert_eq!(
+        (job.state.clone(), job.rows, job.bytes),
+        (JobState::Running, 5000, 64_000)
+    );
+
+    p.close_export_dialog();
+    assert!(!p.export.dialog_open);
+    assert!(p.take_commands().is_empty(), "closing does not cancel");
+    assert_eq!(p.active_jobs(), 1);
+
+    // A second export may run beside it.
+    p.open_export_dialog();
+    assert!(p.export.watching.is_empty(), "the form, not the old job");
+    p.export.name = "again".into();
+    p.start_export();
+    let second = job_of(&p.take_commands());
+    assert_ne!(first, second);
+    assert_eq!(p.active_jobs(), 2);
+
+    // The first one ending does not close the dialog that shows the second.
+    p.handle(Event::ExportFinished {
+        job: first,
+        outcome: done("/a.csv", 1, false),
+    });
+    assert!(p.export.dialog_open);
+    assert_eq!(p.active_jobs(), 1);
+
+    p.cancel_watched_jobs();
+    p.cancel_job(second); // already asked
+    let cmds = p.take_commands();
+    assert!(
+        matches!(cmds.as_slice(), [Command::CancelExport(job)] if *job == second),
+        "{cmds:?}"
+    );
+    assert_eq!(
+        p.job(second).map(|j| j.state.clone()),
+        Some(JobState::Cancelling)
+    );
+    // Late progress does not revive it.
+    p.handle(Event::ExportStarted(second));
+    p.handle(Event::ExportFinished {
+        job: second,
+        outcome: ExportOutcome::Cancelled,
+    });
+    assert_eq!(
+        p.job(second).map(|j| j.state.clone()),
+        Some(JobState::Cancelled)
+    );
+    assert!(p.export.dialog_open && p.export.watching.is_empty());
+    assert!(matches!(&p.status, Some(Status::Info(m)) if m.contains("cancelled")));
+    p.clear_finished_jobs();
+    assert!(p.jobs.is_empty());
+}
+
+#[test]
+fn picked_tables_are_exported_as_one_job_and_file_each() {
+    let (mut p, _) = export_ready("select 1");
+    let s = SessionId(1);
+    p.toggle_picked_table(s, "public", "orders");
+    p.toggle_picked_table(s, "audit", "orders");
+    p.toggle_picked_table(s, "public", "odd/name");
+    p.toggle_picked_table(s, "public", "gone");
+    p.toggle_picked_table(s, "public", "gone");
+    assert_eq!(p.export_table_count(s, "public", "orders"), 3);
+    assert_eq!(p.export_table_count(s, "public", "customers"), 1);
+
+    p.export_tables(s, "public", "orders");
+    assert!(p.export.dialog_open);
+    p.export.folder = "dump".into();
+    p.export.format = ExportFormat::Json;
+    assert_eq!(
+        p.export_table_files(),
+        ["public.orders.json", "audit.orders.json", "odd_name.json"]
+    );
+    p.start_export();
+    let cmds = p.take_commands();
+    let sent: Vec<_> = cmds
+        .iter()
+        .map(|c| match c {
+            Command::StartExport {
+                source: ExportSource::Table { schema, table },
+                name,
+                folder,
+                ..
+            } => (
+                schema.as_str(),
+                table.as_str(),
+                name.as_str(),
+                folder.as_str(),
+            ),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            ("public", "orders", "public.orders.json", "dump"),
+            ("audit", "orders", "audit.orders.json", "dump"),
+            ("public", "odd/name", "odd_name.json", "dump"),
+        ]
+    );
+    assert!(p.picked_tables.is_empty());
+    assert_eq!(p.active_jobs(), 3);
+
+    // One failure keeps the dialog, saying which file; the others still finish.
+    let ids: Vec<JobId> = p.jobs.iter().map(|j| j.id).collect();
+    p.handle(Event::ExportFinished {
+        job: ids[0],
+        outcome: done("/a", 1, false),
+    });
+    p.handle(Event::ExportFinished {
+        job: ids[1],
+        outcome: ExportOutcome::Failed("boom".into()),
+    });
+    assert!(!p.export.watching.is_empty(), "one is still running");
+    p.handle(Event::ExportFinished {
+        job: ids[2],
+        outcome: done("/c", 1, false),
+    });
+    assert!(p.export.dialog_open && p.export.watching.is_empty());
+    assert_eq!(
+        p.export.error.as_deref(),
+        Some("dump/audit.orders.json: boom")
+    );
+}
+
+#[test]
+fn a_table_that_was_not_picked_is_exported_alone_and_needs_no_result() {
+    let (mut p, _) = ai_ready();
+    p.handle(Event::Destinations {
+        items: destinations(),
+        problems: vec![],
+        kinds: vec![],
+    });
+    p.toggle_picked_table(SessionId(1), "public", "orders");
+    p.export_tables(SessionId(1), "public", "customers");
+    p.start_export();
+    let cmds = p.take_commands();
+    let [Command::StartExport { source, name, .. }] = &cmds[..] else {
+        panic!("{cmds:?}")
+    };
+    assert_eq!(
+        source,
+        &ExportSource::Table {
+            schema: "public".into(),
+            table: "customers".into()
+        }
+    );
+    assert_eq!(name, "customers.csv");
+    assert!(!p.picked_tables.is_empty(), "the picked ones were not used");
+
+    // Disconnecting forgets the picked tables of that connection.
+    p.handle(Event::Disconnected(SessionId(1)));
+    assert!(p.picked_tables.is_empty());
 }
 
 #[test]

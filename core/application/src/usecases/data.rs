@@ -68,8 +68,18 @@ impl ExecuteQuery {
         dialect: &Dialect,
         read_only: bool,
     ) -> Result<QueryResult, UseCaseError> {
+        self.check_read_only(&req.text, dialect, read_only)?;
+        self.execute(connection, session, req).await
+    }
+
+    fn check_read_only(
+        &self,
+        text: &str,
+        dialect: &Dialect,
+        read_only: bool,
+    ) -> Result<(), UseCaseError> {
         if read_only {
-            let report = SqlSafetyGuard.classify(&req.text, dialect);
+            let report = SqlSafetyGuard.classify(text, dialect);
             if !report.is_read_only() {
                 let kind = report.overall().map_or("empty", |k| k.label());
                 return Err(UseCaseError::Blocked(format!(
@@ -77,7 +87,42 @@ impl ExecuteQuery {
                 )));
             }
         }
-        self.execute(connection, session, req).await
+        Ok(())
+    }
+
+    /// What `execute_guarded` checks before a statement may run, for statements that run another
+    /// way (streamed exports).
+    pub(crate) fn check(
+        &self,
+        text: &str,
+        dialect: &Dialect,
+        read_only: bool,
+    ) -> Result<(), UseCaseError> {
+        self.check_read_only(text, dialect, read_only)?;
+        if text.trim().is_empty() {
+            return Err(empty_query());
+        }
+        Ok(())
+    }
+
+    /// Adds a statement to the history. A failing history write is ignored.
+    pub(crate) async fn record(
+        &self,
+        connection: ConnectionId,
+        text: String,
+        started: Instant,
+        succeeded: bool,
+    ) {
+        let _ = self
+            .history
+            .append(HistoryEntry {
+                connection_id: connection,
+                text,
+                executed_at: self.clock.now(),
+                elapsed: started.elapsed(),
+                succeeded,
+            })
+            .await;
     }
 
     /// Runs the request on the session and records it in the history. A failing history write
@@ -89,11 +134,7 @@ impl ExecuteQuery {
         mut req: QueryRequest,
     ) -> Result<QueryResult, UseCaseError> {
         if req.text.trim().is_empty() {
-            return Err(DomainError::Invalid {
-                field: "query",
-                reason: "is empty".into(),
-            }
-            .into());
+            return Err(empty_query());
         }
         req.row_limit = req.row_limit.or(self.options.default_row_limit);
         req.timeout = req.timeout.or(self.options.default_timeout);
@@ -101,18 +142,18 @@ impl ExecuteQuery {
         let text = req.text.clone();
         let started = Instant::now();
         let outcome = session.execute(req).await;
-        let _ = self
-            .history
-            .append(HistoryEntry {
-                connection_id: connection,
-                text,
-                executed_at: self.clock.now(),
-                elapsed: started.elapsed(),
-                succeeded: outcome.is_ok(),
-            })
+        self.record(connection, text, started, outcome.is_ok())
             .await;
         Ok(outcome?)
     }
+}
+
+fn empty_query() -> UseCaseError {
+    DomainError::Invalid {
+        field: "query",
+        reason: "is empty".into(),
+    }
+    .into()
 }
 
 pub struct QueryHistory {

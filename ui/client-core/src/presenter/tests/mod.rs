@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::ai::{AiMode, AiRunState, ModelsState};
-use crate::bridge::{ExportDone, ExportSource};
+use crate::bridge::{ExportDone, ExportOutcome, ExportSource, JobId};
 use application::export::ExportFormat;
 use application::llm::StatementKind;
 use application::ports::ModelInfo;
@@ -799,3 +799,4 @@ mod instances;
 mod palette;
 mod row_editing;
 mod saved;
+mod scripts;

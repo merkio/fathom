@@ -33,18 +33,11 @@ pub struct Ports {
 /// Token budget for the schema part of a prompt.
 const SCHEMA_TOKEN_BUDGET: usize = 3000;
 
-/// How many rows an export may hold. (Where files go is decided by the configured destinations.)
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Limits on exports. (Where files go is decided by the configured destinations.)
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ExportOptions {
-    pub max_rows: u32,
-}
-
-impl Default for ExportOptions {
-    fn default() -> Self {
-        Self {
-            max_rows: crate::usecases::DEFAULT_MAX_EXPORT_ROWS,
-        }
-    }
+    /// The most rows one export may hold (`None`: no cap).
+    pub max_rows: Option<u32>,
 }
 
 pub struct UseCases {
