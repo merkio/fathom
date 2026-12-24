@@ -10,10 +10,12 @@
 //! asynchronous mutations that report no row count, and a statement is identified by a query id
 //! so it can be killed server-side on cancel or timeout.
 
+mod backup;
 mod driver;
 mod error;
 mod introspect;
 mod session;
 mod values;
 
+pub use backup::ClickHouseBackup;
 pub use driver::ClickHouseDriver;

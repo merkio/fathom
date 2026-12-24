@@ -25,7 +25,7 @@ const VIEW_ENGINES: &[&str] = &["View", "MaterializedView", "LiveView", "WindowV
 
 type Rows = Vec<Vec<Json>>;
 
-async fn fetch(client: &Client, sql: &str, scope: Option<&str>) -> Result<Rows, DbError> {
+pub(crate) async fn fetch(client: &Client, sql: &str, scope: Option<&str>) -> Result<Rows, DbError> {
     let mut query = client.query(sql);
     if let Some(database) = scope {
         query = query.bind(database);
@@ -112,7 +112,7 @@ pub(crate) async fn load(client: &Client, scope: &IntrospectScope) -> Result<Sch
     Ok(assemble(&tables, &columns, &indexes))
 }
 
-fn s(row: &[Json], i: usize) -> String {
+pub(crate) fn s(row: &[Json], i: usize) -> String {
     row.get(i)
         .and_then(Json::as_str)
         .unwrap_or_default()

@@ -1880,11 +1880,14 @@ name = "db-clickhouse"
 version = "0.2.0"
 dependencies = [
  "async-trait",
+ "bytes",
  "cap",
  "clickhouse",
  "domain",
+ "futures",
  "ports",
  "secrecy",
+ "serde",
  "serde_json",
  "sql-tools",
  "test-support",
