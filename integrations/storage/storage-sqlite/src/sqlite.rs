@@ -3,16 +3,19 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
-use domain::{ConnectionId, ConnectionProfile, DriverKind, SavedQuery, SavedQueryId, SecretRef};
+use domain::{
+    BackupContent, ConnectionId, ConnectionProfile, DriverKind, SavedQuery, SavedQueryId,
+    SecretRef,
+};
 use ports::{
-    ConnectionRepository, HistoryEntry, QueryHistoryRepository, SavedQueryRepository,
+    BackupHistoryRepository, BackupRecord, ConnectionRepository, HistoryEntry, QueryHistoryRepository, SavedQueryRepository,
     SettingsRepository, StorageError,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
 /// Current schema version, stored in `PRAGMA user_version`.
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 const MIGRATION_V1: &str = "
 CREATE TABLE connections (
@@ -58,6 +61,22 @@ const MIGRATION_V2: &str = "
     CREATE UNIQUE INDEX saved_queries_by_name ON saved_queries(lower(name));
 ";
 
+/// Version 3 adds the history of backups. It only adds a table.
+const MIGRATION_V3: &str = "
+    CREATE TABLE backup_history (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        connection_id TEXT NOT NULL,
+        database TEXT NOT NULL,
+        engine TEXT NOT NULL,
+        destination TEXT NOT NULL,
+        path TEXT NOT NULL,
+        content TEXT NOT NULL,
+        started_at_ms INTEGER NOT NULL,
+        size INTEGER NOT NULL,
+        error TEXT
+    );
+";
+
 /// SQLite-backed connection, history and settings repositories (one database file).
 ///
 /// Operations are short and synchronous; use cases run on the background runtime.
@@ -99,6 +118,12 @@ impl SqliteStore {
         if version < 2 {
             conn.execute_batch(&format!(
                 "BEGIN; {MIGRATION_V2} PRAGMA user_version = 2; COMMIT;"
+            ))
+            .map_err(backend)?;
+        }
+        if version < 3 {
+            conn.execute_batch(&format!(
+                "BEGIN; {MIGRATION_V3} PRAGMA user_version = 3; COMMIT;"
             ))
             .map_err(backend)?;
         }
@@ -380,6 +405,91 @@ impl SavedQueryRepository for SqliteStore {
             .execute(
                 "DELETE FROM saved_queries WHERE id = ?1",
                 [id.0.to_string()],
+            )
+            .map_err(backend)?;
+        Ok(())
+    }
+}
+
+fn content_name(content: BackupContent) -> &'static str {
+    match content {
+        BackupContent::Full => "full",
+        BackupContent::SchemaOnly => "schema_only",
+        BackupContent::DataOnly => "data_only",
+    }
+}
+
+#[async_trait]
+impl BackupHistoryRepository for SqliteStore {
+    async fn record(&self, record: BackupRecord) -> Result<(), StorageError> {
+        self.conn()
+            .execute(
+                "INSERT INTO backup_history
+                     (connection_id, database, engine, destination, path, content,
+                      started_at_ms, size, error)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    record.connection_id.0.to_string(),
+                    record.database,
+                    record.engine,
+                    record.destination,
+                    record.path,
+                    content_name(record.content),
+                    to_millis(record.started_at),
+                    i64::try_from(record.size).unwrap_or(i64::MAX),
+                    record.error,
+                ],
+            )
+            .map_err(backend)?;
+        Ok(())
+    }
+
+    async fn backups(&self, limit: usize) -> Result<Vec<BackupRecord>, StorageError> {
+        let conn = self.conn();
+        let mut stmt = conn
+            .prepare(
+                "SELECT connection_id, database, engine, destination, path, content,
+                        started_at_ms, size, error
+                 FROM backup_history ORDER BY seq DESC LIMIT ?1",
+            )
+            .map_err(backend)?;
+        let rows = stmt
+            .query_map([i64::try_from(limit).unwrap_or(i64::MAX)], |r| {
+                let connection: String = r.get(0)?;
+                let content: String = r.get(5)?;
+                let record = BackupRecord {
+                    connection_id: ConnectionId(Uuid::nil()),
+                    database: r.get(1)?,
+                    engine: r.get(2)?,
+                    destination: r.get(3)?,
+                    path: r.get(4)?,
+                    content: BackupContent::ALL
+                        .into_iter()
+                        .find(|c| content_name(*c) == content)
+                        .unwrap_or_default(),
+                    started_at: from_millis(r.get(6)?),
+                    size: u64::try_from(r.get::<_, i64>(7)?).unwrap_or(0),
+                    error: r.get(8)?,
+                };
+                Ok((connection, record))
+            })
+            .map_err(backend)?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (connection, record) = row.map_err(backend)?;
+            out.push(BackupRecord {
+                connection_id: parse_id(&connection)?,
+                ..record
+            });
+        }
+        Ok(out)
+    }
+
+    async fn forget(&self, destination: &str, path: &str) -> Result<(), StorageError> {
+        self.conn()
+            .execute(
+                "DELETE FROM backup_history WHERE destination = ?1 AND path = ?2",
+                [destination, path],
             )
             .map_err(backend)?;
         Ok(())

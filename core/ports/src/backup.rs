@@ -46,7 +46,7 @@ pub enum BackupError {
 #[async_trait]
 pub trait Cancellation: Send + Sync {
     fn is_cancelled(&self) -> bool;
-    /// Resolves when cancelled.
+    /// Resolves when cancelled. Only one caller waits at a time.
     async fn cancelled(&self);
 }
 

@@ -7,15 +7,15 @@ use domain::{DriverKind, ProviderId};
 
 use crate::export::Encoders;
 use crate::ports::{
-    Clock, ConnectionRepository, QueryHistoryRepository, SavedQueryRepository, SecretStore,
+    BackupHistoryRepository, Clock, ConnectionRepository, QueryHistoryRepository, SavedQueryRepository, SecretStore,
     SettingsRepository,
 };
-use crate::registry::{DestinationRegistry, DriverRegistry, LlmRegistry};
+use crate::registry::{BackupRegistry, DestinationRegistry, DriverRegistry, LlmRegistry};
 use crate::usecases::{
-    AiSettingsStore, ApiKeys, ApplyChanges, Assistant, BrowseSchema, CloseSession,
+    AiSettingsStore, ApiKeys, ApplyChanges, Assistant, Backups, BrowseSchema, CloseSession,
     DeleteConnection, ExecuteOptions, ExecuteQuery, ExplorerVisibilityStore, ListConnections,
     ListModels, OpenSession, QueryHistory, SaveConnection, SavedQueries, SetDefaultDatabase,
-    StorageConnections, SuggestInline, TabsStore, TestConnection, UiPrefsStore,
+    NoBackupHistory, StorageConnections, SuggestInline, TabsStore, TestConnection, UiPrefsStore,
 };
 
 /// The adapters (as ports) the use cases need.
@@ -66,6 +66,10 @@ pub struct UseCases {
     pub ui_prefs: UiPrefsStore,
     pub saved_queries: SavedQueries,
     pub explorer_visibility: ExplorerVisibilityStore,
+    pub backups: Backups,
+    connections: Arc<dyn ConnectionRepository>,
+    secrets: Arc<dyn SecretStore>,
+    clock: Arc<dyn Clock>,
     drivers: Arc<DriverRegistry>,
     providers: Arc<LlmRegistry>,
 }
@@ -83,6 +87,16 @@ impl UseCases {
             saved_queries,
         } = ports;
         Self {
+            backups: Backups::new(
+                Arc::new(BackupRegistry::new()),
+                connections.clone(),
+                secrets.clone(),
+                Arc::new(NoBackupHistory),
+                clock.clone(),
+            ),
+            connections: connections.clone(),
+            secrets: secrets.clone(),
+            clock: clock.clone(),
             list_connections: ListConnections::new(connections.clone()),
             save_connection: SaveConnection::new(connections.clone(), secrets.clone()),
             delete_connection: DeleteConnection::new(connections.clone(), secrets.clone()),
@@ -120,6 +134,22 @@ impl UseCases {
     /// Each connectable database kind with its dialect (keywords, quoting) for the editor.
     pub fn dialects(&self) -> Vec<(DriverKind, domain::Dialect)> {
         self.drivers.dialects()
+    }
+
+    /// Sets the backup engines and where the history of backups is kept.
+    pub fn with_backups(
+        mut self,
+        engines: BackupRegistry,
+        history: Arc<dyn BackupHistoryRepository>,
+    ) -> Self {
+        self.backups = Backups::new(
+            Arc::new(engines),
+            self.connections.clone(),
+            self.secrets.clone(),
+            history,
+            self.clock.clone(),
+        );
+        self
     }
 
     /// Sets the export row cap.

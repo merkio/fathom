@@ -37,6 +37,17 @@ pub const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
 #[derive(Debug, Clone, Default)]
 pub struct CancelSignal(Arc<Signal>);
 
+#[async_trait::async_trait]
+impl crate::ports::Cancellation for CancelSignal {
+    fn is_cancelled(&self) -> bool {
+        CancelSignal::is_cancelled(self)
+    }
+
+    async fn cancelled(&self) {
+        CancelSignal::cancelled(self).await;
+    }
+}
+
 #[derive(Debug, Default)]
 struct Signal {
     requests: AtomicU32,
