@@ -3,9 +3,17 @@ use sqlx::mysql::MySqlDatabaseError;
 
 /// MySQL / MariaDB error numbers we map to dedicated errors.
 const ACCESS_DENIED: u16 = 1045;
+const UNSUPPORTED_PREPARED: u16 = 1295;
 const QUERY_INTERRUPTED: u16 = 1317;
 const MAX_EXECUTION_TIME_EXCEEDED: u16 = 3024; // MySQL `max_execution_time`
 const MAX_STATEMENT_TIME_EXCEEDED: u16 = 1969; // MariaDB `max_statement_time`
+
+/// Whether the server refused to prepare the statement (it only takes it as plain text).
+pub(crate) fn is_unpreparable(e: &sqlx::Error) -> bool {
+    e.as_database_error()
+        .and_then(|db| db.try_downcast_ref::<MySqlDatabaseError>())
+        .is_some_and(|db| db.number() == UNSUPPORTED_PREPARED)
+}
 
 /// Maps an `sqlx` error to a port error. Messages come from the server or OS and never contain
 /// the password.

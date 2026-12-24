@@ -6,14 +6,14 @@ use domain::{
     ApplyOutcome, DataType, DatabaseList, QueryLanguage, QueryRequest, QueryResult, ResultColumn,
     SchemaTree, TableChanges, Value,
 };
-use futures::StreamExt;
+use futures::{Stream, StreamExt};
 use ports::{Batcher, DbError, DbSession, IntrospectScope, Push, RowSink, StreamOutcome};
 use sql_tools::changes::{self, BuildOptions, ParamStyle};
-use sqlx::mysql::MySqlConnection;
+use sqlx::mysql::{MySqlConnection, MySqlQueryResult, MySqlRow};
 use sqlx::{AssertSqlSafe, Column, Either, Executor, Row, SqlSafeStr, Statement, TypeInfo};
 use tokio::sync::Mutex;
 
-use crate::errors::map_error;
+use crate::errors::{is_unpreparable, map_error};
 use crate::introspect;
 use crate::values::{map_row, type_name};
 
@@ -201,46 +201,73 @@ impl MySqlSession {
     async fn run(&self, req: &QueryRequest) -> Result<QueryResult, DbError> {
         let started = Instant::now();
         let mut conn = self.conn.lock().await;
-        let mut stream = (&mut *conn).fetch_many(sqlx::query(AssertSqlSafe(req.text.clone())));
+        // Prepared statements first: their values arrive typed and in binary.
+        let prepared = collect(
+            (&mut *conn).fetch_many(sqlx::query(AssertSqlSafe(req.text.clone()))),
+            req.row_limit,
+            started,
+        )
+        .await;
+        let result = match prepared {
+            // `BEGIN`, `LOCK TABLES`, `HANDLER`, ... are refused while being prepared, so
+            // nothing has run yet: send the statement as plain text. The server still
+            // refuses several statements in one, which fail to prepare with a syntax error.
+            Err(e) if is_unpreparable(&e) => {
+                collect(
+                    (&mut *conn).fetch_many(sqlx::raw_sql(AssertSqlSafe(req.text.clone()))),
+                    req.row_limit,
+                    started,
+                )
+                .await
+            }
+            other => other,
+        };
+        result.map_err(map_error)
+    }
+}
 
-        let limit = req.row_limit.map(|l| l as usize);
-        let mut columns: Vec<ResultColumn> = Vec::new();
-        let mut rows = Vec::new();
-        let mut affected: u64 = 0;
-        let mut truncated = false;
+/// Gathers what a statement returns, up to the row limit.
+async fn collect(
+    mut stream: impl Stream<Item = Result<Either<MySqlQueryResult, MySqlRow>, sqlx::Error>> + Unpin,
+    row_limit: Option<u32>,
+    started: Instant,
+) -> Result<QueryResult, sqlx::Error> {
+    let limit = row_limit.map(|l| l as usize);
+    let mut columns: Vec<ResultColumn> = Vec::new();
+    let mut rows = Vec::new();
+    let mut affected: u64 = 0;
+    let mut truncated = false;
 
-        while let Some(step) = stream.next().await {
-            match step.map_err(map_error)? {
-                Either::Left(done) => affected += done.rows_affected(),
-                Either::Right(row) => {
-                    if limit.is_some_and(|l| rows.len() >= l) {
-                        truncated = true;
-                        break;
-                    }
-                    if columns.is_empty() {
-                        columns = row
-                            .columns()
-                            .iter()
-                            .enumerate()
-                            .map(|(i, c)| ResultColumn {
-                                name: c.name().to_owned(),
-                                data_type: DataType::new(type_name(&row, i)),
-                            })
-                            .collect();
-                    }
-                    rows.push(map_row(&row));
+    while let Some(step) = stream.next().await {
+        match step? {
+            Either::Left(done) => affected += done.rows_affected(),
+            Either::Right(row) => {
+                if limit.is_some_and(|l| rows.len() >= l) {
+                    truncated = true;
+                    break;
                 }
+                if columns.is_empty() {
+                    columns = row
+                        .columns()
+                        .iter()
+                        .enumerate()
+                        .map(|(i, c)| ResultColumn {
+                            name: c.name().to_owned(),
+                            data_type: DataType::new(type_name(&row, i)),
+                        })
+                        .collect();
+                }
+                rows.push(map_row(&row));
             }
         }
-        drop(stream);
-        Ok(QueryResult {
-            rows_affected: columns.is_empty().then_some(affected),
-            columns,
-            rows,
-            elapsed: started.elapsed(),
-            truncated,
-        })
     }
+    Ok(QueryResult {
+        rows_affected: columns.is_empty().then_some(affected),
+        columns,
+        rows,
+        elapsed: started.elapsed(),
+        truncated,
+    })
 }
 
 #[async_trait]
