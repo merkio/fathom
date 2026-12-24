@@ -17,8 +17,9 @@ optional LLM assistance. It connects to PostgreSQL, MySQL/MariaDB, ClickHouse an
 ## Features
 
 - Connection manager with passwords in the OS keychain, TLS options and per-connection read-only mode
-- Schema browser, tabbed SQL editor with syntax highlighting and **offline, schema-aware autocomplete**
-  (tables, columns, aliases, foreign-key join conditions, quoting per dialect)
+- Schema browser, tabbed SQL editor with syntax highlighting and **offline, schema-aware
+  [completion](#completion)**: fuzzy matching, joins from foreign keys, snippets, signature help and
+  underlines under names that do not exist
 - Virtualized result grid, cancel for long queries, query history
 - **Exports of any size** (CSV, JSON, SQL, Parquet) of a query, ticked rows or whole tables, to a
   folder, S3 or a mounted share, with progress and cancel; `.sql` scripts on the same storage
@@ -42,6 +43,40 @@ starts (PostgreSQL falls back to the database named after the user, then `postgr
 - Switching a tab drops its result; staged row edits are only dropped after you confirm.
 - Tabs that hold text are kept per connection (in the local SQLite file, like the query history)
   and come back when you connect again.
+
+## Completion
+
+Completion works on the schema already loaded. It never touches the network or the database.
+
+- **Matching:** exact, then prefix, then the starts of words (`usad` and `ua` find `user_address`,
+  `oi` finds `orderItems`), then letters in order. The matched letters are highlighted.
+- **Context:** tables after `FROM`; columns of what is in view, through subqueries, derived tables,
+  common table expressions and `UNION` arms; `alias.`, `schema.` and `schema.table.`; column lists,
+  types after a cast, targets of `ALTER`, `DROP`, `TRUNCATE` and `CREATE INDEX`.
+- **Joins:** after `JOIN`, whole `table alias ON ...` lines from foreign keys, and lower down from
+  shared key column names.
+- **More:** `INSERT INTO t` offers every column with a `VALUES` skeleton; `sel`, `selw`, `selc`,
+  `ins`, `upd`, `del` and `cte` are snippets; Ctrl+Space right after `*` or `t.*` replaces it with
+  the columns. Inside a call the signature shows, with the current argument.
+- While the schema loads you still get keywords, functions and the names in the statement.
+
+**Keys.** The popup opens while you type a name and after a `.`, or on request with Ctrl+Space. It
+does not open in strings, comments or numbers, or right after a word you have finished.
+
+- **Tab** accepts the highlighted row.
+- **Enter is a new line**, unless you asked for a suggestion: you moved the highlight with the
+  arrows, or opened the popup with Ctrl+Space and have not typed since.
+- **Esc** closes the popup (or signature, or snippet) and you keep typing.
+- In a snippet, **Tab** and **Shift+Tab** step through the placeholders. A name that appears twice
+  is filled in twice.
+
+**Unknown names.** Tables, columns and aliases that do not exist, and ambiguous columns, are
+underlined in the statement at the cursor; hover for close names. Fathom stays silent when it cannot
+be sure: the schema is loading, the script creates the table or changes the search path, a
+function's columns are unknown, or the construct is not understood. Temporary tables created in the
+session are known; ones created some other way (a trigger, a procedure) are not.
+
+**Layout** (top right) or the command palette turns off the table aliases and the underlines.
 
 ## Editing rows
 
@@ -315,6 +350,10 @@ Every storage adapter passes the shared contract in `testing/test-support` (fold
 `cargo test`). The `memory` tests measure that exports and driver streams need far less memory
 than the data they move.
 
+Completion has a timed test (under 5 ms per keystroke with 100,000 columns and a 1,000-line
+script, asserted in release builds):
+`cargo test --release -p sql-tools --test speed -- --nocapture`.
+
 TLS tests additionally need `FATHOM_TEST_PG_TLS_CA` and `FATHOM_TEST_PG_TLS_OTHER_CA` (paths to a
 CA that signed the server certificate, and to an unrelated CA); without them they skip.
 
@@ -326,7 +365,7 @@ Clean Architecture in a Cargo workspace; dependencies point inward and a test en
 ```
 core/domain        entities, value objects (no I/O)
 core/ports         traits integrations implement, registries
-core/sql-tools     pure SQL lexer, completion, edit statements
+core/sql-tools     pure SQL lexer, completion, signatures, diagnostics, edit statements (also wasm)
 core/application   use cases, prompt building
 integrations/      db-*, llm-*, export-*, storage-sqlite, secrets-* (each implements ports; never each other)
 db-*          database adapters (postgres, mysql/mariadb, sqlite)   -> implement DatabaseDriver

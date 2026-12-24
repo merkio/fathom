@@ -92,6 +92,22 @@ fn select(ctx: &egui::Context, id: Id, text: &str, bytes: Range<usize>) {
     state.store(ctx, id);
 }
 
+/// egui takes focus away on Escape before any widget sees the key. While the editor has
+/// something of its own to close, Escape is the editor's, so that typing goes on.
+fn claim_escape(ctx: &egui::Context, id: Id, claim: bool) {
+    ctx.memory_mut(|m| {
+        m.set_focus_lock_filter(
+            id,
+            egui::EventFilter {
+                tab: true,
+                horizontal_arrows: true,
+                vertical_arrows: true,
+                escape: claim,
+            },
+        );
+    });
+}
+
 fn text_of(p: &Presenter, tab: TabId) -> String {
     p.tabs
         .iter()
@@ -280,10 +296,17 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter, tab: TabId, height: f32) {
         .galley
         .pos_from_cursor(range.primary)
         .translate(output.galley_pos.to_vec2());
-    if let Some(help) = p.signature_help(tab, cursor) {
-        draw_signature(ui, tab, cursor_rect.left_top(), &help);
-    }
+    let help = p.signature_help(tab, cursor);
     let hint = p.popup_hint(tab, cursor);
+    // After the text edit, which sets its own filter.
+    claim_escape(
+        &ctx,
+        edit_id,
+        !shown.is_empty() || help.is_some() || p.placeholder(tab).is_some(),
+    );
+    if let Some(help) = &help {
+        draw_signature(ui, tab, cursor_rect.left_top(), help);
+    }
     if shown.is_empty() {
         draw_ghost(ui, p, tab, cursor, &output, range);
         if let Some(hint) = hint {

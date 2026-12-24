@@ -46,6 +46,38 @@ const ALSO_RESERVED: &[&str] = &[
     "USER",
 ];
 
+/// Words that start statements.
+const STATEMENT_WORDS: &[&str] = &[
+    "ADD",
+    "ALTER",
+    "ANALYZE",
+    "ATTACH",
+    "BEGIN",
+    "CALL",
+    "COMMIT",
+    "COPY",
+    "CREATE",
+    "DESCRIBE",
+    "DETACH",
+    "DROP",
+    "EXPLAIN",
+    "GRANT",
+    "KILL",
+    "MODIFY",
+    "OPTIMIZE",
+    "PRAGMA",
+    "RENAME",
+    "REVOKE",
+    "ROLLBACK",
+    "SAVEPOINT",
+    "SHOW",
+    "START",
+    "SYSTEM",
+    "TRUNCATE",
+    "USE",
+    "VACUUM",
+];
+
 const POSTGRES_TYPES: &[&str] = &[
     "bigint",
     "boolean",
@@ -1478,6 +1510,18 @@ impl<'a, 'p> Ctx<'a, 'p> {
 
     fn keyword_position(&mut self, parsed: &Parsed<'_>, before: usize, start: bool) {
         self.keywords(rank::HERE);
+        if !start {
+            // Inside a statement, words that only begin one come after those that continue it.
+            for c in &mut self.out {
+                let first = c.suggestion.text.split(' ').next().unwrap_or_default();
+                if STATEMENT_WORDS
+                    .iter()
+                    .any(|w| w.eq_ignore_ascii_case(first))
+                {
+                    c.key.1 = rank::LAST;
+                }
+            }
+        }
         if start && self.request.options.snippets && self.quoted.is_none() {
             self.snippets();
         }

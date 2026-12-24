@@ -375,6 +375,16 @@ fn keywords_snippets_and_the_typed_case() {
 }
 
 #[test]
+fn inside_a_statement_the_words_that_continue_it_come_first() {
+    for db in ALL {
+        let got = texts(db, "SELECT * FROM customers |");
+        let at = |word: &str| got.iter().position(|t| t == word);
+        assert!(at("WHERE") < at("ALTER TABLE"), "{db:?}: {got:?}");
+        assert!(at("WHERE").is_some(), "{db:?}");
+    }
+}
+
+#[test]
 fn insert_offers_the_whole_column_list() {
     for db in ALL {
         for sql in ["INSERT INTO customers |", "INSERT INTO cust|"] {
