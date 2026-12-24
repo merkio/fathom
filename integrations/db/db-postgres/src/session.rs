@@ -6,7 +6,7 @@ use domain::{ApplyOutcome, DataType, DatabaseList, QueryLanguage, TableChanges, 
 use domain::{QueryRequest, QueryResult, ResultColumn, SchemaTree};
 use futures::StreamExt;
 use ports::{Batcher, DbError, DbSession, IntrospectScope, Push, RowSink, StreamOutcome};
-use sql_tools::changes::{self, BuildOptions, ParamStyle};
+use sql_tools::changes::{self, BuildOptions, ParamStyle, StatementPlan};
 use sqlx::postgres::PgConnection;
 use sqlx::{AssertSqlSafe, Column, Either, Executor, Row, SqlSafeStr, Statement, TypeInfo};
 use tokio::sync::Mutex;
@@ -16,6 +16,43 @@ use crate::introspect;
 use crate::values::{map_row, type_name};
 
 const RESYNC_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Whether the user has a transaction block open on the connection.
+async fn in_transaction(conn: &mut PgConnection) -> Result<bool, DbError> {
+    // In a transaction block the transaction began before this statement did. (`sqlx` does not
+    // know about a `BEGIN` the user ran; the simple protocol keeps the two times equal outside
+    // a block.)
+    sqlx::raw_sql("SELECT now() <> statement_timestamp()")
+        .fetch_one(conn)
+        .await
+        .map_err(map_error)?
+        .try_get(0)
+        .map_err(map_error)
+}
+
+/// Runs the statements of a batch of row edits and counts the rows. The caller decides what
+/// makes the batch all or nothing.
+async fn run_plans(conn: &mut PgConnection, plans: &[StatementPlan]) -> Result<u64, DbError> {
+    let mut affected = 0u64;
+    for plan in plans {
+        let mut query = sqlx::query(AssertSqlSafe(plan.sql.clone()));
+        for value in &plan.params {
+            let Value::Text(text) = value else {
+                return Err(DbError::Query("internal: expected text parameters".into()));
+            };
+            query = query.bind(text.clone());
+        }
+        let done = query.execute(&mut *conn).await.map_err(map_error)?;
+        if plan.one_row && done.rows_affected() != 1 {
+            return Err(DbError::Query(format!(
+                "a change touched {} rows instead of 1 (the data changed?); nothing was applied",
+                done.rows_affected()
+            )));
+        }
+        affected += done.rows_affected();
+    }
+    Ok(affected)
+}
 
 /// One query connection plus one control connection used only to cancel running statements.
 ///
@@ -90,15 +127,7 @@ impl PostgresSession {
     /// was set.
     async fn protect_transaction(&self) -> Result<bool, DbError> {
         let mut conn = self.conn.lock().await;
-        // In a transaction block the transaction began before this statement did. (`sqlx`
-        // does not know about a `BEGIN` the user ran; the simple protocol keeps the two times
-        // equal outside a block.)
-        let inside: bool = sqlx::raw_sql("SELECT now() <> statement_timestamp()")
-            .fetch_one(&mut *conn)
-            .await
-            .map_err(map_error)?
-            .try_get(0)
-            .map_err(map_error)?;
+        let inside = in_transaction(&mut conn).await?;
         if inside {
             sqlx::raw_sql("SAVEPOINT fathom_stream")
                 .execute(&mut *conn)
@@ -106,6 +135,32 @@ impl PostgresSession {
                 .map_err(map_error)?;
         }
         Ok(inside)
+    }
+
+    /// Runs the batch inside the user's open transaction, behind a savepoint: a failure or a
+    /// cancel undoes the batch and nothing else, and nothing is committed.
+    async fn apply_in_transaction(
+        &self,
+        conn: &mut PgConnection,
+        plans: &[StatementPlan],
+    ) -> Result<u64, DbError> {
+        self.guard().await;
+        let saved = sqlx::raw_sql("SAVEPOINT fathom_apply")
+            .execute(&mut *conn)
+            .await;
+        self.guarding.store(false, Ordering::SeqCst);
+        saved.map_err(map_error)?;
+        let outcome = run_plans(conn, plans).await;
+        self.guard().await;
+        let end = if outcome.is_ok() {
+            "RELEASE SAVEPOINT fathom_apply"
+        } else {
+            "ROLLBACK TO SAVEPOINT fathom_apply; RELEASE SAVEPOINT fathom_apply"
+        };
+        let ended = sqlx::raw_sql(end).execute(&mut *conn).await;
+        self.guarding.store(false, Ordering::SeqCst);
+        ended.map_err(map_error)?;
+        outcome
     }
 
     async fn end_protection(&self, undo: bool) -> Result<(), DbError> {
@@ -336,33 +391,23 @@ impl DbSession for PostgresSession {
             &edits,
         )?;
         let mut conn = self.conn.lock().await;
-        let mut tx = sqlx::Connection::begin(&mut *conn)
-            .await
-            .map_err(map_error)?;
-        let mut affected = 0u64;
-        for plan in &plans {
-            let mut query = sqlx::query(AssertSqlSafe(plan.sql.clone()));
-            for value in &plan.params {
-                let Value::Text(text) = value else {
-                    return Err(DbError::Query("internal: expected text parameters".into()));
-                };
-                query = query.bind(text.clone());
-            }
-            let done = query.execute(&mut *tx).await.map_err(map_error)?;
-            if plan.one_row && done.rows_affected() != 1 {
-                // Dropping the transaction rolls everything back.
-                return Err(DbError::Query(format!(
-                    "a change touched {} rows instead of 1 (the data changed?); nothing was applied",
-                    done.rows_affected()
-                )));
-            }
-            affected += done.rows_affected();
-        }
-        tx.commit().await.map_err(map_error)?;
+        let in_open_transaction = in_transaction(&mut conn).await?;
+        let affected = if in_open_transaction {
+            self.apply_in_transaction(&mut conn, &plans).await?
+        } else {
+            let mut tx = sqlx::Connection::begin(&mut *conn)
+                .await
+                .map_err(map_error)?;
+            // Dropping the transaction on an error rolls everything back.
+            let affected = run_plans(&mut tx, &plans).await?;
+            tx.commit().await.map_err(map_error)?;
+            affected
+        };
         Ok(ApplyOutcome {
             applied: plans.len(),
             rows_affected: Some(affected),
             atomic: true,
+            in_open_transaction,
         })
     }
 

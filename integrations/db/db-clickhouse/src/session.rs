@@ -488,6 +488,7 @@ impl DbSession for ClickHouseSession {
             applied,
             rows_affected: None,
             atomic: false,
+            in_open_transaction: false,
         })
     }
 

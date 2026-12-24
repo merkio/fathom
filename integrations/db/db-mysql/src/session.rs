@@ -8,12 +8,12 @@ use domain::{
 };
 use futures::{Stream, StreamExt};
 use ports::{Batcher, DbError, DbSession, IntrospectScope, Push, RowSink, StreamOutcome};
-use sql_tools::changes::{self, BuildOptions, ParamStyle};
+use sql_tools::changes::{self, BuildOptions, ParamStyle, StatementPlan};
 use sqlx::mysql::{MySqlConnection, MySqlQueryResult, MySqlRow};
 use sqlx::{AssertSqlSafe, Column, Either, Executor, Row, SqlSafeStr, Statement, TypeInfo};
 use tokio::sync::Mutex;
 
-use crate::errors::{is_unpreparable, map_error};
+use crate::errors::{is_missing_savepoint, is_unpreparable, map_error};
 use crate::introspect;
 use crate::values::{map_row, type_name};
 
@@ -28,6 +28,91 @@ async fn set_net_write_timeout(conn: &mut MySqlConnection, seconds: u64) {
     )))
     .execute(conn)
     .await;
+}
+
+async fn text_statement(conn: &mut MySqlConnection, sql: &'static str) -> Result<(), sqlx::Error> {
+    // Savepoint statements cannot be prepared on every server.
+    sqlx::raw_sql(sql).execute(conn).await.map(|_| ())
+}
+
+/// Whether the user has a transaction open: after `BEGIN`, or with `autocommit` off.
+async fn in_transaction(conn: &mut MySqlConnection) -> Result<bool, DbError> {
+    // Only inside a transaction does a savepoint outlive the statement that set it.
+    text_statement(conn, "SAVEPOINT fathom_probe")
+        .await
+        .map_err(map_error)?;
+    match text_statement(conn, "RELEASE SAVEPOINT fathom_probe").await {
+        Ok(()) => Ok(true),
+        Err(e) if is_missing_savepoint(&e) => Ok(false),
+        Err(e) => Err(map_error(e)),
+    }
+}
+
+/// Runs the batch inside the user's open transaction, behind a savepoint: a failure undoes the
+/// batch and nothing else, and nothing is committed.
+async fn apply_in_transaction(conn: &mut MySqlConnection, plans: &[StatementPlan]) -> Result<u64, DbError> {
+    text_statement(conn, "SAVEPOINT fathom_apply")
+        .await
+        .map_err(map_error)?;
+    match run_plans(conn, plans).await {
+        Ok(affected) => {
+            text_statement(conn, "RELEASE SAVEPOINT fathom_apply")
+                .await
+                .map_err(map_error)?;
+            Ok(affected)
+        }
+        Err(why) => match text_statement(conn, "ROLLBACK TO SAVEPOINT fathom_apply").await {
+            Ok(()) => {
+                text_statement(conn, "RELEASE SAVEPOINT fathom_apply")
+                    .await
+                    .map_err(map_error)?;
+                Err(why)
+            }
+            // A deadlock, for one, makes the server end the whole transaction itself.
+            Err(e) if is_missing_savepoint(&e) => Err(DbError::Query(format!(
+                "{why}. The database rolled back your whole open transaction, including what \
+                 you did before applying"
+            ))),
+            Err(e) => Err(DbError::Query(format!(
+                "{why}. The changes could not be undone ({}), so roll back your transaction",
+                map_error(e)
+            ))),
+        },
+    }
+}
+
+/// Runs the statements of a batch of row edits and counts the rows. The caller decides what
+/// makes the batch all or nothing.
+async fn run_plans(conn: &mut MySqlConnection, plans: &[StatementPlan]) -> Result<u64, DbError> {
+    let mut affected = 0u64;
+    for plan in plans {
+        let mut query = sqlx::query(AssertSqlSafe(plan.sql.clone()));
+        for value in &plan.params {
+            query = match value {
+                Value::Int(i) => query.bind(*i),
+                Value::Float(f) => query.bind(*f),
+                Value::Bool(b) => query.bind(*b),
+                Value::Text(t) | Value::Decimal(t) | Value::Temporal(t) | Value::Json(t) => {
+                    query.bind(t.clone())
+                }
+                Value::Bytes(_) | Value::Null => {
+                    return Err(DbError::Query("internal: unsupported parameter".into()));
+                }
+            };
+        }
+        let done = query.execute(&mut *conn).await.map_err(map_error)?;
+        // The connection asks for matched (not changed) rows, so setting a column to its
+        // current value still counts as one. Anything else means the row is gone or the key
+        // was not unique.
+        if done.rows_affected() != 1 {
+            return Err(DbError::Query(format!(
+                "a change touched {} rows instead of 1 (the data changed?); nothing was applied",
+                done.rows_affected()
+            )));
+        }
+        affected += done.rows_affected();
+    }
+    Ok(affected)
 }
 
 /// One query connection plus one control connection used only to cancel running statements.
@@ -360,42 +445,23 @@ impl DbSession for MySqlSession {
             &edits,
         )?;
         let mut conn = self.conn.lock().await;
-        let mut tx = sqlx::Connection::begin(&mut *conn)
-            .await
-            .map_err(map_error)?;
-        let mut affected = 0u64;
-        for plan in &plans {
-            let mut query = sqlx::query(AssertSqlSafe(plan.sql.clone()));
-            for value in &plan.params {
-                query = match value {
-                    Value::Int(i) => query.bind(*i),
-                    Value::Float(f) => query.bind(*f),
-                    Value::Bool(b) => query.bind(*b),
-                    Value::Text(t) | Value::Decimal(t) | Value::Temporal(t) | Value::Json(t) => {
-                        query.bind(t.clone())
-                    }
-                    Value::Bytes(_) | Value::Null => {
-                        return Err(DbError::Query("internal: unsupported parameter".into()));
-                    }
-                };
-            }
-            let done = query.execute(&mut *tx).await.map_err(map_error)?;
-            // The connection asks for matched (not changed) rows, so setting a column to its
-            // current value still counts as one. Anything else means the row is gone or the
-            // key was not unique; dropping the transaction rolls everything back.
-            if done.rows_affected() != 1 {
-                return Err(DbError::Query(format!(
-                    "a change touched {} rows instead of 1 (the data changed?); nothing was applied",
-                    done.rows_affected()
-                )));
-            }
-            affected += done.rows_affected();
-        }
-        tx.commit().await.map_err(map_error)?;
+        let in_open_transaction = in_transaction(&mut conn).await?;
+        let affected = if in_open_transaction {
+            apply_in_transaction(&mut conn, &plans).await?
+        } else {
+            let mut tx = sqlx::Connection::begin(&mut *conn)
+                .await
+                .map_err(map_error)?;
+            // Dropping the transaction on an error rolls everything back.
+            let affected = run_plans(&mut tx, &plans).await?;
+            tx.commit().await.map_err(map_error)?;
+            affected
+        };
         Ok(ApplyOutcome {
             applied: plans.len(),
             rows_affected: Some(affected),
             atomic: true,
+            in_open_transaction,
         })
     }
 

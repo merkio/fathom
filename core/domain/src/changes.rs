@@ -50,6 +50,9 @@ pub struct ApplyOutcome {
     pub rows_affected: Option<u64>,
     /// All changes were applied atomically (false for databases without transactions).
     pub atomic: bool,
+    /// The user had a transaction open in the session, so the changes are part of it and are
+    /// not committed: only the user's `COMMIT` keeps them.
+    pub in_open_transaction: bool,
 }
 
 #[cfg(test)]

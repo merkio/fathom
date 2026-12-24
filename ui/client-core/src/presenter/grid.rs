@@ -608,7 +608,13 @@ impl Presenter {
     ) {
         match result {
             Ok(outcome) => {
-                let note = if outcome.atomic {
+                let note = if outcome.in_open_transaction {
+                    format!(
+                        "Applied {} change(s) inside your open transaction. They are NOT \
+                         committed yet: COMMIT keeps them, ROLLBACK undoes them",
+                        outcome.applied
+                    )
+                } else if outcome.atomic {
                     format!("Applied {} change(s) in one transaction", outcome.applied)
                 } else {
                     format!("Applied {} change(s)", outcome.applied)
