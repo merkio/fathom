@@ -7,10 +7,10 @@ use domain::{
     SchemaTree, TableChanges, Value,
 };
 use futures::StreamExt;
-use ports::{DbError, DbSession, IntrospectScope};
+use ports::{Batcher, DbError, DbSession, IntrospectScope, Push, RowSink, StreamOutcome};
 use sql_tools::changes::{self, BuildOptions, ParamStyle};
 use sqlx::mysql::MySqlConnection;
-use sqlx::{AssertSqlSafe, Column, Either, Executor, Row};
+use sqlx::{AssertSqlSafe, Column, Either, Executor, Row, SqlSafeStr, Statement, TypeInfo};
 use tokio::sync::Mutex;
 
 use crate::errors::map_error;
@@ -74,6 +74,100 @@ impl MySqlSession {
                 Ok(Err(_)) => continue,
             }
         }
+    }
+
+    /// Feeds the sink. The flag says the statement was left unfinished, so it still has to be
+    /// stopped on the server.
+    async fn feed(
+        &self,
+        req: &QueryRequest,
+        sink: &mut dyn RowSink,
+    ) -> (Result<StreamOutcome, DbError>, bool) {
+        let mut conn = self.conn.lock().await;
+        // A slow destination must not make the server give up on us (the default is 60 s).
+        let _ = sqlx::query("SET SESSION net_write_timeout = 600")
+            .execute(&mut *conn)
+            .await;
+        // Preparing does not run the statement and tells its columns, also when it has no rows.
+        let statement = match (&mut *conn)
+            .prepare(AssertSqlSafe(req.text.clone()).into_sql_str())
+            .await
+        {
+            Ok(s) => s,
+            Err(e) => return (Err(map_error(e)), false),
+        };
+        let described: Vec<ResultColumn> = statement
+            .columns()
+            .iter()
+            .map(|c| ResultColumn {
+                name: c.name().to_owned(),
+                data_type: DataType::new(c.type_info().name().to_lowercase()),
+            })
+            .collect();
+        let mut announced = false;
+        if described.is_empty() {
+            announced = true;
+            if sink.columns(Vec::new()).await.is_break() {
+                return (Ok(StreamOutcome::default()), false);
+            }
+        }
+
+        let mut stream = (&mut *conn).fetch_many(sqlx::query(AssertSqlSafe(req.text.clone())));
+        let mut batcher = Batcher::new(req.row_limit);
+        let mut outcome = StreamOutcome::default();
+        let cancelled = || self.cancel_requested.load(Ordering::SeqCst);
+        while let Some(step) = stream.next().await {
+            let row = match step {
+                Ok(Either::Left(_)) => continue,
+                Ok(Either::Right(row)) => row,
+                Err(e) => return (Err(map_error(e)), false),
+            };
+            if !announced {
+                announced = true;
+                let columns = row
+                    .columns()
+                    .iter()
+                    .enumerate()
+                    .map(|(i, c)| ResultColumn {
+                        name: c.name().to_owned(),
+                        data_type: DataType::new(type_name(&row, i)),
+                    })
+                    .collect();
+                if sink.columns(columns).await.is_break() {
+                    return (Ok(outcome), true);
+                }
+            }
+            match batcher.push(map_row(&row)) {
+                Push::More => {}
+                Push::Full(rows) => {
+                    outcome.rows += rows.len() as u64;
+                    let flow = sink.rows(rows).await;
+                    if cancelled() {
+                        return (Err(DbError::Cancelled), true);
+                    }
+                    if flow.is_break() {
+                        return (Ok(outcome), true);
+                    }
+                }
+                Push::Over => {
+                    outcome.truncated = true;
+                    break;
+                }
+            }
+        }
+        drop(stream);
+        if cancelled() {
+            return (Err(DbError::Cancelled), outcome.truncated);
+        }
+        if !announced && sink.columns(described).await.is_break() {
+            return (Ok(outcome), outcome.truncated);
+        }
+        let rest = batcher.rest();
+        if !rest.is_empty() {
+            outcome.rows += rest.len() as u64;
+            let _ = sink.rows(rest).await;
+        }
+        (Ok(outcome), outcome.truncated)
     }
 
     async fn run(&self, req: &QueryRequest) -> Result<QueryResult, DbError> {
@@ -157,6 +251,28 @@ impl DbSession for MySqlSession {
 
         // A killed `SELECT SLEEP()` finishes normally (it returns 1) instead of failing, so a
         // requested cancel is honoured here whatever the server reported.
+        if self.cancel_requested.swap(false, Ordering::SeqCst) {
+            return Err(DbError::Cancelled);
+        }
+        outcome
+    }
+
+    async fn stream(
+        &self,
+        req: QueryRequest,
+        sink: &mut dyn RowSink,
+    ) -> Result<StreamOutcome, DbError> {
+        if req.language != QueryLanguage::Sql {
+            return Err(DbError::Unsupported("MySQL only runs SQL".into()));
+        }
+        self.cancel_requested.store(false, Ordering::SeqCst);
+        self.running.store(true, Ordering::SeqCst);
+        let (outcome, unfinished) = self.feed(&req, sink).await;
+        if unfinished {
+            let _ = self.kill_query().await;
+            self.resync().await;
+        }
+        self.running.store(false, Ordering::SeqCst);
         if self.cancel_requested.swap(false, Ordering::SeqCst) {
             return Err(DbError::Cancelled);
         }

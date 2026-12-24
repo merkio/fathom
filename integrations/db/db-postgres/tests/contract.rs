@@ -42,6 +42,11 @@ async fn postgres_passes_the_driver_contract() {
             "DROP TABLE IF EXISTS contract_parent".into(),
         ],
         sleep_statement: "SELECT pg_sleep(30)".into(),
+        many_rows_statement: "SELECT g AS n, 'row ' || g AS label FROM generate_series(1, 3500) g"
+            .into(),
+        huge_statement: "SELECT g AS n FROM generate_series(1, 3000000) g".into(),
+        failing_statement: "SELECT g + 0 * (1 / (g - 5000)) AS n FROM generate_series(1, 6000) g"
+            .into(),
         capabilities: Capabilities::default(),
     };
     let sleep: Sleeper = Arc::new(|d: Duration| Box::pin(tokio::time::sleep(d)));

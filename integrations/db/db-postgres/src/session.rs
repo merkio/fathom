@@ -1,13 +1,14 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use domain::{ApplyOutcome, DataType, DatabaseList, QueryLanguage, TableChanges, Value};
 use domain::{QueryRequest, QueryResult, ResultColumn, SchemaTree};
 use futures::StreamExt;
-use ports::{DbError, DbSession, IntrospectScope};
+use ports::{Batcher, DbError, DbSession, IntrospectScope, Push, RowSink, StreamOutcome};
 use sql_tools::changes::{self, BuildOptions, ParamStyle};
 use sqlx::postgres::PgConnection;
-use sqlx::{AssertSqlSafe, Column, Either, Executor, Row};
+use sqlx::{AssertSqlSafe, Column, Either, Executor, Row, SqlSafeStr, Statement, TypeInfo};
 use tokio::sync::Mutex;
 
 use crate::errors::map_error;
@@ -23,6 +24,9 @@ pub(crate) struct PostgresSession {
     conn: Mutex<PgConnection>,
     control: Mutex<PgConnection>,
     backend_pid: i32,
+    /// The user asked to cancel; a stream checks it between batches, where the server may have
+    /// nothing left to interrupt.
+    cancel_requested: AtomicBool,
 }
 
 impl PostgresSession {
@@ -40,6 +44,7 @@ impl PostgresSession {
             conn: Mutex::new(conn),
             control: Mutex::new(control),
             backend_pid: pid,
+            cancel_requested: AtomicBool::new(false),
         })
     }
 
@@ -64,6 +69,96 @@ impl PostgresSession {
                 Ok(Err(_)) => continue,
             }
         }
+    }
+
+    /// Feeds the sink. The flag says the statement was left unfinished, so it still has to be
+    /// stopped on the server.
+    async fn feed(
+        &self,
+        req: &QueryRequest,
+        sink: &mut dyn RowSink,
+    ) -> (Result<StreamOutcome, DbError>, bool) {
+        let mut conn = self.conn.lock().await;
+        // Preparing does not run the statement and tells its columns, also when it has no rows.
+        let statement = match (&mut *conn)
+            .prepare(AssertSqlSafe(req.text.clone()).into_sql_str())
+            .await
+        {
+            Ok(s) => s,
+            Err(e) => return (Err(map_error(e)), false),
+        };
+        let described: Vec<ResultColumn> = statement
+            .columns()
+            .iter()
+            .map(|c| ResultColumn {
+                name: c.name().to_owned(),
+                data_type: DataType::new(c.type_info().name().to_lowercase()),
+            })
+            .collect();
+        let mut announced = false;
+        if described.is_empty() {
+            announced = true;
+            if sink.columns(Vec::new()).await.is_break() {
+                return (Ok(StreamOutcome::default()), false);
+            }
+        }
+
+        let mut stream = (&mut *conn).fetch_many(sqlx::query(AssertSqlSafe(req.text.clone())));
+        let mut batcher = Batcher::new(req.row_limit);
+        let mut outcome = StreamOutcome::default();
+        let cancelled = || self.cancel_requested.load(Ordering::SeqCst);
+        while let Some(step) = stream.next().await {
+            let row = match step {
+                Ok(Either::Left(_)) => continue,
+                Ok(Either::Right(row)) => row,
+                Err(e) => return (Err(map_error(e)), false),
+            };
+            if !announced {
+                announced = true;
+                let columns = row
+                    .columns()
+                    .iter()
+                    .enumerate()
+                    .map(|(i, c)| ResultColumn {
+                        name: c.name().to_owned(),
+                        data_type: DataType::new(type_name(&row, i)),
+                    })
+                    .collect();
+                if sink.columns(columns).await.is_break() {
+                    return (Ok(outcome), true);
+                }
+            }
+            match batcher.push(map_row(&row)) {
+                Push::More => {}
+                Push::Full(rows) => {
+                    outcome.rows += rows.len() as u64;
+                    let flow = sink.rows(rows).await;
+                    if cancelled() {
+                        return (Err(DbError::Cancelled), true);
+                    }
+                    if flow.is_break() {
+                        return (Ok(outcome), true);
+                    }
+                }
+                Push::Over => {
+                    outcome.truncated = true;
+                    break;
+                }
+            }
+        }
+        drop(stream);
+        if !announced && sink.columns(described).await.is_break() {
+            return (Ok(outcome), outcome.truncated);
+        }
+        let rest = batcher.rest();
+        if !rest.is_empty() {
+            outcome.rows += rest.len() as u64;
+            let _ = sink.rows(rest).await;
+        }
+        if cancelled() {
+            return (Err(DbError::Cancelled), outcome.truncated);
+        }
+        (Ok(outcome), outcome.truncated)
     }
 
     async fn run(&self, req: &QueryRequest) -> Result<QueryResult, DbError> {
@@ -141,6 +236,24 @@ impl DbSession for PostgresSession {
         }
     }
 
+    async fn stream(
+        &self,
+        req: QueryRequest,
+        sink: &mut dyn RowSink,
+    ) -> Result<StreamOutcome, DbError> {
+        if req.language != QueryLanguage::Sql {
+            return Err(DbError::Unsupported("PostgreSQL only runs SQL".into()));
+        }
+        self.cancel_requested.store(false, Ordering::SeqCst);
+        let (outcome, unfinished) = self.feed(&req, sink).await;
+        if unfinished {
+            // Without this the rest of the result would be read just to be thrown away.
+            let _ = self.cancel_backend().await;
+            self.resync().await;
+        }
+        outcome
+    }
+
     async fn apply_changes(&self, edits: TableChanges) -> Result<ApplyOutcome, DbError> {
         // Values travel as text parameters and are converted to each column's type in SQL.
         let plans = changes::build(
@@ -184,6 +297,7 @@ impl DbSession for PostgresSession {
     }
 
     async fn cancel(&self) -> Result<(), DbError> {
+        self.cancel_requested.store(true, Ordering::SeqCst);
         self.cancel_backend().await
     }
 

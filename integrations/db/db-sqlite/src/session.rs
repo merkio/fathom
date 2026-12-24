@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
@@ -6,9 +7,10 @@ use domain::{
     ApplyOutcome, DataType, DatabaseInfo, DatabaseList, QueryLanguage, QueryRequest, QueryResult,
     ResultColumn, SchemaTree, TableChanges, Value,
 };
-use ports::{DbError, DbSession, IntrospectScope};
+use ports::{Batcher, DbError, DbSession, IntrospectScope, Push, RowSink, StreamOutcome};
 use rusqlite::{Connection, InterruptHandle};
 use sql_tools::changes::{self, BuildOptions, ParamStyle};
+use tokio::sync::{mpsc, oneshot};
 
 use crate::introspect;
 use crate::values::map_value;
@@ -18,6 +20,8 @@ use crate::values::map_value;
 pub(crate) struct SqliteSession {
     conn: Arc<Mutex<Connection>>,
     interrupt: InterruptHandle,
+    /// The user asked to cancel; a stream checks it between batches.
+    cancel_requested: Arc<AtomicBool>,
 }
 
 fn lock(conn: &Mutex<Connection>) -> MutexGuard<'_, Connection> {
@@ -40,6 +44,7 @@ impl SqliteSession {
         Self {
             conn: Arc::new(Mutex::new(conn)),
             interrupt,
+            cancel_requested: Arc::default(),
         }
     }
 }
@@ -88,6 +93,75 @@ fn run(conn: &Connection, text: &str, limit: Option<usize>) -> Result<QueryResul
     })
 }
 
+/// What the blocking thread sends while streaming.
+enum Step {
+    Columns(Vec<ResultColumn>),
+    /// The statement returns no result set; it runs only if the answer is `true`.
+    NoResultSet(oneshot::Sender<bool>),
+    Rows(Vec<Vec<Value>>),
+}
+
+/// Reads the statement's rows and sends them in batches. The channel is bounded, so SQLite is
+/// only stepped as fast as the sink takes the rows.
+fn produce(
+    conn: &Connection,
+    text: &str,
+    limit: Option<u32>,
+    cancelled: &AtomicBool,
+    out: &mpsc::Sender<Step>,
+) -> Result<bool, DbError> {
+    let mut stmt = conn.prepare(text).map_err(map_error)?;
+    let columns: Vec<ResultColumn> = stmt
+        .columns()
+        .map(|c| ResultColumn {
+            name: c.name().to_owned(),
+            data_type: DataType::new(c.decl_type().map_or("any".to_owned(), str::to_lowercase)),
+        })
+        .collect();
+    if columns.is_empty() {
+        let (answer, run_it) = oneshot::channel();
+        if out.blocking_send(Step::NoResultSet(answer)).is_ok()
+            && run_it.blocking_recv() == Ok(true)
+        {
+            stmt.execute([]).map_err(map_error)?;
+        }
+        return Ok(false);
+    }
+    let width = columns.len();
+    if out.blocking_send(Step::Columns(columns)).is_err() {
+        return Ok(false);
+    }
+    let mut batcher = Batcher::new(limit);
+    let mut truncated = false;
+    let mut rows = stmt.query([]).map_err(map_error)?;
+    while let Some(row) = rows.next().map_err(map_error)? {
+        let mut cells = Vec::with_capacity(width);
+        for i in 0..width {
+            cells.push(map_value(row.get_ref(i).map_err(map_error)?));
+        }
+        match batcher.push(cells) {
+            Push::More => {}
+            Push::Full(batch) => {
+                if cancelled.load(Ordering::SeqCst) {
+                    return Err(DbError::Cancelled);
+                }
+                if out.blocking_send(Step::Rows(batch)).is_err() {
+                    return Ok(false);
+                }
+            }
+            Push::Over => {
+                truncated = true;
+                break;
+            }
+        }
+    }
+    let rest = batcher.rest();
+    if !rest.is_empty() {
+        let _ = out.blocking_send(Step::Rows(rest));
+    }
+    Ok(truncated)
+}
+
 #[async_trait]
 impl DbSession for SqliteSession {
     async fn list_databases(&self) -> Result<DatabaseList, DbError> {
@@ -130,6 +204,65 @@ impl DbSession for SqliteSession {
             },
         };
         outcome.map_err(|e| DbError::Query(e.to_string()))?
+    }
+
+    async fn stream(
+        &self,
+        req: QueryRequest,
+        sink: &mut dyn RowSink,
+    ) -> Result<StreamOutcome, DbError> {
+        if req.language != QueryLanguage::Sql {
+            return Err(DbError::Unsupported("SQLite only runs SQL".into()));
+        }
+        self.cancel_requested.store(false, Ordering::SeqCst);
+        let conn = Arc::clone(&self.conn);
+        let cancelled = Arc::clone(&self.cancel_requested);
+        let (out, mut steps) = mpsc::channel(1);
+        let limit = req.row_limit;
+        let text = req.text;
+        let work = tokio::task::spawn_blocking(move || {
+            produce(&lock(&conn), &text, limit, &cancelled, &out)
+        });
+
+        let mut delivered = 0u64;
+        let mut broke = false;
+        while let Some(step) = steps.recv().await {
+            let flow = match step {
+                Step::Columns(columns) => sink.columns(columns).await,
+                Step::NoResultSet(answer) => {
+                    let flow = sink.columns(Vec::new()).await;
+                    let _ = answer.send(flow.is_continue());
+                    flow
+                }
+                Step::Rows(rows) => {
+                    delivered += rows.len() as u64;
+                    sink.rows(rows).await
+                }
+            };
+            if flow.is_break() || self.cancel_requested.load(Ordering::SeqCst) {
+                broke = true;
+                break;
+            }
+        }
+        // Unblocks the thread if it is waiting to send, and stops it if it is still reading.
+        drop(steps);
+        if broke {
+            self.interrupt.interrupt();
+        }
+        let produced = work.await.map_err(|e| DbError::Query(e.to_string()))?;
+        if self.cancel_requested.load(Ordering::SeqCst) {
+            return Err(DbError::Cancelled);
+        }
+        let truncated = match produced {
+            Ok(truncated) => truncated,
+            // The interrupt that stopped the thread is our own.
+            Err(DbError::Cancelled) if broke => false,
+            Err(e) => return Err(e),
+        };
+        Ok(StreamOutcome {
+            rows: delivered,
+            truncated,
+        })
     }
 
     async fn apply_changes(&self, edits: TableChanges) -> Result<ApplyOutcome, DbError> {
@@ -188,6 +321,7 @@ impl DbSession for SqliteSession {
     }
 
     async fn cancel(&self) -> Result<(), DbError> {
+        self.cancel_requested.store(true, Ordering::SeqCst);
         self.interrupt.interrupt();
         Ok(())
     }

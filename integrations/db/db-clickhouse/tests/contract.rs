@@ -46,11 +46,19 @@ async fn clickhouse_passes_the_driver_contract() {
         ],
         // One block per row, three seconds each: thirty seconds unless killed.
         sleep_statement: "SELECT sleep(3) FROM numbers(10) SETTINGS max_block_size = 1".into(),
+        many_rows_statement:
+            "SELECT toInt32(number + 1) AS n, toString(number) AS label FROM numbers(3500)".into(),
+        huge_statement: "SELECT number AS n FROM numbers(100000000)".into(),
+        // Wide rows, so the server flushes part of the response long before the failure.
+        failing_statement: "SELECT number AS n, repeat('x', 200) AS pad FROM numbers(200000) \
+                            WHERE NOT throwIf(number = 150000) SETTINGS max_block_size = 1000"
+            .into(),
         capabilities: Capabilities {
             foreign_keys: false,
             update_row_counts: false,
             atomic_changes: false,
             detects_missing_rows: false,
+            describes_statements: false,
         },
     };
     let sleep: Sleeper = Arc::new(|d: Duration| Box::pin(tokio::time::sleep(d)));

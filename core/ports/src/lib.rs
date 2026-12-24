@@ -7,6 +7,7 @@ pub mod export;
 pub mod llm;
 pub mod registry;
 pub mod repositories;
+pub mod rows;
 pub mod secrets;
 pub mod streaming;
 
@@ -21,4 +22,5 @@ pub use repositories::{
     ConnectionRepository, HistoryEntry, QueryHistoryRepository, SavedQueryRepository,
     SettingsRepository, StorageError,
 };
+pub use rows::{BATCH_BYTES, BATCH_ROWS, Batcher, Push, RowSink, StreamOutcome};
 pub use secrets::{SecretError, SecretStore};

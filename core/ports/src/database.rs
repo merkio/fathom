@@ -6,6 +6,8 @@ use domain::{
 use secrecy::SecretString;
 use thiserror::Error;
 
+use crate::rows::{RowSink, StreamOutcome};
+
 impl From<sql_tools::changes::ChangeError> for DbError {
     fn from(e: sql_tools::changes::ChangeError) -> Self {
         DbError::Query(e.0)
@@ -57,6 +59,20 @@ pub trait DbSession: Send + Sync {
     async fn list_databases(&self) -> Result<DatabaseList, DbError>;
     async fn introspect(&self, scope: IntrospectScope) -> Result<SchemaTree, DbError>;
     async fn execute(&self, req: QueryRequest) -> Result<QueryResult, DbError>;
+    /// Like `execute`, but hands the rows to `sink` in batches as they arrive instead of
+    /// collecting them, so a result of any size needs bounded memory. `req.row_limit` applies;
+    /// `req.timeout` does not (a stream lasts as long as its data; stop it with `cancel`).
+    /// `cancel` makes it fail with `Cancelled`. After any outcome, including a sink that broke
+    /// off or an error after rows had arrived, the session stays usable.
+    async fn stream(
+        &self,
+        _req: QueryRequest,
+        _sink: &mut dyn RowSink,
+    ) -> Result<StreamOutcome, DbError> {
+        Err(DbError::Unsupported(
+            "this database cannot stream results".into(),
+        ))
+    }
     /// Cancels the statement currently running on this session, if any.
     async fn cancel(&self) -> Result<(), DbError>;
     /// Applies staged row edits. Every change is keyed by primary key and bound as a parameter
