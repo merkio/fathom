@@ -36,6 +36,7 @@ fn schema() -> SchemaTree {
         default: None,
     }];
     SchemaTree {
+        search_path: Vec::new(),
         catalogs: vec![Catalog {
             name: "d".into(),
             schemas: vec![Schema {

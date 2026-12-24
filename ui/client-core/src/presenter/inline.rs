@@ -31,8 +31,12 @@ impl Presenter {
             let t = self.tabs.iter().find(|t| t.id == tab)?;
             (t.session?, t.connection, t.text.clone())
         };
-        // A completion popup has priority: ghost text only shows when no popup is open.
-        let enabled = focused && !popup_open && self.inline_enabled_for(connection);
+        // A completion popup has priority: ghost text only shows when no popup is open, and not
+        // while a snippet's placeholders are being filled in.
+        let enabled = focused
+            && !popup_open
+            && self.placeholder(tab).is_none()
+            && self.inline_enabled_for(connection);
         let snapshot = Snapshot::new(tab, cursor, &text);
         let eligible = InlineState::eligible(&text, cursor);
         let tick = self.inline.tick(now, enabled, snapshot, eligible);

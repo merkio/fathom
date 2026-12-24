@@ -101,6 +101,10 @@ pub struct DatabaseList {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SchemaTree {
     pub catalogs: Vec<Catalog>,
+    /// The schemas an unqualified name is looked up in, in order (PostgreSQL's search path, the
+    /// session's database elsewhere). Empty when the adapter does not know.
+    #[serde(default)]
+    pub search_path: Vec<String>,
 }
 
 impl SchemaTree {
@@ -132,6 +136,7 @@ mod tests {
             default: None,
         });
         SchemaTree {
+            search_path: Vec::new(),
             catalogs: vec![Catalog {
                 name: "app".into(),
                 schemas: vec![Schema {

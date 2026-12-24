@@ -38,6 +38,7 @@ fn list(current: Option<&str>) -> DatabaseList {
 
 fn tree(schemas: &[(&str, &[&str])]) -> SchemaTree {
     SchemaTree {
+        search_path: Vec::new(),
         catalogs: vec![Catalog {
             name: "server".into(),
             schemas: schemas

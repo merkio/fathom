@@ -23,6 +23,29 @@ pub enum DatabaseModel {
     Shared,
 }
 
+/// A built-in function, for completion and signature help. A parameter in brackets is optional;
+/// a last parameter ending in `...` may repeat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Function {
+    pub name: &'static str,
+    pub params: &'static [&'static str],
+    pub returns: &'static str,
+}
+
+impl Function {
+    pub const fn new(
+        name: &'static str,
+        params: &'static [&'static str],
+        returns: &'static str,
+    ) -> Self {
+        Self {
+            name,
+            params,
+            returns,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Dialect {
     pub name: &'static str,
@@ -33,7 +56,7 @@ pub struct Dialect {
     pub limit_style: LimitStyle,
     pub databases: DatabaseModel,
     pub keywords: &'static [&'static str],
-    pub functions: &'static [&'static str],
+    pub functions: &'static [Function],
 }
 
 impl Dialect {
@@ -54,7 +77,13 @@ impl Dialect {
         keywords: &[
             "SELECT", "FROM", "WHERE", "JOIN", "ON", "GROUP", "ORDER", "BY",
         ],
-        functions: &["COUNT", "SUM", "MIN", "MAX", "AVG"],
+        functions: &[
+            Function::new("COUNT", &["expression"], "integer"),
+            Function::new("SUM", &["expression"], "numeric"),
+            Function::new("MIN", &["expression"], "same as argument"),
+            Function::new("MAX", &["expression"], "same as argument"),
+            Function::new("AVG", &["expression"], "numeric"),
+        ],
     };
 }
 

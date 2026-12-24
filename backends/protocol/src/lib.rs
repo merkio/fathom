@@ -11,12 +11,12 @@
 
 use application::secret_wire;
 use client_core::{Command, Event};
-use domain::{DatabaseModel, Dialect, DriverKind, LimitStyle, ProviderId};
+use domain::{DatabaseModel, Dialect, DriverKind, Function, LimitStyle, ProviderId};
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 /// Bumped on any incompatible change to a message. Client and server must match exactly.
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 
 /// What the front end sends.
 #[derive(Debug, Serialize, Deserialize)]
@@ -61,7 +61,15 @@ pub struct DialectInfo {
     pub limit_style: LimitStyle,
     pub databases: DatabaseModel,
     pub keywords: Vec<String>,
-    pub functions: Vec<String>,
+    pub functions: Vec<FunctionInfo>,
+}
+
+/// A built-in function with its signature, with owned data.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FunctionInfo {
+    pub name: String,
+    pub params: Vec<String>,
+    pub returns: String,
 }
 
 impl DialectInfo {
@@ -74,7 +82,15 @@ impl DialectInfo {
             limit_style: dialect.limit_style,
             databases: dialect.databases,
             keywords: dialect.keywords.iter().map(|k| (*k).to_owned()).collect(),
-            functions: dialect.functions.iter().map(|k| (*k).to_owned()).collect(),
+            functions: dialect
+                .functions
+                .iter()
+                .map(|f| FunctionInfo {
+                    name: f.name.to_owned(),
+                    params: f.params.iter().map(|p| (*p).to_owned()).collect(),
+                    returns: f.returns.to_owned(),
+                })
+                .collect(),
         }
     }
 
@@ -89,13 +105,18 @@ impl DialectInfo {
         if let Some((_, dialect)) = known.iter().find(|(info, _)| *info == self) {
             return (self.kind, *dialect);
         }
+        fn leak(s: &str) -> &'static str {
+            Box::leak(s.to_owned().into_boxed_str())
+        }
         fn leak_all(items: &[String]) -> &'static [&'static str] {
-            let items: Vec<&'static str> = items
-                .iter()
-                .map(|s| &*Box::leak(s.clone().into_boxed_str()))
-                .collect();
+            let items: Vec<&'static str> = items.iter().map(|s| leak(s)).collect();
             Box::leak(items.into_boxed_slice())
         }
+        let functions: Vec<Function> = self
+            .functions
+            .iter()
+            .map(|f| Function::new(leak(&f.name), leak_all(&f.params), leak(&f.returns)))
+            .collect();
         let dialect = Dialect {
             name: Box::leak(self.name.clone().into_boxed_str()),
             identifier_quote: self.identifier_quote,
@@ -103,7 +124,7 @@ impl DialectInfo {
             limit_style: self.limit_style,
             databases: self.databases,
             keywords: leak_all(&self.keywords),
-            functions: leak_all(&self.functions),
+            functions: Box::leak(functions.into_boxed_slice()),
         };
         known.push((self.clone(), dialect));
         (self.kind, dialect)
@@ -152,6 +173,26 @@ mod tests {
             panic!("wrong command");
         };
         assert_eq!(password.expect("password").expose_secret(), "hunter2");
+    }
+
+    #[test]
+    fn a_dialect_crosses_the_wire_with_its_signatures() {
+        const FUNCTIONS: &[Function] = &[Function::new("F", &["a", "[b]"], "int")];
+        let dialect = Dialect {
+            name: "signed",
+            functions: FUNCTIONS,
+            ..Dialect::ANSI
+        };
+        let info = DialectInfo::new(DriverKind::new("x"), &dialect);
+        let decoded: DialectInfo = decode(&encode(&info).expect("encode")).expect("decode");
+        assert_eq!(decoded.into_dialect().1, dialect);
+    }
+
+    #[test]
+    fn preferences_without_the_editor_settings_read_as_on() {
+        let old = r#"{"theme":"Dark","explorer":true,"results":true,"side_panel":false}"#;
+        let prefs: application::usecases::UiPrefs = decode(old).expect("decode");
+        assert!(prefs.table_aliases && prefs.diagnostics);
     }
 
     #[test]

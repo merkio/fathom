@@ -8,12 +8,12 @@ use std::time::Duration;
 use web_time::Instant;
 
 use application::ports::HistoryEntry;
-use application::usecases::{AiSettings, CompleteSql, InlineSettings, ThemePreference, UiPrefs};
+use application::usecases::{AiSettings, InlineSettings, ThemePreference, UiPrefs};
 use domain::{
     ConnectionId, ConnectionProfile, DatabaseInfo, DatabaseModel, Dialect, DriverKind, ModelId,
     ProviderId, QueryResult, SchemaTree,
 };
-use sql_tools::{CompletionRequest, Suggestion, changes_databases, changes_schema};
+use sql_tools::{Engine, changes_databases, changes_schema, changes_search_path, temporary_tables};
 
 use crate::ai::{AiMode, AiRun, AiRunState, AiState, Followup};
 use application::registry::DestinationInfo;
@@ -32,6 +32,7 @@ mod saved;
 mod saved_tabs;
 mod scripts;
 pub use backup::{BackupDialog, RestoreDialog};
+pub use completion::{CompletionState, SCHEMA_LOADING};
 pub use databases::{DatabaseNode, DatabaseState};
 pub use export::{ExportJob, ExportUi, JobKind, JobState, StorageForm, TableRef, TestState};
 pub use grid::{GridState, NULL_TEXT, ReviewKind, ReviewLine};
@@ -68,6 +69,10 @@ pub struct OpenConnection {
     /// A script with `USE` was run here, so the database is not known for sure until the
     /// server says it again. Nothing runs meanwhile.
     use_pending: bool,
+    /// Completion over this session's schema, indexed once per load.
+    engine: Engine,
+    /// Temporary tables made by statements run here, which introspection does not list.
+    temporary_tables: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -80,18 +85,6 @@ pub enum TabState {
 
 /// Position of a tab's text and cursor, used to tell when the popup state is stale.
 type Anchor = (usize, usize);
-
-/// Autocomplete popup state of one editor tab.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct CompletionState {
-    /// Highlighted row of the popup.
-    pub selected: usize,
-    selected_for: Option<Anchor>,
-    /// Where the user pressed Esc; the popup stays closed until the text or cursor changes.
-    dismissed: Option<Anchor>,
-    /// Where the popup was requested explicitly (Ctrl+Space), so it may show with an empty prefix.
-    requested: Option<Anchor>,
-}
 
 #[derive(Debug)]
 pub struct QueryTab {
@@ -157,6 +150,8 @@ pub struct Presenter {
     /// The list of export jobs is showing.
     pub jobs_open: bool,
     next_job: u64,
+    /// Changes whenever cached completions may be out of date.
+    completion_generation: u64,
     /// Tables picked in the explorer, to be exported together.
     pub picked_tables: Vec<TableRef>,
     /// "Save to storage" or "Open from storage", when open.
@@ -277,6 +272,7 @@ impl Presenter {
             reconnected: None,
             jobs_open: false,
             next_job: 1,
+            completion_generation: 0,
             picked_tables: Vec::new(),
             scripts: None,
             destinations: Vec::new(),

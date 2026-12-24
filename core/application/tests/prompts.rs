@@ -37,6 +37,7 @@ fn schema() -> SchemaTree {
         referenced_columns: vec!["id".into()],
     });
     SchemaTree {
+        search_path: Vec::new(),
         catalogs: vec![Catalog {
             name: "shop".into(),
             schemas: vec![Schema {

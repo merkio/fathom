@@ -12,9 +12,9 @@ use sqlx::{AssertSqlSafe, Row};
 
 use crate::errors::map_error;
 
-/// Relations to list: tables, partitioned tables, views, materialized views. System schemas
+/// Relations to list: tables, partitioned and foreign tables, views, materialized views. System schemas
 /// are excluded; `$1` optionally restricts to one schema.
-const RELATION_FILTER: &str = "c.relkind IN ('r', 'p', 'v', 'm')
+const RELATION_FILTER: &str = "c.relkind IN ('r', 'p', 'v', 'm', 'f')
     AND n.nspname NOT IN ('pg_catalog', 'information_schema')
     AND n.nspname NOT LIKE 'pg\\_toast%' AND n.nspname NOT LIKE 'pg\\_temp\\_%'
     AND ($1::text IS NULL OR n.nspname = $1)";
@@ -57,6 +57,14 @@ pub(crate) async fn load(
     };
 
     let catalog: String = sqlx::query("SELECT current_database()")
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(map_error)?
+        .try_get(0)
+        .map_err(map_error)?;
+
+    // The schemas an unqualified name is looked up in, `$user` resolved.
+    let search_path: Vec<String> = sqlx::query("SELECT current_schemas(false)::text[]")
         .fetch_one(&mut *conn)
         .await
         .map_err(map_error)?
@@ -203,6 +211,7 @@ pub(crate) async fn load(
         schemas.entry(schema).or_default().push(table);
     }
     Ok(SchemaTree {
+        search_path,
         catalogs: vec![Catalog {
             name: catalog,
             schemas: schemas

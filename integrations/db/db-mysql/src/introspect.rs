@@ -194,7 +194,13 @@ pub(crate) async fn load(
     for ((schema, _), table) in tables {
         schemas.entry(schema).or_default().push(table);
     }
+    let current = sqlx::query("SELECT CAST(DATABASE() AS CHAR)")
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(map_error)?;
     Ok(SchemaTree {
+        // Empty when the session has no database selected.
+        search_path: opt(&current, 0)?.into_iter().collect(),
         catalogs: vec![Catalog {
             name: "def".into(),
             schemas: schemas

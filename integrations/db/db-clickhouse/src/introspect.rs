@@ -113,7 +113,10 @@ pub(crate) async fn load(client: &Client, scope: &IntrospectScope) -> Result<Sch
         bind,
     )
     .await?;
-    Ok(assemble(&tables, &columns, &indexes))
+    let current = fetch(client, "SELECT currentDatabase()", None).await?;
+    let mut tree = assemble(&tables, &columns, &indexes);
+    tree.search_path = current.first().map(|r| s(r, 0)).into_iter().collect();
+    Ok(tree)
 }
 
 pub(crate) fn s(row: &[Json], i: usize) -> String {
@@ -201,6 +204,7 @@ pub(crate) fn assemble(tables: &Rows, columns: &Rows, indexes: &Rows) -> SchemaT
         }
     }
     SchemaTree {
+        search_path: Vec::new(),
         catalogs: vec![Catalog {
             name: "clickhouse".into(),
             schemas: by_schema

@@ -228,13 +228,12 @@ impl SuggestInline {
                             let statement = format!("{prefix}{text}{suffix}");
                             let safety = guard.classify(&statement, &dialect).overall();
                             Ok(InlineCompletion {
-                                suggestion: Suggestion {
-                                    range: range.clone(),
+                                suggestion: Suggestion::new(
+                                    range.clone(),
                                     text,
-                                    kind: SuggestionKind::Inline,
-                                    source: SuggestionSource::Llm,
-                                    detail: None,
-                                },
+                                    SuggestionKind::Inline,
+                                    SuggestionSource::Llm,
+                                ),
                                 safety,
                             })
                         })

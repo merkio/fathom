@@ -48,6 +48,7 @@ pub(crate) fn load(conn: &Connection, scope: &IntrospectScope) -> Result<SchemaT
         tables.push(table);
     }
     Ok(SchemaTree {
+        search_path: vec!["main".into()],
         catalogs: vec![Catalog {
             name: "main".into(),
             schemas: vec![Schema {

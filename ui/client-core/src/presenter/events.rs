@@ -4,6 +4,8 @@ use super::*;
 
 impl Presenter {
     pub fn handle(&mut self, event: Event) {
+        // Any event may change what completion knows (schema, database, history, ...).
+        self.completion_generation += 1;
         match event {
             Event::ExportStarted { job, holds_session } => {
                 self.on_export_started(job, holds_session);
@@ -180,7 +182,10 @@ impl Presenter {
             Event::Schema { session, result } => {
                 if let Some(open) = self.open.iter_mut().find(|o| o.session == session) {
                     open.schema = match result {
-                        Ok(tree) => Load::Ready(tree),
+                        Ok(tree) => {
+                            open.engine.set_schema(Some(&tree));
+                            Load::Ready(tree)
+                        }
                         Err(e) => Load::Failed(e),
                     };
                 }
@@ -191,7 +196,14 @@ impl Presenter {
                 if current == Some(connection) {
                     match result {
                         Ok(entries) => {
-                            self.history_texts = entries.iter().map(|e| e.text.clone()).collect();
+                            let texts: Vec<String> =
+                                entries.iter().map(|e| e.text.clone()).collect();
+                            for open in &mut self.open {
+                                if open.connection == connection {
+                                    open.engine.set_recent(&texts);
+                                }
+                            }
+                            self.history_texts = texts;
                             self.history = entries;
                         }
                         Err(e) => self.error(format!("Could not load history: {e}")),
@@ -227,6 +239,8 @@ impl Presenter {
             database,
             lists_in_flight: 0,
             use_pending: false,
+            engine: Engine::new(None, dialect),
+            temporary_tables: Vec::new(),
         });
         self.outbox.push(Command::LoadSchema(session));
         if let Some(tab) = self.new_tab(session) {
@@ -290,7 +304,16 @@ impl Presenter {
         tab.grid = GridState::default();
         if let Some(open) = self.open.iter().find(|o| Some(o.session) == session) {
             let (session, dialect) = (open.session, open.dialect);
-            if succeeded && changes_schema(&executed, &dialect) {
+            if succeeded && let Some(open) = self.open.iter_mut().find(|o| o.session == session) {
+                for name in temporary_tables(&executed, &dialect) {
+                    if !open.temporary_tables.contains(&name) {
+                        open.temporary_tables.push(name);
+                    }
+                }
+            }
+            if succeeded
+                && (changes_schema(&executed, &dialect) || changes_search_path(&executed, &dialect))
+            {
                 // The statement changed the schema, so the cached metadata (and with it the
                 // autocomplete data) is out of date.
                 self.refresh_schema(session);

@@ -480,6 +480,7 @@ mod tests {
         let mut view = Table::new("v", TableKind::View);
         view.primary_key = vec!["id".into()];
         SchemaTree {
+            search_path: Vec::new(),
             catalogs: vec![Catalog {
                 name: "db".into(),
                 schemas: vec![Schema {
