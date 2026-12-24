@@ -14,9 +14,7 @@ use std::pin::pin;
 use async_trait::async_trait;
 use bytes::Bytes;
 use clickhouse::Client;
-use domain::{
-    BackupCapabilities, BackupContent, DriverKind, DumpFormat, Manifest, TableName,
-};
+use domain::{BackupCapabilities, BackupContent, DriverKind, DumpFormat, Manifest, TableName};
 use futures::future::{Either, select};
 use ports::{
     BackupEngine, BackupError, BackupSummary, ByteSink, ByteSource, Cancellation, DbError,
@@ -103,10 +101,7 @@ async fn version(client: &Client) -> Result<ServerInfo, BackupError> {
 
 async fn count(client: &Client, sql: &str, database: &str) -> Result<u64, BackupError> {
     let rows = fetch(client, sql, Some(database)).await?;
-    Ok(rows
-        .first()
-        .and_then(|r| s(r, 0).parse().ok())
-        .unwrap_or(0))
+    Ok(rows.first().and_then(|r| s(r, 0).parse().ok()).unwrap_or(0))
 }
 
 async fn exists(client: &Client, database: &str) -> Result<bool, BackupError> {
@@ -243,11 +238,8 @@ async fn copy_out(
         .query_raw(&select)
         .fetch_bytes("Native")
         .map_err(db)?;
-    loop {
-        match unless_cancelled(cancel, cursor.next()).await?.map_err(db)? {
-            Some(chunk) => archive::piece(out, &chunk).await?,
-            None => break,
-        }
+    while let Some(chunk) = unless_cancelled(cancel, cursor.next()).await?.map_err(db)? {
+        archive::piece(out, &chunk).await?;
     }
     archive::end_data(out).await
 }

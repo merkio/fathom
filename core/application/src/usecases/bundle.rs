@@ -7,15 +7,15 @@ use domain::{DriverKind, ProviderId};
 
 use crate::export::Encoders;
 use crate::ports::{
-    BackupHistoryRepository, Clock, ConnectionRepository, QueryHistoryRepository, SavedQueryRepository, SecretStore,
-    SettingsRepository,
+    BackupHistoryRepository, Clock, ConnectionRepository, QueryHistoryRepository,
+    SavedQueryRepository, SecretStore, SettingsRepository,
 };
 use crate::registry::{BackupRegistry, DestinationRegistry, DriverRegistry, LlmRegistry};
 use crate::usecases::{
     AiSettingsStore, ApiKeys, ApplyChanges, Assistant, Backups, BrowseSchema, CloseSession,
     DeleteConnection, ExecuteOptions, ExecuteQuery, ExplorerVisibilityStore, ListConnections,
-    ListModels, OpenSession, QueryHistory, SaveConnection, SavedQueries, SetDefaultDatabase,
-    NoBackupHistory, StorageConnections, SuggestInline, TabsStore, TestConnection, UiPrefsStore,
+    ListModels, NoBackupHistory, OpenSession, QueryHistory, SaveConnection, SavedQueries,
+    SetDefaultDatabase, StorageConnections, SuggestInline, TabsStore, TestConnection, UiPrefsStore,
 };
 
 /// The adapters (as ports) the use cases need.

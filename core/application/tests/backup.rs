@@ -144,11 +144,7 @@ impl BackupEngine for Fake {
     fn is_system_database(&self, database: &str) -> bool {
         database == "system"
     }
-    async fn check_restore(
-        &self,
-        _: &ServerAccess,
-        _: &str,
-    ) -> Result<ServerInfo, BackupError> {
+    async fn check_restore(&self, _: &ServerAccess, _: &str) -> Result<ServerInfo, BackupError> {
         Ok(ServerInfo {
             engine: "fake".into(),
             version: "2".into(),
@@ -157,7 +153,11 @@ impl BackupEngine for Fake {
     async fn tables(&self, _: &ServerAccess, _: &str) -> Result<Vec<TableName>, BackupError> {
         Ok(vec![TableName::new("s", "t")])
     }
-    async fn is_empty(&self, _: &ServerAccess, database: &str) -> Result<Option<bool>, BackupError> {
+    async fn is_empty(
+        &self,
+        _: &ServerAccess,
+        database: &str,
+    ) -> Result<Option<bool>, BackupError> {
         let empty = self
             .0
             .databases
@@ -199,7 +199,11 @@ impl BackupEngine for Fake {
         database: &str,
         _: &Manifest,
     ) -> Result<(), BackupError> {
-        self.0.changes.lock().unwrap().push(format!("create {database}"));
+        self.0
+            .changes
+            .lock()
+            .unwrap()
+            .push(format!("create {database}"));
         self.0
             .databases
             .lock()
@@ -258,7 +262,11 @@ impl BackupEngine for Fake {
         input: &mut dyn ByteSource,
         _: &dyn Cancellation,
     ) -> Result<(), BackupError> {
-        self.0.changes.lock().unwrap().push(format!("restore {database}"));
+        self.0
+            .changes
+            .lock()
+            .unwrap()
+            .push(format!("restore {database}"));
         if *self.0.fail_restore.lock().unwrap() {
             return Err(BackupError::Unsupported("broke".into()));
         }
@@ -432,7 +440,10 @@ fn a_backup_lies_in_its_own_folder_with_a_manifest_that_names_no_host_or_user() 
     assert_eq!(manifest.engine, "fake");
     assert_eq!(manifest.data_file, "dump.gz");
     let text = serde_json::to_string(&manifest).unwrap();
-    assert!(!text.contains("secret.host") && !text.contains("prod"), "{text}");
+    assert!(
+        !text.contains("secret.host") && !text.contains("prod"),
+        "{text}"
+    );
     let list = block_on(w.backups.list(&w.storage, "")).unwrap();
     assert_eq!(list.entries.len(), 2);
     assert_eq!(w.history.0.lock().unwrap().len(), 2);
@@ -459,7 +470,9 @@ fn a_backup_whose_manifest_cannot_be_written_removes_its_data() {
 #[test]
 fn read_only_connections_back_up_but_never_restore() {
     let w = world();
-    let backup = w.backup_of(w.read_only, BackupContent::Full).expect("backup");
+    let backup = w
+        .backup_of(w.read_only, BackupContent::Full)
+        .expect("backup");
     let mut request = w.request(&backup, "copy", RestoreMode::NewDatabase);
     request.connection = w.read_only;
     refused(w.restore(&request), "Read-only");

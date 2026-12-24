@@ -80,7 +80,11 @@ mod tests {
                 filter.finish().await
             })
             .expect("write");
-            assert_eq!(String::from_utf8_lossy(&out.0), expected, "pieces of {size}");
+            assert_eq!(
+                String::from_utf8_lossy(&out.0),
+                expected,
+                "pieces of {size}"
+            );
         }
     }
 }

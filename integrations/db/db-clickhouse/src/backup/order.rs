@@ -35,8 +35,7 @@ pub(super) fn sorted(nodes: &[Node]) -> Vec<usize> {
                 .filter(|(j, other)| {
                     *j != i
                         && (node.needs.contains(&other.name)
-                            || (node.kind == ObjectKind::ViewTo
-                                && other.kind == ObjectKind::Table))
+                            || (node.kind == ObjectKind::ViewTo && other.kind == ObjectKind::Table))
                 })
                 .map(|(j, _)| j)
                 .collect()
@@ -93,7 +92,14 @@ mod tests {
         assert_eq!(
             names(&nodes),
             [
-                "source", "target", "dict", "uses_dict", "z_view", "a_view", "own", "forward"
+                "source",
+                "target",
+                "dict",
+                "uses_dict",
+                "z_view",
+                "a_view",
+                "own",
+                "forward"
             ]
         );
     }

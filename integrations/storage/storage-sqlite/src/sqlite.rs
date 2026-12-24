@@ -4,12 +4,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use domain::{
-    BackupContent, ConnectionId, ConnectionProfile, DriverKind, SavedQuery, SavedQueryId,
-    SecretRef,
+    BackupContent, ConnectionId, ConnectionProfile, DriverKind, SavedQuery, SavedQueryId, SecretRef,
 };
 use ports::{
-    BackupHistoryRepository, BackupRecord, ConnectionRepository, HistoryEntry, QueryHistoryRepository, SavedQueryRepository,
-    SettingsRepository, StorageError,
+    BackupHistoryRepository, BackupRecord, ConnectionRepository, HistoryEntry,
+    QueryHistoryRepository, SavedQueryRepository, SettingsRepository, StorageError,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;

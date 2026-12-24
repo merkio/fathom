@@ -2,8 +2,7 @@ use application::usecases::{
     BackupDone, BackupEntry, BackupList, BackupOptions, RestoreCheck, RestoreDone, RestoreMode,
 };
 use domain::{
-    BackupCapabilities, BackupContent, DatabaseInfo, DatabaseList, DumpFormat, Manifest,
-    TableName,
+    BackupCapabilities, BackupContent, DatabaseInfo, DatabaseList, DumpFormat, Manifest, TableName,
 };
 
 use super::*;
@@ -106,7 +105,10 @@ fn the_backup_dialog_starts_one_job_per_ticked_database() {
         bytes: 10,
         total: None,
     });
-    assert_eq!((p.jobs[0].bytes, &p.jobs[0].state), (10, &JobState::Running));
+    assert_eq!(
+        (p.jobs[0].bytes, &p.jobs[0].state),
+        (10, &JobState::Running)
+    );
     p.handle(Event::BackupFinished {
         job,
         outcome: BackupOutcome::Done(BackupDone {
@@ -146,7 +148,12 @@ fn chosen_tables_need_one_database_and_at_least_one_table() {
     p.open_backup_dialog(Some(id), Some("shop"));
     answer_options(&mut p, id, "shop");
     p.toggle_backup_database("app");
-    assert!(!p.backup_dialog.as_ref().expect("dialog").can_choose_tables());
+    assert!(
+        !p.backup_dialog
+            .as_ref()
+            .expect("dialog")
+            .can_choose_tables()
+    );
 }
 
 fn manifest(database: &str) -> Manifest {
@@ -198,13 +205,13 @@ fn check(p: &mut Presenter, confirm: Option<&str>, refusal: Option<&str>) {
     };
     p.handle(Event::RestoreChecked {
         request,
-        result: Ok(RestoreCheck {
+        result: Ok(Box::new(RestoreCheck {
             manifest: manifest("shop"),
             confirm: confirm.map(str::to_owned),
             refusal: refusal.map(str::to_owned),
             warnings: Vec::new(),
             can_restore_owners: true,
-        }),
+        })),
     });
 }
 

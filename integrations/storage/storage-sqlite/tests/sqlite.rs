@@ -1,10 +1,12 @@
 use std::time::{Duration, UNIX_EPOCH};
 
-use domain::{BackupContent, ConnectionId, ConnectionProfile, DriverKind, SavedQuery, SavedQueryId, SecretRef};
+use domain::{
+    BackupContent, ConnectionId, ConnectionProfile, DriverKind, SavedQuery, SavedQueryId, SecretRef,
+};
 use futures::executor::block_on;
 use ports::{
-    BackupHistoryRepository, BackupRecord, ConnectionRepository, HistoryEntry, QueryHistoryRepository, SavedQueryRepository,
-    SettingsRepository, StorageError,
+    BackupHistoryRepository, BackupRecord, ConnectionRepository, HistoryEntry,
+    QueryHistoryRepository, SavedQueryRepository, SettingsRepository, StorageError,
 };
 use storage_sqlite::SqliteStore;
 
@@ -266,7 +268,10 @@ fn backup_history_round_trips_newest_first_and_forgets_deleted_backups() {
         block_on(store.backups(10)).expect("list"),
         vec![second.clone(), first.clone()]
     );
-    assert_eq!(block_on(store.backups(1)).expect("limit"), vec![second.clone()]);
+    assert_eq!(
+        block_on(store.backups(1)).expect("limit"),
+        vec![second.clone()]
+    );
     block_on(store.forget("Backups", "a/1")).expect("forget");
     assert_eq!(block_on(store.backups(10)).expect("list"), vec![second]);
 }

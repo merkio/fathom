@@ -26,8 +26,7 @@ async fn server() -> (ContainerAsync<ClickHouse>, ConnectionProfile) {
         .start()
         .await
         .expect("start clickhouse");
-    let mut profile =
-        ConnectionProfile::new("click", DriverKind::new("clickhouse"), "127.0.0.1");
+    let mut profile = ConnectionProfile::new("click", DriverKind::new("clickhouse"), "127.0.0.1");
     profile.port = Some(container.get_host_port_ipv4(8123).await.expect("port"));
     profile.username = "default".into();
     profile.database = Some("default".into());
@@ -94,15 +93,15 @@ fn scenario() -> Scenario {
             .into(),
         // The view that writes into it cannot be switched off.
         refilled: vec!["tgt".into()],
-        table_reference: |database, table| {
-            format!("`{}`.{table}", database.replace('`', "\\`"))
-        },
+        table_reference: |database, table| format!("`{}`.{table}", database.replace('`', "\\`")),
         chosen: vec![
             TableName::new("source a b\"c", "--t"),
             TableName::new("source a b\"c", "-o"),
         ],
         left_out: Some("empty".into()),
-        private: ["127.0.0.1", "\"default\"", PASSWORD].map(str::to_owned).into(),
+        private: ["127.0.0.1", "\"default\"", PASSWORD]
+            .map(str::to_owned)
+            .into(),
         authenticates: true,
         change: "TRUNCATE TABLE `{db}`.mem".into(),
     }

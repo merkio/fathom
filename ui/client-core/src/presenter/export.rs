@@ -10,7 +10,7 @@
 
 use application::export::ExportFormat;
 use application::registry::DestinationInfo;
-use application::usecases::{RestorePhase, Rerun, rerun_of};
+use application::usecases::{Rerun, RestorePhase, rerun_of};
 use domain::QueryResult;
 
 use super::{Presenter, Status, TabState};

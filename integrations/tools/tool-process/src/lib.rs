@@ -5,7 +5,9 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use ports::{BackupError, ByteSink, ByteSource, Cancellation, ToolError, ToolInvocation, ToolRunner};
+use ports::{
+    BackupError, ByteSink, ByteSource, Cancellation, ToolError, ToolInvocation, ToolRunner,
+};
 use secrecy::ExposeSecret;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, ChildStdin, Command};
@@ -62,7 +64,11 @@ fn scrub(invocation: &ToolInvocation, output: &[u8]) -> String {
     text
 }
 
-fn failed(invocation: &ToolInvocation, status: std::process::ExitStatus, output: &[u8]) -> BackupError {
+fn failed(
+    invocation: &ToolInvocation,
+    status: std::process::ExitStatus,
+    output: &[u8],
+) -> BackupError {
     let mut text = scrub(invocation, output);
     if text.is_empty() {
         text = status.to_string();

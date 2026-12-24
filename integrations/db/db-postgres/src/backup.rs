@@ -190,11 +190,18 @@ impl PostgresBackup {
     }
 
     /// The tool, checked to be there and no older than the server.
-    async fn tool(&self, name: &str, server: &Server) -> Result<(ToolInvocation, String), BackupError> {
+    async fn tool(
+        &self,
+        name: &str,
+        server: &Server,
+    ) -> Result<(ToolInvocation, String), BackupError> {
         let command = self.tools.command(name, name);
         let answer = self
             .runner
-            .output(ToolInvocation::new(command.clone(), vec!["--version".into()]))
+            .output(ToolInvocation::new(
+                command.clone(),
+                vec!["--version".into()],
+            ))
             .await?;
         let unsuitable = |why: String| {
             BackupError::Tool(ToolError::Unsuitable(format!(
@@ -560,9 +567,9 @@ impl BackupEngine for PostgresBackup {
         let args = &mut invocation.args;
         match format {
             CUSTOM => args.push("--format=custom".into()),
-            PLAIN => args.extend(
-                ["--format=plain", "--no-owner", "--no-privileges"].map(str::to_owned),
-            ),
+            PLAIN => {
+                args.extend(["--format=plain", "--no-owner", "--no-privileges"].map(str::to_owned))
+            }
             other => {
                 return Err(BackupError::Unsupported(format!(
                     "PostgreSQL cannot write the `{other}` format"
@@ -586,9 +593,7 @@ impl BackupEngine for PostgresBackup {
             }
         }
         conn.close().await.map_err(db)?;
-        self.runner
-            .run(invocation, None, Some(out), cancel)
-            .await?;
+        self.runner.run(invocation, None, Some(out), cancel).await?;
         Ok(BackupSummary {
             server: server.info(),
             tool_version: Some(tool_version),
@@ -628,14 +633,12 @@ impl BackupEngine for PostgresBackup {
         }
         // Loading data only must not fire the triggers that wrote some of it the first time.
         // Only a superuser may switch them off.
-        let superuser: bool = sqlx::query(
-            "SELECT current_setting('is_superuser') = 'on'",
-        )
-        .fetch_one(&mut conn)
-        .await
-        .map_err(db)?
-        .try_get(0)
-        .map_err(db)?;
+        let superuser: bool = sqlx::query("SELECT current_setting('is_superuser') = 'on'")
+            .fetch_one(&mut conn)
+            .await
+            .map_err(db)?
+            .try_get(0)
+            .map_err(db)?;
         let disable_triggers = superuser && spec.manifest.content == BackupContent::DataOnly;
         conn.close().await.map_err(db)?;
 
@@ -654,9 +657,7 @@ impl BackupEngine for PostgresBackup {
                         .args
                         .extend(["--no-owner", "--no-privileges"].map(str::to_owned));
                 }
-                self.runner
-                    .run(invocation, Some(input), None, cancel)
-                    .await
+                self.runner.run(invocation, Some(input), None, cancel).await
             }
             PLAIN => {
                 let (tool, _) = self.tool("psql", &server).await?;
@@ -704,7 +705,10 @@ mod tests {
     #[test]
     fn versions_are_read_from_what_the_tools_print() {
         for (text, version) in [
-            ("pg_dump (PostgreSQL) 18.1 (Debian 18.1-1.pgdg13+2)", Some((18, 1))),
+            (
+                "pg_dump (PostgreSQL) 18.1 (Debian 18.1-1.pgdg13+2)",
+                Some((18, 1)),
+            ),
             ("psql (PostgreSQL) 16.10", Some((16, 10))),
             ("pg_restore (PostgreSQL) 17beta1", Some((17, 0))),
             ("nonsense", None),

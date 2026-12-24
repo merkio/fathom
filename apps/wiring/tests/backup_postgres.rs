@@ -8,8 +8,7 @@ mod backup_support;
 use std::sync::Arc;
 
 use application::ports::{
-    BackupEngine, FileStorage, FileStorageConfig, FileStorageFactory, ToolCommand,
-    Tools,
+    BackupEngine, FileStorage, FileStorageConfig, FileStorageFactory, ToolCommand, Tools,
 };
 use application::usecases::{BackupRequest, CancelSignal};
 use backup_support::{
@@ -20,8 +19,8 @@ use domain::{BackupContent, ConnectionProfile, DriverKind, QueryRequest, TableNa
 use secrecy::SecretString;
 use test_support::backup_contract::{BackupHarness, Scenario, run_backup_contract};
 use testcontainers_modules::postgres::Postgres;
-use testcontainers_modules::testcontainers::runners::AsyncRunner;
 use testcontainers_modules::testcontainers::core::{ExecCommand, IntoContainerPort, WaitFor};
+use testcontainers_modules::testcontainers::runners::AsyncRunner;
 use testcontainers_modules::testcontainers::{ContainerAsync, GenericImage, ImageExt};
 
 const PASSWORD: &str = "postgres";
@@ -235,7 +234,10 @@ async fn plain_sql_backups_restore_with_psql() {
         .restore(&done.path, "plain copy", true, None)
         .await
         .expect("restore");
-    assert_eq!(rows(&harness, "plain copy").await, rows(&harness, "plain source").await);
+    assert_eq!(
+        rows(&harness, "plain copy").await,
+        rows(&harness, "plain source").await
+    );
     no_containers_left().await;
 }
 
@@ -254,7 +256,10 @@ async fn a_hostile_plain_dump_runs_no_program_here() {
         ("inline", "SELECT 1; \\! touch /canary/inline\n"),
         ("pipe", "SELECT 1 \\g |touch /canary/pipe\n"),
         ("output", "\\o |touch /canary/output\nSELECT 1;\n"),
-        ("copy", "\\copy (SELECT 1) TO PROGRAM 'touch /canary/copy'\n"),
+        (
+            "copy",
+            "\\copy (SELECT 1) TO PROGRAM 'touch /canary/copy'\n",
+        ),
         ("backtick", "\\set x `touch /canary/backtick`\n"),
         (
             "lifted",
@@ -269,7 +274,17 @@ async fn a_hostile_plain_dump_runs_no_program_here() {
     let port = port.to_string();
     unprotected(
         &psql,
-        &["-X", "-h", "127.0.0.1", "-p", &port, "-U", "postgres", "-f", "-"],
+        &[
+            "-X",
+            "-h",
+            "127.0.0.1",
+            "-p",
+            &port,
+            "-U",
+            "postgres",
+            "-f",
+            "-",
+        ],
         ("PGPASSWORD", PASSWORD),
         attacks[0].1,
     );
@@ -312,7 +327,12 @@ async fn missing_and_unsuitable_tools_are_explained() {
     if server_major > 16 {
         let old = tools(&[(
             "pg_dump",
-            in_container("docker.io/library/postgres:16", "PGPASSWORD", &[], "pg_dump"),
+            in_container(
+                "docker.io/library/postgres:16",
+                "PGPASSWORD",
+                &[],
+                "pg_dump",
+            ),
         )]);
         let harness = harness_with(profile, old, None).await;
         let error = harness
@@ -393,12 +413,15 @@ async fn a_backup_goes_to_s3_and_comes_back() {
         .await
         .expect("backup to S3");
     assert!(harness.manifest(&backup).await.size > 8 * 1024 * 1024);
-    assert_eq!(harness.listed().await, [backup.clone()]);
+    assert_eq!(harness.listed().await, std::slice::from_ref(&backup));
     harness
         .restore(&backup, "from s3", true, None)
         .await
         .expect("restore from S3");
-    assert_eq!(rows(&harness, "from s3").await, rows(&harness, source).await);
+    assert_eq!(
+        rows(&harness, "from s3").await,
+        rows(&harness, source).await
+    );
     harness
         .uc
         .backups

@@ -135,11 +135,7 @@ impl Scenario {
     }
 
     /// The tables and views as introspection sees them, without the database's own name.
-    async fn structure(
-        &self,
-        harness: &dyn BackupHarness,
-        database: &str,
-    ) -> Vec<(String, Table)> {
+    async fn structure(&self, harness: &dyn BackupHarness, database: &str) -> Vec<(String, Table)> {
         let session = harness.session(database).await;
         let tree = session
             .introspect(IntrospectScope::All)
@@ -199,9 +195,7 @@ impl Scenario {
 
     async fn assert_same(&self, harness: &dyn BackupHarness, database: &str, what: &str) {
         let expected = self.answers(harness, &self.database).await;
-        for ((query, want), (_, got)) in expected
-            .iter()
-            .zip(&self.answers(harness, database).await)
+        for ((query, want), (_, got)) in expected.iter().zip(&self.answers(harness, database).await)
         {
             assert_eq!(got, want, "backup contract: {what}: {query}");
         }
@@ -313,7 +307,8 @@ async fn overwrite(harness: &dyn BackupHarness, s: &Scenario, full: &str) {
             .await,
         "overwrite with the name typed",
     );
-    s.assert_same(harness, &s.restored, "after overwriting").await;
+    s.assert_same(harness, &s.restored, "after overwriting")
+        .await;
 }
 
 async fn partial(
@@ -426,7 +421,12 @@ async fn broken(harness: &dyn BackupHarness, s: &Scenario) {
     let before = s.counts(harness, &s.restored).await;
     refused(
         harness
-            .restore(&damaged, &s.restored, false, Some(&harness.label(&s.restored)))
+            .restore(
+                &damaged,
+                &s.restored,
+                false,
+                Some(&harness.label(&s.restored)),
+            )
             .await,
         "overwriting from a damaged file",
         "damaged",
@@ -466,14 +466,13 @@ async fn cancelled(harness: &dyn BackupHarness, s: &Scenario, full: &str) {
 
 async fn wrong_password(harness: &dyn BackupHarness, s: &Scenario, full: &str) {
     harness.set_password(Some(WRONG_PASSWORD)).await;
-    let backup = harness
-        .backup(&s.database, BackupContent::Full, &[])
-        .await
-        .expect_err("backup contract: a wrong password was accepted");
+    let backup = harness.backup(&s.database, BackupContent::Full, &[]).await;
     let restore = harness
         .restore(full, &format!("{}-w", s.third), true, None)
-        .await
-        .expect_err("backup contract: a wrong password was accepted");
+        .await;
+    let (Err(backup), Err(restore)) = (backup, restore) else {
+        panic!("backup contract: a wrong password was accepted");
+    };
     for message in [backup, restore] {
         assert!(
             !message.contains(WRONG_PASSWORD),

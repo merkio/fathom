@@ -287,15 +287,14 @@ impl MySqlBackup {
     }
 
     async fn exists(conn: &mut MySqlConnection, database: &str) -> Result<bool, BackupError> {
-        let n: i64 = sqlx::query(
-            "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?",
-        )
-        .bind(database)
-        .fetch_one(conn)
-        .await
-        .map_err(db)?
-        .try_get(0)
-        .map_err(db)?;
+        let n: i64 =
+            sqlx::query("SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?")
+                .bind(database)
+                .fetch_one(conn)
+                .await
+                .map_err(db)?
+                .try_get(0)
+                .map_err(db)?;
         Ok(n > 0)
     }
 
@@ -499,7 +498,12 @@ impl BackupEngine for MySqlBackup {
         .await
         .map_err(db)?;
         rows.iter()
-            .map(|r| Ok(TableName::new(database, r.try_get::<String, _>(0).map_err(db)?)))
+            .map(|r| {
+                Ok(TableName::new(
+                    database,
+                    r.try_get::<String, _>(0).map_err(db)?,
+                ))
+            })
             .collect()
     }
 

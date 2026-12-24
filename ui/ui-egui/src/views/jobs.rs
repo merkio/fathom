@@ -6,7 +6,7 @@ use super::export::job_row;
 use crate::theme;
 use client_core::presenter::Presenter;
 
-/// "2 exporting" (or "Exports" once they ended); nothing before the first export.
+/// "2 running" (or "Jobs" once they ended); nothing before the first job.
 pub fn indicator(ui: &mut egui::Ui, p: &mut Presenter) {
     if p.jobs.is_empty() {
         return;
@@ -14,16 +14,16 @@ pub fn indicator(ui: &mut egui::Ui, p: &mut Presenter) {
     let pal = *theme::palette(ui);
     let active = p.active_jobs();
     let text = if active == 0 {
-        RichText::new("Exports").color(pal.text_muted)
+        RichText::new("Jobs").color(pal.text_muted)
     } else {
-        RichText::new(format!("{active} exporting")).color(pal.accent)
+        RichText::new(format!("{active} running")).color(pal.accent)
     };
     if active > 0 {
         ui.spinner();
     }
     if ui
         .add(egui::Button::new(text).frame(false))
-        .on_hover_text("Running and finished exports")
+        .on_hover_text("Running and finished exports, backups and restores")
         .clicked()
     {
         p.jobs_open = !p.jobs_open;
@@ -55,10 +55,10 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
                 .inner_margin(Margin::same(16)),
         )
         .show(ctx, |ui| {
-            ui.label(RichText::new("Exports").size(16.0).strong());
+            ui.label(RichText::new("Jobs").size(16.0).strong());
             ui.add_space(6.0);
             if p.jobs.is_empty() {
-                ui.label(RichText::new("Nothing has been exported yet.").color(pal.text_muted));
+                ui.label(RichText::new("Nothing has run yet.").color(pal.text_muted));
             }
             egui::ScrollArea::vertical()
                 .max_height(360.0)

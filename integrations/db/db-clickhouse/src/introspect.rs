@@ -25,7 +25,11 @@ const VIEW_ENGINES: &[&str] = &["View", "MaterializedView", "LiveView", "WindowV
 
 type Rows = Vec<Vec<Json>>;
 
-pub(crate) async fn fetch(client: &Client, sql: &str, scope: Option<&str>) -> Result<Rows, DbError> {
+pub(crate) async fn fetch(
+    client: &Client,
+    sql: &str,
+    scope: Option<&str>,
+) -> Result<Rows, DbError> {
     let mut query = client.query(sql);
     if let Some(database) = scope {
         query = query.bind(database);

@@ -167,9 +167,9 @@ impl Presenter {
             ));
             return;
         }
-        let pick = wanted.filter(|w| names.contains(w)).or_else(|| {
-            (names.len() == 1).then(|| names[0].clone())
-        });
+        let pick = wanted
+            .filter(|w| names.contains(w))
+            .or_else(|| (names.len() == 1).then(|| names[0].clone()));
         let databases = names
             .into_iter()
             .map(|name| {
@@ -521,8 +521,7 @@ impl Presenter {
             .map(|m| m.database.clone());
         // A SQLite database is a file: the backup only knows its name, not where to put it.
         let suggested = database.zip(dialog.connection).and_then(|(name, c)| {
-            (dialog.mode == RestoreMode::NewDatabase
-                && self.model_of(c) != DatabaseModel::Single)
+            (dialog.mode == RestoreMode::NewDatabase && self.model_of(c) != DatabaseModel::Single)
                 .then(|| self.free_name(c, &name))
         });
         if let Some(dialog) = self.restore_dialog.as_mut() {
@@ -567,7 +566,7 @@ impl Presenter {
     pub(super) fn on_restore_checked(
         &mut self,
         request: &RestoreRequest,
-        result: Result<RestoreCheck, String>,
+        result: Result<Box<RestoreCheck>, String>,
     ) {
         // An answer to fields that have changed since is dropped.
         let Some(dialog) = self
@@ -578,7 +577,7 @@ impl Presenter {
             return;
         };
         dialog.check = Some(match result {
-            Ok(check) => Load::Ready(check),
+            Ok(check) => Load::Ready(*check),
             Err(e) => Load::Failed(e),
         });
     }
@@ -704,7 +703,13 @@ impl Presenter {
         else {
             return;
         };
-        if self.open.iter().filter(|o| o.connection == connection).count() == 1 {
+        if self
+            .open
+            .iter()
+            .filter(|o| o.connection == connection)
+            .count()
+            == 1
+        {
             self.on_disconnected(session);
             return;
         }

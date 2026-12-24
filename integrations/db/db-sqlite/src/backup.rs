@@ -11,9 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use domain::{
-    BackupCapabilities, BackupContent, DriverKind, DumpFormat, Manifest, TableName,
-};
+use domain::{BackupCapabilities, BackupContent, DriverKind, DumpFormat, Manifest, TableName};
 use ports::{
     BackupEngine, BackupError, BackupSummary, ByteSink, ByteSource, Cancellation, DbError,
     RestoreSpec, ServerAccess, ServerInfo,

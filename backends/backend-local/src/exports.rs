@@ -152,12 +152,9 @@ pub(super) struct Request {
 
 /// Registers the job and starts it. Returns at once.
 pub(super) fn start(sh: &Arc<Shared>, job: JobId, request: Request) {
-    let registered = sh.jobs.register(
-        job,
-        request.connection,
-        request.database.clone(),
-        false,
-    );
+    let registered = sh
+        .jobs
+        .register(job, request.connection, request.database.clone(), false);
     let Ok(Some(cancel)) = registered else {
         return;
     };

@@ -500,7 +500,8 @@ pub enum Event {
     },
     RestoreChecked {
         request: RestoreRequest,
-        result: Result<RestoreCheck, String>,
+        /// Boxed: it carries a whole manifest, far more than other events.
+        result: Result<Box<RestoreCheck>, String>,
     },
     BackupDeleted {
         destination: String,

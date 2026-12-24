@@ -398,7 +398,9 @@ impl Backups {
             .map_err(|e| UseCaseError::Blocked(e.to_string()))?;
         if let Err(e) = write_file(storage, &manifest_path(&dir), &bytes).await {
             // Without a manifest it is incomplete and could never be used; this run made it.
-            let _ = storage.delete(&format!("{dir}/{}", format.data_file())).await;
+            let _ = storage
+                .delete(&format!("{dir}/{}", format.data_file()))
+                .await;
             return Err(e.into());
         }
         Ok(BackupDone {
@@ -439,7 +441,11 @@ impl Backups {
                 .as_ref()
                 .map_or_else(|_| String::new(), |m| m.created_at.clone())
         };
-        entries.sort_by(|a, b| created(b).cmp(&created(a)).then_with(|| b.path.cmp(&a.path)));
+        entries.sort_by(|a, b| {
+            created(b)
+                .cmp(&created(a))
+                .then_with(|| b.path.cmp(&a.path))
+        });
         Ok(BackupList {
             entries,
             truncated: listing.truncated,
@@ -499,11 +505,9 @@ impl Backups {
                 if prepare.1 {
                     let label = target.engine.database_label(&request.database);
                     check.confirm = Some(label.clone());
-                    check.warnings.push(overwrite_warning(
-                        &label,
-                        &check.manifest,
-                        prepare.0,
-                    ));
+                    check
+                        .warnings
+                        .push(overwrite_warning(&label, &check.manifest, prepare.0));
                 }
             }
             Err(e) => check.refusal = Some(describe(&e).to_text()),
@@ -557,7 +561,11 @@ impl Backups {
         let target = self.target(request.connection).await?;
         let (_, mut warnings) = preflight(&target, &manifest, request).await?;
         // Also here, so that nothing is read for a restore that would be refused anyway.
-        confirmed(&target, request, prepare(&target, &manifest, request).await?.1)?;
+        confirmed(
+            &target,
+            request,
+            prepare(&target, &manifest, request).await?.1,
+        )?;
 
         let data = data_path(&request.path, &manifest).map_err(UseCaseError::Blocked)?;
         let format = target
@@ -577,8 +585,7 @@ impl Backups {
             sha256: manifest.sha256.clone(),
         };
         {
-            let mut checked =
-                |done| progress(RestorePhase::Verifying, done, manifest.size);
+            let mut checked = |done| progress(RestorePhase::Verifying, done, manifest.size);
             StorageSource::new(
                 storage.open(&data).await?,
                 format.gzip,
@@ -616,9 +623,7 @@ impl Backups {
                 ));
             }
             Prepare::Keep => {
-                *left_behind = Some(format!(
-                    "`{database}` may now hold part of the backup."
-                ));
+                *left_behind = Some(format!("`{database}` may now hold part of the backup."));
             }
             Prepare::Recreate => {
                 *left_behind = Some(format!(
@@ -632,8 +637,7 @@ impl Backups {
             }
         }
         let mut restored = |done| progress(RestorePhase::Restoring, done, manifest.size);
-        let mut source =
-            StorageSource::new(reader, format.gzip, expected, cancel, &mut restored);
+        let mut source = StorageSource::new(reader, format.gzip, expected, cancel, &mut restored);
         target
             .engine
             .restore(

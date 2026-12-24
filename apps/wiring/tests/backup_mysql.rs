@@ -145,9 +145,7 @@ fn scenario() -> Scenario {
             .into(),
         // Triggers cannot be switched off.
         refilled: vec!["log".into()],
-        table_reference: |database, table| {
-            format!("`{}`.{table}", database.replace('`', "``"))
-        },
+        table_reference: |database, table| format!("`{}`.{table}", database.replace('`', "``")),
         chosen: vec![
             TableName::new("source a b\"c", "--t"),
             TableName::new("source a b\"c", "-o"),
@@ -206,7 +204,12 @@ async fn a_hostile_dump_runs_no_program_here_and_reads_no_local_file() {
     let port_argument = format!("--port={port}");
     unprotected(
         &client,
-        &["--protocol=TCP", "--host=127.0.0.1", &port_argument, "--user=root"],
+        &[
+            "--protocol=TCP",
+            "--host=127.0.0.1",
+            &port_argument,
+            "--user=root",
+        ],
         ("MYSQL_PWD", PASSWORD),
         script,
     );
@@ -215,7 +218,10 @@ async fn a_hostile_dump_runs_no_program_here_and_reads_no_local_file() {
         std::fs::remove_file(format!("{}/control", mount.split(':').next().expect("dir")))
             .expect("rm");
     } else {
-        assert!(!mariadb() && tag().starts_with('9'), "the attack is not a real one");
+        assert!(
+            !mariadb() && tag().starts_with('9'),
+            "the attack is not a real one"
+        );
     }
 
     let attacks = [
@@ -223,7 +229,10 @@ async fn a_hostile_dump_runs_no_program_here_and_reads_no_local_file() {
         ("system", "system touch /canary/system\n"),
         ("inline", "SELECT 1; \\! touch /canary/inline\n"),
         ("comment", "/*! \\! touch /canary/comment */;\n"),
-        ("delimiter", "DELIMITER //\n\\! touch /canary/delimiter\n//\n"),
+        (
+            "delimiter",
+            "DELIMITER //\n\\! touch /canary/delimiter\n//\n",
+        ),
         ("tee", "tee /canary/tee\nSELECT 1;\n"),
         ("short-tee", "\\T /canary/short-tee\nSELECT 1;\n"),
         ("pager", "pager touch /canary/pager\nSELECT 1;\n"),

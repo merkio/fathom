@@ -96,10 +96,7 @@ impl RestoreHooks for CloseSessions<'_> {
             if current.as_deref() != Some(database) {
                 continue;
             }
-            sh.restoring
-                .lock()
-                .sessions
-                .insert(id, database.to_owned());
+            sh.restoring.lock().sessions.insert(id, database.to_owned());
             sh.sessions.lock().await.remove(&id);
             let _ = open.session.cancel().await;
             self.closed.lock().await.push(id);
@@ -175,7 +172,10 @@ pub(super) async fn options(sh: &Shared, connection: ConnectionId, database: Str
 }
 
 /// Reports progress at most every [`PROGRESS_INTERVAL`], and every change of phase.
-fn reporter(sh: &Arc<Shared>, job: JobId) -> impl FnMut(Option<RestorePhase>, u64, Option<u64>) + Send {
+fn reporter(
+    sh: &Arc<Shared>,
+    job: JobId,
+) -> impl FnMut(Option<RestorePhase>, u64, Option<u64>) + Send {
     let sh = sh.clone();
     let mut last: Option<(Instant, Option<RestorePhase>)> = None;
     move |phase, bytes, total| {
@@ -225,8 +225,7 @@ pub(super) fn start_backup(sh: &Arc<Shared>, job: JobId, request: BackupRequest)
     tokio::spawn(async move {
         let started = Instant::now();
         let work = async {
-            let storage = storage(&sh, &request.destination)
-                .map_err(UseCaseError::Blocked)?;
+            let storage = storage(&sh, &request.destination).map_err(UseCaseError::Blocked)?;
             let mut report = reporter(&sh, job);
             let mut progress = move |bytes| report(None, bytes, None);
             sh.use_cases
@@ -244,7 +243,12 @@ pub(super) fn start_backup(sh: &Arc<Shared>, job: JobId, request: BackupRequest)
         let elapsed_ms = started.elapsed().as_millis() as u64;
         match &outcome {
             BackupOutcome::Done(done) => {
-                tracing::info!(job = job.0, bytes = done.size, elapsed_ms, "backup finished");
+                tracing::info!(
+                    job = job.0,
+                    bytes = done.size,
+                    elapsed_ms,
+                    "backup finished"
+                );
             }
             BackupOutcome::Cancelled => {
                 tracing::info!(job = job.0, elapsed_ms, "backup cancelled");
@@ -289,8 +293,7 @@ pub(super) fn start_restore(sh: &Arc<Shared>, job: JobId, request: RestoreReques
                 Err(e) => return RestoreOutcome::Failed(e),
             };
             let mut report = reporter(&sh, job);
-            let mut progress =
-                move |phase, done, total| report(Some(phase), done, Some(total));
+            let mut progress = move |phase, done, total| report(Some(phase), done, Some(total));
             match sh
                 .use_cases
                 .backups
@@ -348,6 +351,7 @@ pub(super) async fn check(sh: &Shared, request: RestoreRequest) {
             .backups
             .check_restore(s.as_ref(), &request)
             .await
+            .map(Box::new)
             .map_err(text),
         Err(e) => Err(e),
     };

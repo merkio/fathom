@@ -2,8 +2,8 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use domain::backup::{MANIFEST_FILE, MANIFEST_FORMAT};
 use domain::Manifest;
+use domain::backup::{MANIFEST_FILE, MANIFEST_FORMAT};
 
 /// The longest folder name made from a connection or database name, in bytes.
 const MAX_SEGMENT: usize = 80;

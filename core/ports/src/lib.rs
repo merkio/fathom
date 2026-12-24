@@ -23,8 +23,8 @@ pub use database::{DatabaseDriver, DbError, DbSession, IntrospectScope};
 pub use export::{Encoders, ExportFormat, ResultEncoder, RowEncoder};
 pub use llm::{LlmChunk, LlmError, LlmProvider, LlmRequest, LlmResponse, ModelInfo, Usage};
 pub use repositories::{
-    BackupHistoryRepository, BackupRecord, ConnectionRepository, HistoryEntry, QueryHistoryRepository, SavedQueryRepository,
-    SettingsRepository, StorageError,
+    BackupHistoryRepository, BackupRecord, ConnectionRepository, HistoryEntry,
+    QueryHistoryRepository, SavedQueryRepository, SettingsRepository, StorageError,
 };
 pub use rows::{BATCH_BYTES, BATCH_ROWS, Batcher, Push, RowSink, StreamOutcome};
 pub use secrets::{SecretError, SecretStore};

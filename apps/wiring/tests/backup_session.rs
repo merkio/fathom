@@ -153,10 +153,13 @@ impl App {
 /// has one), then the backup is restored over it.
 fn scenario(app: &App, database: &str, label: &str, begin: Option<&str>) {
     let session = app.open(database);
-    app.run(session, "CREATE TABLE t (v integer)").expect("create");
-    app.run(session, "INSERT INTO t VALUES (1)").expect("insert");
+    app.run(session, "CREATE TABLE t (v integer)")
+        .expect("create");
+    app.run(session, "INSERT INTO t VALUES (1)")
+        .expect("insert");
     let backup = app.backup(database);
-    app.run(session, "INSERT INTO t VALUES (2)").expect("insert");
+    app.run(session, "INSERT INTO t VALUES (2)")
+        .expect("insert");
     if let Some(begin) = begin {
         // Holds locks on the table until it ends.
         app.run(session, begin).expect("begin");
@@ -164,7 +167,8 @@ fn scenario(app: &App, database: &str, label: &str, begin: Option<&str>) {
     }
     assert_eq!(app.overwrite(&backup, database, label), [session]);
     assert_eq!(
-        app.run(session, "SELECT v FROM t").expect("the tab goes on"),
+        app.run(session, "SELECT v FROM t")
+            .expect("the tab goes on"),
         [[Value::Int(1)]]
     );
 }
@@ -235,9 +239,8 @@ mod servers {
         profile.port = Some(container.get_host_port_ipv4(3306).expect("port"));
         profile.username = "root".into();
         profile.database = Some("test".into());
-        let tool = |program: &str| {
-            in_container("docker.io/library/mysql:8.4", "MYSQL_PWD", &[], program)
-        };
+        let tool =
+            |program: &str| in_container("docker.io/library/mysql:8.4", "MYSQL_PWD", &[], program);
         let app = App::new(
             Arc::new(MySqlDriver::new()),
             profile,

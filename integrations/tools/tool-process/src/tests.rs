@@ -48,10 +48,7 @@ impl ByteSink for Collected {
 
 /// `sh` stands in for a tool; the script is a test's own.
 fn sh(script: &str) -> ToolInvocation {
-    ToolInvocation::new(
-        ToolCommand::new("sh"),
-        vec!["-c".into(), script.into()],
-    )
+    ToolInvocation::new(ToolCommand::new("sh"), vec!["-c".into(), script.into()])
 }
 
 #[tokio::test]
@@ -60,7 +57,12 @@ async fn input_is_piped_through_to_output() {
     let mut input = Chunks(data.chunks(100_000).map(|c| Ok(c.to_vec())).collect());
     let mut output = Collected::default();
     ProcessRunner
-        .run(sh("cat"), Some(&mut input), Some(&mut output), &Flag::default())
+        .run(
+            sh("cat"),
+            Some(&mut input),
+            Some(&mut output),
+            &Flag::default(),
+        )
         .await
         .unwrap();
     assert!(output.0 == data);

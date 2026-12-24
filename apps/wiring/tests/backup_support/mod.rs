@@ -45,7 +45,12 @@ pub fn label() -> String {
 }
 
 /// `program` from `image`, as `[backup.tools]` would say it.
-pub fn in_container(image: &str, password_env: &str, mounts: &[&str], program: &str) -> ToolCommand {
+pub fn in_container(
+    image: &str,
+    password_env: &str,
+    mounts: &[&str],
+    program: &str,
+) -> ToolCommand {
     let label = format!("--label={}", label());
     let mut args = vec![
         "run",
@@ -211,10 +216,7 @@ impl Harness {
         let mut profile = self.profile();
         profile.database = Some(database.to_owned());
         self.driver
-            .connect(
-                &profile,
-                self.password.as_deref().map(SecretString::from),
-            )
+            .connect(&profile, self.password.as_deref().map(SecretString::from))
             .await
             .unwrap_or_else(|e| panic!("connect to {database}: {e}"))
     }
@@ -342,9 +344,13 @@ impl BackupHarness for Harness {
         let cancel = CancelSignal::default();
         let signal = cancel.clone();
         let result = self
-            .run_backup(database, BackupContent::Full, &[], &cancel, &mut move |_| {
-                signal.cancel()
-            })
+            .run_backup(
+                database,
+                BackupContent::Full,
+                &[],
+                &cancel,
+                &mut move |_| signal.cancel(),
+            )
             .await;
         describe(&result.expect_err("a cancelled backup succeeded")).to_text()
     }
