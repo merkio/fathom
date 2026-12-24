@@ -300,7 +300,13 @@ impl Presenter {
 
     /// Whether the selected tab's statement may be run again for an export.
     fn selected_rerun(&self) -> Rerun {
-        let Some(tab) = self.selected_tab() else {
+        self.selected
+            .map_or(Rerun::Allowed, |tab| self.rerun_of_tab(tab))
+    }
+
+    /// Whether the statement a tab last ran may be run again, for an export or a refresh.
+    pub(super) fn rerun_of_tab(&self, id: TabId) -> Rerun {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == id) else {
             return Rerun::Allowed;
         };
         let dialect = self

@@ -137,3 +137,31 @@ fn taking_back_one_row_keeps_the_others_and_closes_an_empty_review() {
     p.unstage_row(tab, 0);
     assert!(!p.tabs[0].grid.has_pending() && !p.tabs[0].grid.review_open);
 }
+
+#[test]
+fn refresh_never_runs_a_statement_that_is_not_a_plain_read() {
+    for sql in [
+        "DELETE FROM public.customers RETURNING *",
+        "UPDATE public.customers SET plan = 'x' RETURNING *",
+        "INSERT INTO public.customers (name) VALUES ('x') RETURNING *",
+        "WITH d AS (DELETE FROM public.customers RETURNING *) SELECT * FROM d",
+        "SELECT * INTO copy FROM public.customers",
+        "SELECT 1; DELETE FROM public.customers",
+        "CALL purge()",
+        // Not understood, so not known to be a read.
+        "SELEKT * FROM public.customers",
+    ] {
+        let (mut p, tab) = grid_ready_with(sql, false);
+        p.refresh_results(tab);
+        assert!(p.take_commands().is_empty(), "{sql}");
+        assert!(
+            matches!(p.tabs[0].state, TabState::Done(_)),
+            "{sql}: the rows stay on screen"
+        );
+        assert!(
+            matches!(&p.status, Some(Status::Error(m)) if m.contains("Run")),
+            "{sql}: {:?}",
+            p.status
+        );
+    }
+}

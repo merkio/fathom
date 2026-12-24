@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use application::usecases::Rerun;
 use domain::{DatabaseModel, QueryResult, RowChange, TableChanges, Value};
 use sql_tools::changes::{EditableSource, editable_source_in};
 
@@ -548,7 +549,8 @@ impl Presenter {
     }
 
     /// "Refresh": shows what the database has now by running the statement again. Refused while
-    /// edits are staged, because a new result would discard them.
+    /// edits are staged, because a new result would discard them, and for every statement that
+    /// is not a plain read, which running again could repeat a change.
     pub fn refresh_results(&mut self, tab: TabId) {
         if self.grid(tab).is_some_and(GridState::has_pending) {
             self.status = Some(Status::Error(
@@ -563,7 +565,13 @@ impl Presenter {
         {
             return;
         }
-        self.rerun_executed(tab);
+        if !self.rerun_executed(tab) {
+            self.status = Some(Status::Error(
+                "Refresh only repeats plain reads, and this statement does more than read (or \
+                 Fathom cannot tell). Use Run to execute it again."
+                    .into(),
+            ));
+        }
     }
 
     pub fn set_draft(&mut self, tab: TabId, text: String) {
@@ -619,12 +627,18 @@ impl Presenter {
                 } else {
                     format!("Applied {} change(s)", outcome.applied)
                 };
-                self.status = Some(Status::Info(note));
                 if let Some(g) = self.grid_mut(tab) {
                     *g = GridState::default();
                 }
-                // Show what the database has now: run the same statement again.
-                self.rerun_executed(tab);
+                // Show what the database has now: run the same statement again. An editable
+                // result comes from a plain read; should the guard still not be sure, the
+                // old rows stay and the user is told.
+                let note = if self.rerun_executed(tab) {
+                    note
+                } else {
+                    format!("{note}. Run the statement again to see them")
+                };
+                self.status = Some(Status::Info(note));
             }
             Err(message) => {
                 if let Some(g) = self.grid_mut(tab) {
@@ -636,19 +650,24 @@ impl Presenter {
         }
     }
 
-    /// Runs the statement the tab last ran, regardless of what the editor holds now.
-    fn rerun_executed(&mut self, id: TabId) {
+    /// Runs the statement the tab last ran, regardless of what the editor holds now, if it is
+    /// a plain read by the guard that query exports use. `false` when it is not, and so was not
+    /// run.
+    fn rerun_executed(&mut self, id: TabId) -> bool {
+        if self.rerun_of_tab(id) != Rerun::Allowed {
+            return false;
+        }
         let Some(connection) = self.tab_connection(id) else {
-            return;
+            return true;
         };
         let Some(session) = self.runnable_session(id) else {
-            return;
+            return true;
         };
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
-            return;
+            return true;
         };
         if tab.executed.trim().is_empty() {
-            return;
+            return true;
         }
         tab.state = TabState::Running;
         self.outbox.push(Command::Execute {
@@ -657,5 +676,6 @@ impl Presenter {
             connection,
             text: tab.executed.clone(),
         });
+        true
     }
 }
