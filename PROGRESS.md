@@ -12,6 +12,13 @@
 - [x] M7b. (smoke-tested against a protocol-faithful fake Ollama server) LLM inline suggestions
 - [x] M8. Hardening (export, error hints, redacting logs, TLS options, SQLite extensibility proof, release workflow and README; SSH tunnelling removed from scope by decision; macOS/Windows builds untested)
 
+## Part 2
+- [x] N1. Servers and databases (egui; the other front ends do not exist yet). Every database of a server is listed, connecting needs no database name, each tab has its own database with a session per (connection, database), "Set as default", tabs saved per connection and restored. Protocol version 2.
+  - Verified locally (Linux, Podman): unit, presenter and backend bridge tests; the driver contract and a restricted-user test against PostgreSQL 18 and 16, MySQL 8.4 and 9, MariaDB 11, ClickHouse latest and 25.8; clippy with all features and the wasm check.
+  - Smoke-tested in a real window under Xvfb: PostgreSQL (connect without a database, expand, switch, run, set default, reconnect with restored tabs, confirmation before dropping a staged deletion, "All databases", instances dialog), MariaDB (`USE`), ClickHouse (switch and run), SQLite (unchanged single database).
+  - NOT verified: the browser build and a remote backend with the new screens (compiled and protocol-tested only), macOS and Windows. "Close" a database, "New query here" and a failed switch are covered by presenter tests, not by the window smoke test.
+  - Known limits: tab changes made in the last 2 seconds before quitting the app can be lost; `USE` is recognised as the first word of a statement (not inside MySQL `/*! */` comments); the visibility choice applies to user databases, while system and inaccessible ones follow the "All databases" toggle.
+
 ## Design refresh (from the Figma mock-up)
 - [x] D1. Rename to Fathom; SSH tunnelling removed from scope; themes (light/dark/system, persisted), header with breadcrumb and layout toggles, restyled explorer/tabs/editor/results/status bar. Verified by running the real app under Xvfb in both themes.
 - [x] D2. Command palette (Ctrl+K), Database instances dialog (per-instance explorer visibility, saved in settings; nothing hidden until chosen), Add instance form with Connection and TLS tabs and "Connect & choose databases".
