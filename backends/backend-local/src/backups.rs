@@ -265,8 +265,8 @@ pub(super) fn start_backup(sh: &Arc<Shared>, job: JobId, request: BackupRequest)
                 tracing::warn!(job = job.0, elapsed_ms, "backup failed");
             }
         }
-        sh.emit(Event::BackupFinished { job, outcome });
-        sh.jobs.done(job);
+        sh.jobs
+            .finish(job, || sh.emit(Event::BackupFinished { job, outcome }));
     });
 }
 
@@ -325,13 +325,14 @@ pub(super) fn start_restore(sh: &Arc<Shared>, job: JobId, request: RestoreReques
         );
         let closed = hooks.closed.into_inner();
         reopen(&sh, connection, &database, closed).await;
-        sh.emit(Event::RestoreFinished {
-            job,
-            connection,
-            database,
-            outcome,
+        sh.jobs.finish(job, || {
+            sh.emit(Event::RestoreFinished {
+                job,
+                connection,
+                database,
+                outcome,
+            });
         });
-        sh.jobs.done(job);
     });
 }
 

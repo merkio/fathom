@@ -104,8 +104,11 @@ impl Jobs {
         Ok(Some(cancel))
     }
 
-    pub(super) fn done(&self, id: JobId) {
+    /// Ends a job: it leaves the registry before its end is reported, so that whoever hears of
+    /// it can use the id again; those waiting for all jobs are woken after the report.
+    pub(super) fn finish(&self, id: JobId, report: impl FnOnce()) {
         self.lock().remove(&id);
+        report();
         self.ended.notify_waiters();
     }
 
@@ -191,9 +194,8 @@ pub(super) fn start(sh: &Arc<Shared>, job: JobId, request: Request) {
                 tracing::warn!(job = job.0, elapsed_ms, error = %redact(message), "export failed");
             }
         }
-        // The event first: whoever sees no job left has all of them.
-        sh.emit(Event::ExportFinished { job, outcome });
-        sh.jobs.done(job);
+        sh.jobs
+            .finish(job, || sh.emit(Event::ExportFinished { job, outcome }));
     });
 }
 
