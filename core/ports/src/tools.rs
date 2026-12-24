@@ -37,17 +37,18 @@ impl ToolCommand {
     }
 }
 
-/// The tools the user configured (in `fathom.toml` only: a tool is a program that runs).
-/// Anything not configured is looked up on `PATH` under its own name.
+/// The tools the user configured (in `fathom.toml` only: a tool is a program that runs),
+/// by their key under `[backup.tools]`. Anything not configured is looked up on `PATH`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Tools(pub BTreeMap<String, ToolCommand>);
 
 impl Tools {
-    pub fn command(&self, name: &str) -> ToolCommand {
+    /// What runs for `key`: the configured command, else `program` from `PATH`.
+    pub fn command(&self, key: &str, program: &str) -> ToolCommand {
         self.0
-            .get(name)
+            .get(key)
             .cloned()
-            .unwrap_or_else(|| ToolCommand::new(name))
+            .unwrap_or_else(|| ToolCommand::new(program))
     }
 
     pub fn is_configured(&self, name: &str) -> bool {

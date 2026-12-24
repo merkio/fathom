@@ -58,7 +58,7 @@ fn file_option(
     }
 }
 
-fn options(
+pub(crate) fn options(
     profile: &ConnectionProfile,
     secret: Option<&SecretString>,
 ) -> Result<MySqlConnectOptions, DbError> {

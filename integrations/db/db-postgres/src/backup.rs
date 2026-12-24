@@ -191,7 +191,7 @@ impl PostgresBackup {
 
     /// The tool, checked to be there and no older than the server.
     async fn tool(&self, name: &str, server: &Server) -> Result<(ToolInvocation, String), BackupError> {
-        let command = self.tools.command(name);
+        let command = self.tools.command(name, name);
         let answer = self
             .runner
             .output(ToolInvocation::new(command.clone(), vec!["--version".into()]))
