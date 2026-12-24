@@ -1,5 +1,6 @@
 //! Domain entities and value objects. No I/O, no async runtime, no framework dependencies.
 
+pub mod backup;
 pub mod changes;
 pub mod connection;
 pub mod dialect;
@@ -9,6 +10,7 @@ pub mod query;
 pub mod saved_query;
 pub mod schema;
 
+pub use backup::{BackupCapabilities, BackupContent, DumpFormat, Manifest, TableName};
 pub use changes::{ApplyOutcome, RowChange, TableChanges};
 pub use connection::{ConnectionId, ConnectionProfile, DriverKind, SecretRef};
 pub use dialect::{DatabaseModel, Dialect, LimitStyle};

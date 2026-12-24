@@ -243,12 +243,14 @@ dependencies = [
  "async-trait",
  "bytes",
  "domain",
+ "flate2",
  "futures",
  "insta",
  "ports",
  "secrecy",
  "serde",
  "serde_json",
+ "sha2",
  "sql-tools",
  "sqlparser",
  "test-support",
@@ -6960,6 +6962,17 @@ dependencies = [
  "bytes",
  "prost",
  "tonic",
+]
+
+[[package]]
+name = "tool-process"
+version = "0.2.0"
+dependencies = [
+ "async-trait",
+ "ports",
+ "rustix 1.1.6",
+ "secrecy",
+ "tokio",
 ]
 
 [[package]]
