@@ -18,3 +18,7 @@ as the feature. "-" means not built yet.
 | Export whole tables from the explorer | yes | - | - |
 | Export jobs: progress, cancel, running in the background | yes | - | - |
 | Save, browse, open and delete `.sql` scripts on storage | yes | - | - |
+| Back up databases (full, schema, data; chosen tables; format) | yes | - | - |
+| Restore a backup (new or existing database, review, typed confirmation, owners) | yes | - | - |
+| Backups on a storage: list and delete | yes | - | - |
+| Backup history | yes | - | - |
