@@ -201,3 +201,66 @@ Each milestone: **Goal / Tasks / Done when**. Keep PRs small.
 - Start each session with: *"Implement milestone M3 from PLAN.md. Follow CLAUDE.md. Show me the plan before editing."*
 - Use plan mode for M0, M1 and M6, because they set patterns the rest reuse.
 - Ask Claude Code to tick the milestone in a `PROGRESS.md` when done.
+
+---
+
+# Part 2: Multi-database, backup and three front ends
+
+Agreed with the project owner in December 2026. Where it differs from Part 1, Part 2 wins.
+
+## 8. Decisions
+
+| Area | Decision |
+|---|---|
+| Front ends | Three, with the same features: `ui-gpui` (desktop, `gpui-kit`), `ui-egui` (desktop, the fallback), and a Vue web UI. `ui-gpui` becomes the default download when it has every feature. The egui *browser* build is removed once Vue replaces it |
+| Web stack | Vue 3, TypeScript, Vite, Pinia, pnpm, PrimeVue, CodeMirror 6. It speaks the `protocol` JSON messages directly, with types generated from Rust, and runs `sql-tools` as WebAssembly for completion |
+| Connections | A connection is a *server*. The database is optional, chosen per tab, and can be saved as the connection's default. System and inaccessible databases are hidden behind a toggle |
+| Several servers | Side by side. No cross-server queries or data copying |
+| Backups | Manual. `pg_dump`/`pg_restore`, `mysqldump`/`mariadb-dump`; SQLite's own backup; ClickHouse definitions plus data over HTTP. One backup per database, with a manifest written last. Full, schema-only or data-only; optionally chosen tables |
+| Restore | Into a new or empty database by default. Overwriting needs typed confirmation; read-only connections refuse it |
+| Encryption | Fathom does not encrypt backups and says so. S3 server-side encryption is supported |
+| Storage | One streaming storage port: write, read, list, delete. S3, local folders, OS-mounted NFS/SMB. Files are never overwritten; only an explicit user action deletes |
+| Exports | Streamed, no row cap by default, whole tables from the explorer. `.sql` scripts can be saved to and opened from storage |
+| Web limits | Enforced by the server: S3 from the UI, NFS/SMB only when declared in `fathom.toml`; no local folders, no browser downloads, no SQLite connections |
+| Server users | One user, one token |
+| Server secrets | Connections can be declared in `fathom.toml` with passwords from environment variables or files. Passwords typed in the web UI are kept in memory, and the UI says so |
+| Dump tool secrets | Passed by environment or a private temporary file. Never on a command line, never logged |
+| Local data | Additions only, upgraded in place, tested against older files |
+
+Out of scope: schedules, automatic clean-up, user accounts, cross-server copy, an encrypted password file.
+
+## 9. Milestones
+
+One branch per milestone (large ones are split), merged when CI is green. New features appear in
+egui first, because it already works.
+
+### N1. Servers and databases
+- List the databases of a server, including empty ones; connect without naming one; a session per (connection, database) opened on demand; a database selector per tab; "Set as default"; tabs come back on reconnect.
+- **Done when:** it works in egui on every engine, and integration tests cover a restricted user.
+
+### N2. Streaming storage and exports
+- Replace `ExportDestination` with a streaming storage port; stream rows out of `DbSession`; multipart S3 uploads; export whole tables; progress and cancel; `.sql` scripts on storage.
+- **Done when:** an export larger than the memory it may use reaches S3 and a folder.
+
+### N3. Backup and restore
+- Backup port, one implementation per engine, manifest, history, progress, cancel, restore; egui screens.
+- **Done when:** backup, restore, compare passes on every engine and supported version.
+
+### N4. IDE-like completion
+- Fuzzy matching, CTEs, nested scopes, keywords before the schema loads, cross-database names, `*` expansion, aliases, `INSERT` columns, signatures, snippets; then unknown-name diagnostics. Offline and synchronous.
+- **Done when:** the table-driven cases pass on all dialects.
+
+### N5. Vue web UI
+- Generated types, `sql-tools` as WebAssembly, the full UI, the web limits above, declared connections, the container image.
+- **Done when:** the Playwright suite passes in CI against real containers, and the egui browser build is gone.
+
+### N6. GPUI desktop
+- `ui-gpui` and its shell, drawing the same `client-core` presenter.
+- **Done when:** it has every feature and its headless tests pass.
+
+### N7. Parity and release
+- `docs/PARITY.md` complete for all three front ends; headless egui tests; documentation; both desktop apps in releases.
+
+## 10. Tests
+- Integration: testcontainers per engine and version, including restricted users, backup round trips and S3 streaming. moto for quick S3 tests, SeaweedFS for realistic ones. NFS/SMB are tested as folders. Dump tools run inside the database containers.
+- End to end: Playwright in Chromium against the real server is required. GPUI and egui have headless UI tests; a GPUI smoke test in a real window is informational at first.

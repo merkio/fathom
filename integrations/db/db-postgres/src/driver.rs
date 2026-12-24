@@ -88,11 +88,49 @@ fn options(
     Ok(opts.disable_statement_logging())
 }
 
+/// Databases to try when the profile names none and the one named after the user (the server's
+/// own default) cannot be used.
+const FALLBACK_DATABASES: [&str; 2] = ["postgres", "template1"];
+/// SQLSTATE of "database does not exist" and "permission denied for database".
+const NO_SUCH_DATABASE: &str = "3D000";
+const NO_PRIVILEGE: &str = "42501";
+
+async fn try_open(opts: &PgConnectOptions) -> Result<Result<PgConnection, sqlx::Error>, DbError> {
+    tokio::time::timeout(CONNECT_TIMEOUT, opts.connect())
+        .await
+        .map_err(|_| DbError::Connection("connection timed out".into()))
+}
+
 async fn open(opts: &PgConnectOptions) -> Result<PgConnection, DbError> {
-    match tokio::time::timeout(CONNECT_TIMEOUT, opts.connect()).await {
-        Ok(result) => result.map_err(map_connect_error),
-        Err(_) => Err(DbError::Connection("connection timed out".into())),
+    try_open(opts).await?.map_err(map_connect_error)
+}
+
+/// The database cannot be used, but the server accepted the user.
+fn wrong_database(e: &sqlx::Error) -> bool {
+    e.as_database_error()
+        .and_then(|d| d.code())
+        .is_some_and(|c| c == NO_SUCH_DATABASE || c == NO_PRIVILEGE)
+}
+
+/// Opens the first connection of a session and returns the options that worked, so the control
+/// connection goes to the same database.
+async fn open_first(
+    opts: PgConnectOptions,
+    named: bool,
+) -> Result<(PgConnection, PgConnectOptions), DbError> {
+    let first = match try_open(&opts).await? {
+        Ok(conn) => return Ok((conn, opts)),
+        Err(e) => e,
+    };
+    if !named && wrong_database(&first) {
+        for database in FALLBACK_DATABASES {
+            let opts = opts.clone().database(database);
+            if let Ok(conn) = try_open(&opts).await? {
+                return Ok((conn, opts));
+            }
+        }
     }
+    Err(map_connect_error(first))
 }
 
 #[async_trait]
@@ -111,7 +149,7 @@ impl DatabaseDriver for PostgresDriver {
         secret: Option<SecretString>,
     ) -> Result<Box<dyn DbSession>, DbError> {
         let opts = options(profile, secret.as_ref())?;
-        let conn = open(&opts).await?;
+        let (conn, opts) = open_first(opts, profile.database.is_some()).await?;
         // A second connection lets `cancel` reach the server while a statement is running.
         let control = open(&opts).await?;
         Ok(Box::new(PostgresSession::new(conn, control).await?))

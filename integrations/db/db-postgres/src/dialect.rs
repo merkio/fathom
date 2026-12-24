@@ -1,10 +1,11 @@
-use domain::{Dialect, LimitStyle};
+use domain::{DatabaseModel, Dialect, LimitStyle};
 
 pub(crate) const POSTGRES_DIALECT: Dialect = Dialect {
     name: "postgres",
     identifier_quote: '"',
     quote_mixed_case: true,
     limit_style: LimitStyle::Limit,
+    databases: DatabaseModel::Isolated,
     keywords: &[
         "SELECT",
         "FROM",

@@ -157,30 +157,57 @@ async fn handle(sh: Arc<Shared>, command: Command) {
             sh.emit(Event::TestFinished(result));
         }
         Command::Connect(connection) => {
-            let result = match uc.open_session.execute_with_profile(connection).await {
-                Ok((profile, session)) => {
-                    let id = SessionId(sh.next_session.fetch_add(1, Ordering::Relaxed));
-                    let open = Arc::new(OpenSession {
-                        session,
-                        dialect: uc.dialect_for(&profile.driver_kind),
-                        read_only: profile.read_only(),
-                        inline_override: profile.inline_ai(),
-                        schema: std::sync::Mutex::new(None),
-                    });
-                    sh.sessions.lock().await.insert(id, open);
-                    Ok(id)
-                }
-                Err(e) => Err(text(e)),
-            };
-            match &result {
-                Ok(session) => {
-                    tracing::info!(connection = %connection.0, session = session.0, "connected")
-                }
-                Err(message) => {
-                    tracing::warn!(connection = %connection.0, error = %redact(message), "connect failed")
-                }
-            }
+            let result = open_session(&sh, connection, None).await;
             sh.emit(Event::Connected { connection, result });
+        }
+        Command::OpenDatabase {
+            connection,
+            database,
+        } => {
+            let result = open_session(&sh, connection, Some(database.clone())).await;
+            sh.emit(Event::DatabaseOpened {
+                connection,
+                database,
+                result,
+            });
+        }
+        Command::LoadDatabases(id) => {
+            let result = match sh.session(id).await {
+                Ok(open) => open
+                    .session
+                    .list_databases()
+                    .await
+                    .map_err(|e| text(UseCaseError::Db(e))),
+                Err(e) => Err(e),
+            };
+            sh.emit(Event::Databases {
+                session: id,
+                result,
+            });
+        }
+        Command::SetDefaultDatabase {
+            connection,
+            database,
+        } => {
+            let result = uc
+                .set_default_database
+                .execute(connection, database)
+                .await
+                .map_err(text);
+            sh.emit(Event::DefaultDatabaseSaved(result));
+        }
+        Command::LoadTabs(connection) => {
+            let result = uc
+                .tabs
+                .load(connection)
+                .await
+                .map_err(|e| text(UseCaseError::Storage(e)));
+            sh.emit(Event::Tabs { connection, result });
+        }
+        Command::SaveTabs { connection, tabs } => {
+            if let Err(e) = uc.tabs.save(connection, &tabs).await {
+                sh.emit(Event::Notice(Err(format!("Could not save the tabs: {e}"))));
+            }
         }
         Command::Disconnect(id) => {
             let removed = sh.sessions.lock().await.remove(&id);
@@ -497,6 +524,35 @@ async fn handle(sh: Arc<Shared>, command: Command) {
         Command::ListModels(provider) => {
             let result = uc.list_models.execute(&provider).await.map_err(text);
             sh.emit(Event::Models { provider, result });
+        }
+    }
+}
+
+/// Opens a session of a connection, in its default database or the named one.
+async fn open_session(
+    sh: &Arc<Shared>,
+    connection: domain::ConnectionId,
+    database: Option<String>,
+) -> Result<SessionId, String> {
+    let uc = &sh.use_cases;
+    match uc.open_session.execute_in(connection, database).await {
+        Ok((profile, session)) => {
+            let id = SessionId(sh.next_session.fetch_add(1, Ordering::Relaxed));
+            let open = Arc::new(OpenSession {
+                session,
+                dialect: uc.dialect_for(&profile.driver_kind),
+                read_only: profile.read_only(),
+                inline_override: profile.inline_ai(),
+                schema: std::sync::Mutex::new(None),
+            });
+            sh.sessions.lock().await.insert(id, open);
+            tracing::info!(connection = %connection.0, session = id.0, "connected");
+            Ok(id)
+        }
+        Err(e) => {
+            let message = text(e);
+            tracing::warn!(connection = %connection.0, error = %redact(&message), "connect failed");
+            Err(message)
         }
     }
 }

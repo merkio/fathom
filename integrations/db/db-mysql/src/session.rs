@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use domain::{
-    ApplyOutcome, DataType, QueryLanguage, QueryRequest, QueryResult, ResultColumn, SchemaTree,
+    ApplyOutcome, DataType, DatabaseList, QueryLanguage, QueryRequest, QueryResult, ResultColumn, SchemaTree,
     TableChanges, Value,
 };
 use futures::StreamExt;
@@ -123,6 +123,11 @@ impl MySqlSession {
 
 #[async_trait]
 impl DbSession for MySqlSession {
+    async fn list_databases(&self) -> Result<DatabaseList, DbError> {
+        let mut conn = self.conn.lock().await;
+        introspect::databases(&mut conn).await
+    }
+
     async fn introspect(&self, scope: IntrospectScope) -> Result<SchemaTree, DbError> {
         let mut conn = self.conn.lock().await;
         introspect::load(&mut conn, &scope).await

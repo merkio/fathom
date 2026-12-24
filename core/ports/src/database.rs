@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use domain::{
-    ApplyOutcome, ConnectionProfile, Dialect, DriverKind, QueryRequest, QueryResult, SchemaTree,
+    ApplyOutcome, ConnectionProfile, DatabaseList, Dialect, DriverKind, QueryRequest, QueryResult, SchemaTree,
     TableChanges,
 };
 use secrecy::SecretString;
@@ -31,7 +31,8 @@ pub enum DbError {
 /// What part of the schema to load.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IntrospectScope {
-    /// Everything the user can see.
+    /// Everything the session can see, without the server's own (system) databases unless the
+    /// session is connected to one.
     All,
     /// A single schema by name.
     Schema(String),
@@ -52,6 +53,8 @@ pub trait DatabaseDriver: Send + Sync {
 /// An open connection to a database.
 #[async_trait]
 pub trait DbSession: Send + Sync {
+    /// The databases of the server, empty ones included, and the session's own database.
+    async fn list_databases(&self) -> Result<DatabaseList, DbError>;
     async fn introspect(&self, scope: IntrospectScope) -> Result<SchemaTree, DbError>;
     async fn execute(&self, req: QueryRequest) -> Result<QueryResult, DbError>;
     /// Cancels the statement currently running on this session, if any.

@@ -11,6 +11,18 @@ pub enum LimitStyle {
     Top,
 }
 
+/// How a server's databases relate to one session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum DatabaseModel {
+    /// There is exactly one database and nothing to choose (a SQLite file).
+    #[default]
+    Single,
+    /// A session sees only the database it is connected to (PostgreSQL).
+    Isolated,
+    /// A session sees every database, each as a schema (MySQL, ClickHouse).
+    Shared,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Dialect {
     pub name: &'static str,
@@ -19,6 +31,7 @@ pub struct Dialect {
     /// folds unquoted names to lowercase; MySQL does not).
     pub quote_mixed_case: bool,
     pub limit_style: LimitStyle,
+    pub databases: DatabaseModel,
     pub keywords: &'static [&'static str],
     pub functions: &'static [&'static str],
 }
@@ -37,6 +50,7 @@ impl Dialect {
         identifier_quote: '"',
         quote_mixed_case: true,
         limit_style: LimitStyle::FetchFirst,
+        databases: DatabaseModel::Single,
         keywords: &[
             "SELECT", "FROM", "WHERE", "JOIN", "ON", "GROUP", "ORDER", "BY",
         ],

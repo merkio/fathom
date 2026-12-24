@@ -1,4 +1,4 @@
-use domain::{Dialect, LimitStyle};
+use domain::{DatabaseModel, Dialect, LimitStyle};
 
 pub(crate) const MYSQL_DIALECT: Dialect = Dialect {
     name: "mysql",
@@ -6,6 +6,7 @@ pub(crate) const MYSQL_DIALECT: Dialect = Dialect {
     // Unquoted identifiers keep their case, so mixed case needs no quoting.
     quote_mixed_case: false,
     limit_style: LimitStyle::Limit,
+    databases: DatabaseModel::Shared,
     keywords: &[
         "SELECT",
         "FROM",

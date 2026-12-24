@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use async_trait::async_trait;
 use domain::{
-    ApplyOutcome, DataType, QueryLanguage, QueryRequest, QueryResult, ResultColumn, SchemaTree,
+    ApplyOutcome, DataType, DatabaseInfo, DatabaseList, QueryLanguage, QueryRequest, QueryResult, ResultColumn, SchemaTree,
     TableChanges, Value,
 };
 use ports::{DbError, DbSession, IntrospectScope};
@@ -90,6 +90,18 @@ fn run(conn: &Connection, text: &str, limit: Option<usize>) -> Result<QueryResul
 
 #[async_trait]
 impl DbSession for SqliteSession {
+    async fn list_databases(&self) -> Result<DatabaseList, DbError> {
+        // The file is the database; SQLite calls it `main`.
+        Ok(DatabaseList {
+            current: Some("main".into()),
+            databases: vec![DatabaseInfo {
+                name: "main".into(),
+                accessible: true,
+                system: false,
+            }],
+        })
+    }
+
     async fn introspect(&self, scope: IntrospectScope) -> Result<SchemaTree, DbError> {
         let conn = Arc::clone(&self.conn);
         tokio::task::spawn_blocking(move || introspect::load(&lock(&conn), &scope))

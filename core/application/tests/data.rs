@@ -68,6 +68,10 @@ struct FailingSession;
 
 #[async_trait::async_trait]
 impl DbSession for FailingSession {
+        async fn list_databases(&self) -> Result<domain::DatabaseList, DbError> {
+            Ok(domain::DatabaseList::default())
+        }
+
     async fn introspect(&self, _: IntrospectScope) -> Result<SchemaTree, DbError> {
         Err(DbError::Query("nope".into()))
     }
@@ -98,6 +102,10 @@ struct LimitProbe(std::sync::Mutex<Vec<(Option<u32>, Option<Duration>)>>);
 
 #[async_trait::async_trait]
 impl DbSession for LimitProbe {
+        async fn list_databases(&self) -> Result<domain::DatabaseList, DbError> {
+            Ok(domain::DatabaseList::default())
+        }
+
     async fn introspect(&self, _: IntrospectScope) -> Result<SchemaTree, DbError> {
         Ok(SchemaTree::default())
     }

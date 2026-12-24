@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use domain::{Catalog, Column, DataType, ForeignKey, Index, Schema, SchemaTree, Table, TableKind};
+use domain::{Catalog, Column, DataType, DatabaseInfo, DatabaseList, ForeignKey, Index, Schema, SchemaTree, Table, TableKind};
 use ports::{DbError, IntrospectScope};
 use sqlx::mysql::MySqlConnection;
 use sqlx::{AssertSqlSafe, Row};
@@ -17,9 +17,34 @@ const SYSTEM_SCHEMAS: &str = "('mysql', 'information_schema', 'performance_schem
 
 type Key = (String, String); // (schema, table)
 
-/// Restricts a query to user schemas, optionally to one (`?` bound twice by the caller).
+/// Restricts a query to user schemas plus the session's own database, or to one named schema
+/// (`?` bound twice by the caller).
 fn schema_filter(column: &str) -> String {
-    format!("{column} NOT IN {SYSTEM_SCHEMAS} AND (? IS NULL OR {column} = ?)")
+    format!(
+        "((? IS NULL AND ({column} NOT IN {SYSTEM_SCHEMAS} OR {column} = DATABASE())) \
+         OR {column} = ?)"
+    )
+}
+
+/// The databases the user has any right on (the server hides the others). Empty ones included.
+pub(crate) async fn databases(conn: &mut MySqlConnection) -> Result<DatabaseList, DbError> {
+    let rows = sqlx::query(AssertSqlSafe(format!(
+        "SELECT CAST(SCHEMA_NAME AS CHAR), SCHEMA_NAME IN {SYSTEM_SCHEMAS}, CAST(DATABASE() AS CHAR)
+         FROM information_schema.SCHEMATA ORDER BY 1"
+    )))
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(map_error)?;
+    let mut list = DatabaseList::default();
+    for r in rows {
+        list.current = opt(&r, 2)?;
+        list.databases.push(DatabaseInfo {
+            name: s(&r, 0)?,
+            accessible: true,
+            system: r.try_get::<i64, _>(1).map_err(map_error)? != 0,
+        });
+    }
+    Ok(list)
 }
 
 fn s(r: &sqlx::mysql::MySqlRow, i: usize) -> Result<String, DbError> {

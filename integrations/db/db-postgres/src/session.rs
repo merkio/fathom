@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use domain::{ApplyOutcome, DataType, QueryLanguage, TableChanges, Value};
+use domain::{ApplyOutcome, DataType, DatabaseList, QueryLanguage, TableChanges, Value};
 use domain::{QueryRequest, QueryResult, ResultColumn, SchemaTree};
 use futures::StreamExt;
 use ports::{DbError, DbSession, IntrospectScope};
@@ -113,6 +113,11 @@ impl PostgresSession {
 
 #[async_trait]
 impl DbSession for PostgresSession {
+    async fn list_databases(&self) -> Result<DatabaseList, DbError> {
+        let mut conn = self.conn.lock().await;
+        introspect::databases(&mut conn).await
+    }
+
     async fn introspect(&self, scope: IntrospectScope) -> Result<SchemaTree, DbError> {
         let mut conn = self.conn.lock().await;
         introspect::load(&mut conn, &scope).await

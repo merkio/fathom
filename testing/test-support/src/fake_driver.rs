@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use domain::{ConnectionProfile, Dialect, DriverKind, QueryRequest, QueryResult, SchemaTree};
+use domain::{ConnectionProfile, DatabaseList, DatabaseModel, Dialect, DriverKind, QueryRequest, QueryResult, SchemaTree};
 use ports::{DatabaseDriver, DbError, DbSession, IntrospectScope};
 use secrecy::SecretString;
 
@@ -12,6 +12,8 @@ use crate::lock;
 pub struct FakeDriver {
     kind: DriverKind,
     schema: SchemaTree,
+    databases: DatabaseList,
+    connected_to: Arc<Mutex<Vec<Option<String>>>>,
     result: QueryResult,
     connect_error: Option<DbError>,
     executed: Arc<Mutex<Vec<String>>>,
@@ -23,6 +25,8 @@ impl FakeDriver {
         Self {
             kind: DriverKind::new(kind),
             schema: SchemaTree::default(),
+            databases: DatabaseList::default(),
+            connected_to: Arc::default(),
             result: QueryResult::empty(),
             connect_error: None,
             executed: Arc::default(),
@@ -33,6 +37,16 @@ impl FakeDriver {
     pub fn with_schema(mut self, schema: SchemaTree) -> Self {
         self.schema = schema;
         self
+    }
+
+    pub fn with_databases(mut self, databases: DatabaseList) -> Self {
+        self.databases = databases;
+        self
+    }
+
+    /// The database each `connect` call asked for, in order.
+    pub fn connected_to(&self) -> Vec<Option<String>> {
+        lock(&self.connected_to).clone()
     }
 
     pub fn with_result(mut self, result: QueryResult) -> Self {
@@ -66,20 +80,35 @@ impl DatabaseDriver for FakeDriver {
     }
 
     fn dialect(&self) -> Dialect {
-        Dialect::ANSI
+        Dialect {
+            databases: if self.databases.databases.is_empty() {
+                DatabaseModel::Single
+            } else {
+                DatabaseModel::Isolated
+            },
+            ..Dialect::ANSI
+        }
     }
 
     async fn connect(
         &self,
-        _profile: &ConnectionProfile,
+        profile: &ConnectionProfile,
         secret: Option<SecretString>,
     ) -> Result<Box<dyn DbSession>, DbError> {
+        lock(&self.connected_to).push(profile.database.clone());
         lock(&self.secrets_seen).push(secret.map(|_| String::new()));
         if let Some(e) = &self.connect_error {
             return Err(e.clone());
         }
         Ok(Box::new(FakeSession {
             schema: self.schema.clone(),
+            databases: DatabaseList {
+                current: profile
+                    .database
+                    .clone()
+                    .or_else(|| self.databases.current.clone()),
+                databases: self.databases.databases.clone(),
+            },
             result: self.result.clone(),
             executed: Arc::clone(&self.executed),
             cancelled: Arc::default(),
@@ -89,6 +118,7 @@ impl DatabaseDriver for FakeDriver {
 
 pub struct FakeSession {
     schema: SchemaTree,
+    databases: DatabaseList,
     result: QueryResult,
     executed: Arc<Mutex<Vec<String>>>,
     cancelled: Arc<Mutex<u32>>,
@@ -102,6 +132,10 @@ impl FakeSession {
 
 #[async_trait]
 impl DbSession for FakeSession {
+    async fn list_databases(&self) -> Result<DatabaseList, DbError> {
+        Ok(self.databases.clone())
+    }
+
     async fn introspect(&self, _scope: IntrospectScope) -> Result<SchemaTree, DbError> {
         Ok(self.schema.clone())
     }

@@ -180,6 +180,10 @@ mod apply_tests {
 
     #[async_trait]
     impl DbSession for Recorder {
+        async fn list_databases(&self) -> Result<domain::DatabaseList, DbError> {
+            Ok(domain::DatabaseList::default())
+        }
+
         async fn introspect(&self, _: IntrospectScope) -> Result<SchemaTree, DbError> {
             Ok(SchemaTree::default())
         }
@@ -206,6 +210,10 @@ mod apply_tests {
 
     #[async_trait]
     impl DbSession for Plain {
+        async fn list_databases(&self) -> Result<domain::DatabaseList, DbError> {
+            Ok(domain::DatabaseList::default())
+        }
+
         async fn introspect(&self, _: IntrospectScope) -> Result<SchemaTree, DbError> {
             Ok(SchemaTree::default())
         }
