@@ -103,6 +103,31 @@ profile = "analytics-prod"         # optional: a profile from ~/.aws/config
 # path = "/mnt/nfs"
 
 # ---------------------------------------------------------------------------------------------
+# Backup tools
+# ---------------------------------------------------------------------------------------------
+# PostgreSQL and MySQL/MariaDB backups run the database's own client tools. Fathom looks them up
+# on PATH (pg_dump, pg_restore, psql, mysqldump, mysql, mariadb-dump, mariadb). SQLite and
+# ClickHouse need none. pg_dump must not be older than the server, and the MySQL/MariaDB tools
+# must be of the server's kind (and not older).
+#
+# Set a tool here when it is not on PATH, or to run it from a container. A tool is a path, or a
+# command as a list; Fathom adds its own arguments after it and never uses a shell. A tool can
+# only be set in this file, never from the app, because it runs a program.
+#
+# The password is passed in an environment variable (PGPASSWORD, MYSQL_PWD), never on the command
+# line, so a container command must hand it on (`-e PGPASSWORD`). `--init` lets a cancelled
+# tool end at once. Certificate files of the connection must be visible inside the container.
+#
+# [backup.tools]
+# pg_dump    = ["podman", "run", "--rm", "-i", "--init", "--network=host", "-e", "PGPASSWORD", "docker.io/library/postgres:18", "pg_dump"]
+# pg_restore = ["podman", "run", "--rm", "-i", "--init", "--network=host", "-e", "PGPASSWORD", "docker.io/library/postgres:18", "pg_restore"]
+# psql       = "/usr/lib/postgresql/18/bin/psql"
+# mysqldump  = ["docker", "run", "--rm", "-i", "--init", "--network=host", "-e", "MYSQL_PWD", "docker.io/library/mysql:8.4", "mysqldump"]
+# mysql      = ["docker", "run", "--rm", "-i", "--init", "--network=host", "-e", "MYSQL_PWD", "docker.io/library/mysql:8.4", "mysql"]
+# mariadb_dump = "/usr/bin/mariadb-dump"
+# mariadb      = "/usr/bin/mariadb"
+
+# ---------------------------------------------------------------------------------------------
 # Keyboard shortcuts
 # ---------------------------------------------------------------------------------------------
 # Every action can get your own key combination. Each line replaces the default of one action;

@@ -11,9 +11,20 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use application::ports::{FileStorageConfig, FileStorageFactory};
+use application::ports::{FileStorageConfig, FileStorageFactory, ToolCommand, Tools};
 use application::registry::DestinationRegistry;
 use secrecy::SecretString;
+
+/// The tools `[backup.tools]` may set.
+const BACKUP_TOOLS: &[&str] = &[
+    "pg_dump",
+    "pg_restore",
+    "psql",
+    "mysqldump",
+    "mysql",
+    "mariadb_dump",
+    "mariadb",
+];
 
 /// Setting names whose values are secrets: kept out of logs and out of the UI.
 const SECRET_KEYS: &[&str] = &[
@@ -35,6 +46,8 @@ pub struct Config {
     pub destinations: Vec<FileStorageConfig>,
     /// The `[keys]` table: action id → key combinations (an empty list unbinds the action).
     pub keys: std::collections::BTreeMap<String, Vec<String>>,
+    /// The `[backup.tools]` table. Only this file can set them: a tool is a program that runs.
+    pub tools: Tools,
     /// Things wrong with individual entries (those entries are skipped).
     pub problems: Vec<String>,
 }
@@ -201,6 +214,9 @@ pub fn parse(
             }
         }
     }
+    if let Some(tools) = root.get("backup").and_then(|b| b.get("tools")) {
+        parse_tools(tools, home, &mut config);
+    }
     if let Some(keys) = root.get("keys") {
         match keys.as_table() {
             Some(table) => {
@@ -221,6 +237,42 @@ pub fn parse(
         }
     }
     Ok(config)
+}
+
+/// Each tool is a path (or a name on `PATH`), or a command as a list of words.
+fn parse_tools(tools: &toml::Value, home: Option<&Path>, config: &mut Config) {
+    let Some(table) = tools.as_table() else {
+        config
+            .problems
+            .push("`backup.tools` must be a table: [backup.tools]".into());
+        return;
+    };
+    for (name, value) in table {
+        if !BACKUP_TOOLS.contains(&name.as_str()) {
+            config.problems.push(format!(
+                "backup.tools.{name} is not a tool Fathom runs (use {})",
+                BACKUP_TOOLS.join(", ")
+            ));
+            continue;
+        }
+        let words = match value {
+            // One word, so a path with spaces stays one.
+            toml::Value::String(s) => Some(vec![expand_home(s, home)]),
+            toml::Value::Array(items) => items
+                .iter()
+                .map(|i| i.as_str().map(str::to_owned))
+                .collect(),
+            _ => None,
+        };
+        match words.and_then(ToolCommand::from_words) {
+            Some(command) => {
+                config.tools.0.insert(name.clone(), command);
+            }
+            None => config.problems.push(format!(
+                "backup.tools.{name} must be a path or a command such as [\"podman\", \"run\", ...]"
+            )),
+        }
+    }
 }
 
 fn parse_key_list(value: &toml::Value) -> Option<Vec<String>> {
@@ -328,6 +380,29 @@ name = "Local exports"
 kind = "local"
 path = "~/fathom-exports"
 "#;
+
+    #[test]
+    fn backup_tools_are_a_path_or_a_command() {
+        let config = parse_with(
+            r#"
+[backup.tools]
+pg_dump = ["podman", "run", "--rm", "-i", "docker.io/library/postgres:18", "pg_dump"]
+psql = "~/pg tools/psql"
+mysql = []
+rm = "/bin/rm"
+"#,
+            &[],
+        );
+        let dump = config.tools.command("pg_dump", "pg_dump");
+        assert_eq!(dump.program, "podman");
+        assert_eq!(dump.args.last().map(String::as_str), Some("pg_dump"));
+        let psql = config.tools.command("psql", "psql");
+        assert_eq!(psql.program, "/home/u/pg tools/psql");
+        assert!(psql.args.is_empty());
+        assert!(!config.tools.is_configured("mysql"));
+        assert!(!config.tools.is_configured("rm"));
+        assert_eq!(config.problems.len(), 2, "{:?}", config.problems);
+    }
 
     #[test]
     fn a_full_file_is_read_with_env_indirection_and_home_expansion() {

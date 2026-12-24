@@ -122,6 +122,8 @@ impl ByteSink for StorageSink<'_> {
             let packed = std::mem::take(gzip.get_mut());
             self.put(&packed).await?;
         }
+        // Also when the compressor still holds everything: the backup is moving.
+        (self.progress)(self.size);
         Ok(())
     }
 }
