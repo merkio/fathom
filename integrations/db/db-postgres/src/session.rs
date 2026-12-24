@@ -1,13 +1,14 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use domain::{ApplyOutcome, DataType, DatabaseList, QueryLanguage, TableChanges, Value};
 use domain::{QueryRequest, QueryResult, ResultColumn, SchemaTree};
 use futures::StreamExt;
-use ports::{DbError, DbSession, IntrospectScope};
+use ports::{Batcher, DbError, DbSession, IntrospectScope, Push, RowSink, StreamOutcome};
 use sql_tools::changes::{self, BuildOptions, ParamStyle};
 use sqlx::postgres::PgConnection;
-use sqlx::{AssertSqlSafe, Column, Either, Executor, Row};
+use sqlx::{AssertSqlSafe, Column, Either, Executor, Row, SqlSafeStr, Statement, TypeInfo};
 use tokio::sync::Mutex;
 
 use crate::errors::map_error;
@@ -23,6 +24,12 @@ pub(crate) struct PostgresSession {
     conn: Mutex<PgConnection>,
     control: Mutex<PgConnection>,
     backend_pid: i32,
+    /// The user asked to cancel; a stream checks it between batches, where the server may have
+    /// nothing left to interrupt.
+    cancel_requested: AtomicBool,
+    /// A stream is setting up or removing its savepoint: a cancel from outside that reached
+    /// the server then would abort the transaction the savepoint is there to protect.
+    guarding: AtomicBool,
 }
 
 impl PostgresSession {
@@ -40,14 +47,20 @@ impl PostgresSession {
             conn: Mutex::new(conn),
             control: Mutex::new(control),
             backend_pid: pid,
+            cancel_requested: AtomicBool::new(false),
+            guarding: AtomicBool::new(false),
         })
     }
 
     async fn cancel_backend(&self) -> Result<(), DbError> {
         let mut control = self.control.lock().await;
+        Self::send_cancel(&mut control, self.backend_pid).await
+    }
+
+    async fn send_cancel(control: &mut PgConnection, backend_pid: i32) -> Result<(), DbError> {
         sqlx::query("SELECT pg_cancel_backend($1)")
-            .bind(self.backend_pid)
-            .execute(&mut *control)
+            .bind(backend_pid)
+            .execute(control)
             .await
             .map_err(map_error)?;
         Ok(())
@@ -64,6 +77,139 @@ impl PostgresSession {
                 Ok(Err(_)) => continue,
             }
         }
+    }
+
+    /// Stops outside cancels from reaching the server, after any already on its way.
+    async fn guard(&self) {
+        self.guarding.store(true, Ordering::SeqCst);
+        drop(self.control.lock().await);
+    }
+
+    /// Inside a transaction the user opened, an error or a cancel would abort it, losing
+    /// uncommitted changes. A stream therefore runs behind a savepoint there. Says whether one
+    /// was set.
+    async fn protect_transaction(&self) -> Result<bool, DbError> {
+        let mut conn = self.conn.lock().await;
+        // In a transaction block the transaction began before this statement did. (`sqlx`
+        // does not know about a `BEGIN` the user ran; the simple protocol keeps the two times
+        // equal outside a block.)
+        let inside: bool = sqlx::raw_sql("SELECT now() <> statement_timestamp()")
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(map_error)?
+            .try_get(0)
+            .map_err(map_error)?;
+        if inside {
+            sqlx::raw_sql("SAVEPOINT fathom_stream")
+                .execute(&mut *conn)
+                .await
+                .map_err(map_error)?;
+        }
+        Ok(inside)
+    }
+
+    async fn end_protection(&self, undo: bool) -> Result<(), DbError> {
+        let sql = if undo {
+            "ROLLBACK TO SAVEPOINT fathom_stream; RELEASE SAVEPOINT fathom_stream"
+        } else {
+            "RELEASE SAVEPOINT fathom_stream"
+        };
+        let mut conn = self.conn.lock().await;
+        sqlx::raw_sql(sql)
+            .execute(&mut *conn)
+            .await
+            .map_err(map_error)?;
+        Ok(())
+    }
+
+    /// Feeds the sink. The flag says the statement was left unfinished, so it still has to be
+    /// stopped on the server.
+    async fn feed(
+        &self,
+        req: &QueryRequest,
+        sink: &mut dyn RowSink,
+    ) -> (Result<StreamOutcome, DbError>, bool) {
+        let mut conn = self.conn.lock().await;
+        // Preparing does not run the statement and tells its columns, also when it has no rows.
+        let statement = match (&mut *conn)
+            .prepare(AssertSqlSafe(req.text.clone()).into_sql_str())
+            .await
+        {
+            Ok(s) => s,
+            Err(e) => return (Err(map_error(e)), false),
+        };
+        let described: Vec<ResultColumn> = statement
+            .columns()
+            .iter()
+            .map(|c| ResultColumn {
+                name: c.name().to_owned(),
+                data_type: DataType::new(c.type_info().name().to_lowercase()),
+            })
+            .collect();
+        let mut announced = false;
+        if described.is_empty() {
+            announced = true;
+            if sink.columns(Vec::new()).await.is_break() {
+                return (Ok(StreamOutcome::default()), false);
+            }
+        }
+
+        let mut stream = (&mut *conn).fetch_many(sqlx::query(AssertSqlSafe(req.text.clone())));
+        let mut batcher = Batcher::new(req.row_limit);
+        let mut outcome = StreamOutcome::default();
+        let cancelled = || self.cancel_requested.load(Ordering::SeqCst);
+        while let Some(step) = stream.next().await {
+            let row = match step {
+                Ok(Either::Left(_)) => continue,
+                Ok(Either::Right(row)) => row,
+                Err(e) => return (Err(map_error(e)), false),
+            };
+            if !announced {
+                announced = true;
+                let columns = row
+                    .columns()
+                    .iter()
+                    .enumerate()
+                    .map(|(i, c)| ResultColumn {
+                        name: c.name().to_owned(),
+                        data_type: DataType::new(type_name(&row, i)),
+                    })
+                    .collect();
+                if sink.columns(columns).await.is_break() {
+                    return (Ok(outcome), true);
+                }
+            }
+            match batcher.push(map_row(&row)) {
+                Push::More => {}
+                Push::Full(rows) => {
+                    outcome.rows += rows.len() as u64;
+                    let flow = sink.rows(rows).await;
+                    if cancelled() {
+                        return (Err(DbError::Cancelled), true);
+                    }
+                    if flow.is_break() {
+                        return (Ok(outcome), true);
+                    }
+                }
+                Push::Over => {
+                    outcome.truncated = true;
+                    break;
+                }
+            }
+        }
+        drop(stream);
+        if !announced && sink.columns(described).await.is_break() {
+            return (Ok(outcome), outcome.truncated);
+        }
+        let rest = batcher.rest();
+        if !rest.is_empty() {
+            outcome.rows += rest.len() as u64;
+            let _ = sink.rows(rest).await;
+        }
+        if cancelled() {
+            return (Err(DbError::Cancelled), outcome.truncated);
+        }
+        (Ok(outcome), outcome.truncated)
     }
 
     async fn run(&self, req: &QueryRequest) -> Result<QueryResult, DbError> {
@@ -141,6 +287,43 @@ impl DbSession for PostgresSession {
         }
     }
 
+    async fn stream(
+        &self,
+        req: QueryRequest,
+        sink: &mut dyn RowSink,
+    ) -> Result<StreamOutcome, DbError> {
+        if req.language != QueryLanguage::Sql {
+            return Err(DbError::Unsupported("PostgreSQL only runs SQL".into()));
+        }
+        self.cancel_requested.store(false, Ordering::SeqCst);
+        self.guard().await;
+        let protected = self.protect_transaction().await;
+        self.guarding.store(false, Ordering::SeqCst);
+        let protected = protected?;
+        let (outcome, unfinished) = if self.cancel_requested.load(Ordering::SeqCst) {
+            (Err(DbError::Cancelled), false)
+        } else {
+            self.feed(&req, sink).await
+        };
+        self.guard().await;
+        if unfinished {
+            // Without this the rest of the result would be read just to be thrown away.
+            let _ = self.cancel_backend().await;
+            self.resync().await;
+        }
+        if protected {
+            let failed = outcome.is_err() || unfinished;
+            if outcome.is_err() && !unfinished {
+                self.resync().await;
+            }
+            let ended = self.end_protection(failed).await;
+            self.guarding.store(false, Ordering::SeqCst);
+            ended?;
+        }
+        self.guarding.store(false, Ordering::SeqCst);
+        outcome
+    }
+
     async fn apply_changes(&self, edits: TableChanges) -> Result<ApplyOutcome, DbError> {
         // Values travel as text parameters and are converted to each column's type in SQL.
         let plans = changes::build(
@@ -184,7 +367,13 @@ impl DbSession for PostgresSession {
     }
 
     async fn cancel(&self) -> Result<(), DbError> {
-        self.cancel_backend().await
+        self.cancel_requested.store(true, Ordering::SeqCst);
+        let mut control = self.control.lock().await;
+        // Looked at with the connection held, so that `guard` waits for us.
+        if self.guarding.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        Self::send_cancel(&mut control, self.backend_pid).await
     }
 
     async fn close(self: Box<Self>) {

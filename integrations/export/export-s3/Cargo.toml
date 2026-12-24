@@ -29,5 +29,7 @@ aws-smithy-http-client = { version = "1", features = ["rustls-ring"] }
 testcontainers-modules = { version = "0.15", default-features = false, optional = true }
 
 [dev-dependencies]
+application = { path = "../../../core/application" }
+cap = { version = "0.1", features = ["stats"] }
 test-support = { path = "../../../testing/test-support" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }

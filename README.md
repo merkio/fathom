@@ -19,7 +19,9 @@ optional LLM assistance. It connects to PostgreSQL, MySQL/MariaDB, ClickHouse an
 - Connection manager with passwords in the OS keychain, TLS options and per-connection read-only mode
 - Schema browser, tabbed SQL editor with syntax highlighting and **offline, schema-aware autocomplete**
   (tables, columns, aliases, foreign-key join conditions, quoting per dialect)
-- Virtualized result grid, cancel for long queries, query history, export to CSV or JSON
+- Virtualized result grid, cancel for long queries, query history
+- **Exports of any size** (CSV, JSON, SQL, Parquet) of a query, ticked rows or whole tables, to a
+  folder, S3 or a mounted share, with progress and cancel; `.sql` scripts on the same storage
 - **AI assistant** (Anthropic, OpenAI and OpenAI-compatible servers, Ollama): natural language to SQL,
   explain, optimize, fix from an error, chat about the schema. Optional inline (ghost text) suggestions
 - Generated SQL is classified (read / write / DDL), shown for review, and **never run automatically**
@@ -60,13 +62,44 @@ the tab marks unsaved changes, and Ctrl+S updates the saved query in place ("Sav
 the palette makes a copy). Names are unique, ignoring case. They are stored in Fathom's local
 SQLite file (the first release with saved queries upgrades that file in place; nothing is lost).
 
-## Exporting results
+## Exporting
 
-**Export...** (or `Ctrl+Shift+E`) saves a result as a new file in one of your *export destinations*:
-a local folder, Amazon S3 or an S3-compatible service, or an SMB/NFS share that your operating
-system has mounted. Formats: CSV, JSON, SQL (`INSERT` statements, never run by Fathom) and
-Parquet. You can export all rows (the query is run again, up to `max_rows`) or only the rows you
-ticked. Existing files are never overwritten.
+**Export...** (or `Ctrl+Shift+E`) writes a result to a new file in one of your *storage
+destinations*: a local folder, Amazon S3 or an S3-compatible service, or an SMB/NFS share that
+your operating system has mounted. Formats: CSV, JSON, SQL (`INSERT` statements, never run by
+Fathom) and Parquet.
+
+- **What:** every row of the query (it is run again, without the grid's row limit), rows you
+  ticked, or whole tables: right-click a table in the explorer (**Export...**), or
+  Ctrl+click several first; each table becomes its own file.
+- **Any size:** rows are streamed from the database to the destination, so memory use does not
+  grow with the export. There is no row cap unless `max_rows` is set in `fathom.toml`; a
+  truncated export says so.
+- **Jobs:** an export has a connection of its own, so your tabs stay usable. Close the dialog and
+  it keeps running; the header shows how many run, with progress and **Cancel**. Four run at
+  once, further ones wait. Closing the connection or quitting cancels them.
+- **Files:** an existing file is never overwritten, and a file appears under its name only when it
+  is complete. A failed or cancelled export leaves nothing.
+- **The same data as the tab.** Exporting a query runs it again. If the tab's session may hold
+  something a new connection would not have (`SET`, `search_path`, a role, `USE`, temporary
+  tables, variables, an open transaction, a change of data, or a call of a function Fathom does
+  not know), the export of a query or a table runs **in the tab's session**: other queries of
+  that session wait until it is done, and the job says so. If that session has changed or was
+  closed since the results were shown, run the query again first. On PostgreSQL an open
+  transaction is protected by a savepoint, so a cancelled or failed export does not abort it.
+- **A statement that writes is never run again** (`DELETE ... RETURNING`, `INSERT ... RETURNING`,
+  data-modifying `WITH`): only the rows on screen can be exported. A statement Fathom cannot
+  parse runs again only if you tick **Execute this statement again**. A `SELECT` that calls a
+  function with side effects counts as a read and does run again.
+- **Parquet** takes column types from the database. If a value does not fit its column (possible
+  in SQLite, where a column may hold anything), the export fails and names the column and row;
+  nothing is converted silently. CSV and JSON take any value.
+
+## SQL scripts on storage
+
+**Save to storage** writes the editor's text as a new `.sql` file to a destination; **Open from
+storage** lists the `.sql` files there (including subfolders) and opens one in a new tab. Opening
+never runs it. Files up to 1 MiB can be opened. Deleting a file asks for confirmation.
 
 Add destinations in the app: **Storage connections** (sidebar link or `Ctrl+K`) → **+ Add**, choose
 Local folder, SMB, NFS or S3, fill in the form, **Test connection**, **Save**. Settings are kept in
@@ -95,14 +128,34 @@ explains why. Without a file, exports go to a "Local exports" folder in your doc
 | Kind | Needs | Notes |
 |---|---|---|
 | `local` | `path` | Created if missing |
-| `s3` | `bucket`, optional `region`, `prefix`, `endpoint`, `profile`, keys | Needs `s3:PutObject` and `s3:GetObject`; an `endpoint` switches to path-style addressing for MinIO, R2 and similar |
+| `s3` | `bucket`, optional `region`, `prefix`, `endpoint`, `profile`, `sse`, `sse_kms_key_id`, keys | See the permissions below; an `endpoint` switches to path-style addressing for MinIO, R2 and similar |
 | `smb`, `nfs` | `path` (the mount point) | Mount the share with your OS first; Fathom refuses to write if it is not mounted |
+
+### S3 permissions and encryption
+
+| Permission | Needed for |
+|---|---|
+| `s3:PutObject`, `s3:GetObject` | Every write and opening a script |
+| `s3:AbortMultipartUpload` | Files over 8 MiB (sent in parts): removing what a failed or cancelled upload left |
+| `s3:ListBucket` | Browsing for scripts. Without it AWS answers "forbidden" instead of "not found"; writes still work, deletes of missing files are not reported |
+| `s3:DeleteObject` | Deleting a script; "Test connection" also removes its probe with it |
+| `kms:GenerateDataKey`, `kms:Decrypt` | Only with `sse = "aws:kms"` |
+
+**Server-side encryption** (`sse`): `AES256` or `aws:kms` (with an optional `sse_kms_key_id`),
+also in the S3 form. Fathom does not encrypt files itself.
+
+Add a bucket **lifecycle rule** that aborts incomplete multipart uploads: Fathom aborts its own,
+but cannot if the process is killed. "Never overwrite" relies on conditional writes
+(`If-None-Match`), which AWS and SeaweedFS apply atomically. An S3-compatible service that ignores
+the condition is still checked before writing, but two writers finishing at the same moment could
+then replace each other. In folders, a killed process can leave a `.fathom-partial-*` file, which
+is never listed and can be deleted.
 
 
 ## Keyboard shortcuts
 
 Every action has a default shortcut and can be given your own in the `[keys]` table of
-`fathom.toml` (the same file as the export destinations; see
+`fathom.toml` (the same file as the storage destinations; see
 [`fathom.example.toml`](fathom.example.toml) for all action names, the default bindings and
 examples):
 
@@ -159,7 +212,8 @@ Environment variables:
 | `FATHOM_OLLAMA_URL` | Ollama address (default `http://localhost:11434`) |
 | `FATHOM_OPENAI_BASE_URL` | Point the OpenAI provider at a compatible server (vLLM, LM Studio, ...) |
 
-Exports are written to your Documents folder (relative file names) and never overwrite existing files.
+Without configured destinations, exports and scripts go to your Documents folder; existing files are
+never overwritten.
 
 ### Connection options
 
@@ -195,13 +249,17 @@ testcontainers (needs Docker or Podman). `FATHOM_TEST_IMAGE_TAG` picks the serve
 cargo test -p db-postgres   --features containers     # FATHOM_TEST_IMAGE_TAG=16 for PostgreSQL 16
 cargo test -p db-mysql      --features containers     # FATHOM_TEST_FLAVOR=mariadb, FATHOM_TEST_IMAGE_TAG=11
 cargo test -p db-clickhouse --features containers
-cargo test -p export-s3     --features containers     # moto S3 emulator
+cargo test -p export-s3     --features containers     # moto S3 emulator and SeaweedFS
 ```
 
 To use a server you already run, set `FATHOM_TEST_PG_HOST`, `FATHOM_TEST_MYSQL_HOST`,
 `FATHOM_TEST_CLICKHOUSE_HOST` or `FATHOM_TEST_S3_ENDPOINT` (with `_PORT`, `_USER`, `_PASSWORD`, `_DB`)
 and use `--features integration` instead. ClickHouse needs 19+: CI runs `latest` and the 25.8 LTS.
 The LLM adapters are tested against wiremock, SQLite in process.
+
+Every storage adapter passes the shared contract in `testing/test-support` (folders in the plain
+`cargo test`). The `memory` tests measure that exports and driver streams need far less memory
+than the data they move.
 
 TLS tests additionally need `FATHOM_TEST_PG_TLS_CA` and `FATHOM_TEST_PG_TLS_OTHER_CA` (paths to a
 CA that signed the server certificate, and to an unrelated CA); without them they skip.
@@ -264,7 +322,7 @@ Every push to any branch and every pull request runs the `CI` workflow; the badg
 | Lint | `cargo clippy --all-targets --all-features -D warnings` (no `unwrap`/`expect` outside tests) |
 | Tests | `cargo test --workspace`, including the architecture test that enforces the layer rules |
 | Coverage | `cargo llvm-cov` over the unit **and** database integration tests; uploaded to Codecov. egui drawing code and `main()` are excluded (not testable without a display) |
-| Integration | One job per integration, started with testcontainers: the shared driver contract against PostgreSQL 18 and 16, MySQL 8.4 and 9, MariaDB 11, ClickHouse latest and 25.8, and S3 (moto). On pull requests only the integrations whose crate changed run (changes to `core/`, `testing/` or the build files run all) |
+| Integration | One job per integration, started with testcontainers: the shared driver contract (and, for PostgreSQL and MySQL/MariaDB, whole exports from a session with state) against PostgreSQL 18 and 16, MySQL 8.4 and 9, MariaDB 11, ClickHouse latest and 25.8, S3 (moto) and S3 (SeaweedFS). On pull requests only the integrations whose crate changed run (changes to `core/`, `testing/` or the build files run all) |
 | Dependencies | `cargo-deny`: security advisories, licences, banned and unknown sources (also weekly) |
 | Build (macOS, Windows) | Informational until proven green |
 

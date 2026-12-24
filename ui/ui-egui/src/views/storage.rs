@@ -36,7 +36,7 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
         .show(ctx, |ui| {
             ui.label(RichText::new("Storage connections").size(20.0).strong());
             ui.label(
-                RichText::new("Reusable destinations for file exports. Separate from your database connections.")
+                RichText::new("Reusable destinations for exports and SQL scripts. Separate from your database connections.")
                     .color(pal.text_muted),
             );
             ui.add_space(8.0);
@@ -255,6 +255,22 @@ fn form_ui(
                             .desired_width(360.0)
                             .hint_text(hint),
                     );
+                } else if !f.choices.is_empty() {
+                    let value = form.settings.entry(f.key.to_owned()).or_default();
+                    let shown = |v: &str| {
+                        if v.is_empty() {
+                            "None".to_owned()
+                        } else {
+                            v.to_owned()
+                        }
+                    };
+                    egui::ComboBox::from_id_salt(f.key)
+                        .selected_text(shown(value))
+                        .show_ui(ui, |ui| {
+                            for c in f.choices {
+                                ui.selectable_value(value, (*c).to_owned(), shown(c));
+                            }
+                        });
                 } else {
                     let value = form.settings.entry(f.key.to_owned()).or_default();
                     ui.add(

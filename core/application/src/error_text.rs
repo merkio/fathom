@@ -119,6 +119,7 @@ pub fn describe(error: &UseCaseError) -> UserError {
             m.contains("Read-only")
                 .then_some("Turn off read-only mode in the connection settings to run this."),
         ),
+        UseCaseError::Cancelled => UserError::new("Cancelled.", None),
         UseCaseError::UnknownDriver(kind) => UserError::new(
             format!("This build has no driver for `{}`.", kind.as_str()),
             Some("Choose another database type in the connection settings."),

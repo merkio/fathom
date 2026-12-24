@@ -6,10 +6,12 @@ pub mod complete;
 pub mod highlight;
 pub mod lexer;
 pub mod scope;
+pub mod session;
 
 pub use complete::{CompletionRequest, Suggestion, SuggestionKind, SuggestionSource, complete};
 pub use highlight::{Span, SyntaxClass, highlight};
 pub use lexer::{KeywordSet, Token, TokenKind, tokenize};
+pub use session::{SessionEffect, session_effect};
 
 use domain::Dialect;
 

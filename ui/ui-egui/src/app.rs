@@ -35,6 +35,13 @@ impl FathomApp {
     }
 }
 
+impl Drop for FathomApp {
+    fn drop(&mut self) {
+        // Running exports are stopped and their unfinished files removed.
+        self.client.close();
+    }
+}
+
 impl eframe::App for FathomApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.client.receive();

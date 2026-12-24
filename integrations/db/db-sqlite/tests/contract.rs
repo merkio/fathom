@@ -59,6 +59,19 @@ async fn sqlite_passes_the_driver_contract() {
             "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 2000000000) \
                           SELECT count(*) FROM c"
                 .into(),
+        many_rows_statement:
+            "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 3500) \
+             SELECT n, 'row ' || n AS label FROM c"
+                .into(),
+        huge_statement:
+            "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 2000000000) \
+             SELECT n FROM c"
+                .into(),
+        // `abs` of the smallest integer overflows.
+        failing_statement:
+            "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 6000) \
+             SELECT CASE WHEN n < 5000 THEN n ELSE abs(-9223372036854775807 - 1) END FROM c"
+                .into(),
         capabilities: Capabilities::default(),
     };
     let sleep: Sleeper = Arc::new(|d: Duration| Box::pin(tokio::time::sleep(d)));

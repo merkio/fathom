@@ -5,7 +5,9 @@ use domain::{
     ConnectionProfile, DatabaseList, DatabaseModel, Dialect, DriverKind, QueryRequest, QueryResult,
     SchemaTree,
 };
-use ports::{DatabaseDriver, DbError, DbSession, IntrospectScope};
+use ports::{
+    Batcher, DatabaseDriver, DbError, DbSession, IntrospectScope, Push, RowSink, StreamOutcome,
+};
 use secrecy::SecretString;
 
 use crate::lock;
@@ -154,6 +156,41 @@ impl DbSession for FakeSession {
             result.truncated = true;
         }
         Ok(result)
+    }
+
+    /// The scripted result, in batches, like a real driver.
+    async fn stream(
+        &self,
+        req: QueryRequest,
+        sink: &mut dyn RowSink,
+    ) -> Result<StreamOutcome, DbError> {
+        lock(&self.executed).push(req.text);
+        let mut outcome = StreamOutcome::default();
+        if sink.columns(self.result.columns.clone()).await.is_break() {
+            return Ok(outcome);
+        }
+        let mut batcher = Batcher::new(req.row_limit);
+        for row in &self.result.rows {
+            match batcher.push(row.clone()) {
+                Push::More => {}
+                Push::Full(rows) => {
+                    outcome.rows += rows.len() as u64;
+                    if sink.rows(rows).await.is_break() {
+                        return Ok(outcome);
+                    }
+                }
+                Push::Over => {
+                    outcome.truncated = true;
+                    break;
+                }
+            }
+        }
+        let rest = batcher.rest();
+        if !rest.is_empty() {
+            outcome.rows += rest.len() as u64;
+            let _ = sink.rows(rest).await;
+        }
+        Ok(outcome)
     }
 
     async fn cancel(&self) -> Result<(), DbError> {

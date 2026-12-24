@@ -25,6 +25,8 @@ enum Act {
     Edit(ConnectionId),
     Delete(ConnectionId),
     OpenTable(SessionId, String, String),
+    PickTable(SessionId, String, String),
+    ExportTable(SessionId, String, String),
 }
 
 pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
@@ -44,7 +46,10 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
                 )
                 .frame(false),
             );
-            if link.on_hover_text("Where exports can be written").clicked() {
+            if link
+                .on_hover_text("Where exports and scripts can be written")
+                .clicked()
+            {
                 p.open_storage_dialog();
             }
         });
@@ -124,6 +129,8 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
         Some(Act::Edit(id)) => p.edit_connection(id),
         Some(Act::Delete(id)) => p.delete_connection(id),
         Some(Act::OpenTable(s, schema, table)) => p.open_table(s, &schema, &table),
+        Some(Act::PickTable(s, schema, table)) => p.toggle_picked_table(s, &schema, &table),
+        Some(Act::ExportTable(s, schema, table)) => p.export_tables(s, &schema, &table),
         None => {}
     }
 }
@@ -480,25 +487,46 @@ fn group(
         })
         .body(|ui| {
             for t in tables {
-                if table_row(ui, p, session, schema, t) {
-                    *act = Some(Act::OpenTable(session, schema.to_owned(), t.name.clone()));
+                let what = || (session, schema.to_owned(), t.name.clone());
+                match table_row(ui, p, session, schema, t) {
+                    Some(TableClick::Open) => {
+                        let (s, schema, table) = what();
+                        *act = Some(Act::OpenTable(s, schema, table));
+                    }
+                    Some(TableClick::Pick) => {
+                        let (s, schema, table) = what();
+                        *act = Some(Act::PickTable(s, schema, table));
+                    }
+                    Some(TableClick::Export) => {
+                        let (s, schema, table) = what();
+                        *act = Some(Act::ExportTable(s, schema, table));
+                    }
+                    None => {}
                 }
             }
         });
 }
 
-/// One table. A click opens `SELECT * ... LIMIT 100` in the editor (without running it); the
-/// tooltip lists the columns.
+enum TableClick {
+    Open,
+    Pick,
+    Export,
+}
+
+/// One table. A click opens `SELECT * ... LIMIT 100` in the editor (without running it), a
+/// Ctrl+click picks it for exporting with others, the context menu exports; the tooltip lists
+/// the columns.
 fn table_row(
     ui: &mut egui::Ui,
     p: &Presenter,
     session: SessionId,
     schema: &str,
     table: &domain::Table,
-) -> bool {
+) -> Option<TableClick> {
     let pal = *theme::palette(ui);
-    let selected =
-        p.explorer_selected.as_ref() == Some(&(session, schema.to_owned(), table.name.clone()));
+    let picked = p.is_picked(session, schema, &table.name);
+    let selected = picked
+        || p.explorer_selected.as_ref() == Some(&(session, schema.to_owned(), table.name.clone()));
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), Sense::click());
     if selected || response.hovered() {
@@ -514,7 +542,7 @@ fn table_row(
     ui.painter().text(
         rect.left_center() + egui::vec2(8.0, 0.0),
         egui::Align2::LEFT_CENTER,
-        "\u{25A6}",
+        if picked { "\u{2714}" } else { "\u{25A6}" },
         egui::FontId::proportional(13.0),
         pal.text_muted,
     );
@@ -525,7 +553,34 @@ fn table_row(
         egui::FontId::proportional(13.0),
         color,
     );
-    let clicked = response.clicked();
+    let mut click = response.clicked().then(|| {
+        if ui.input(|i| i.modifiers.command) {
+            TableClick::Pick
+        } else {
+            TableClick::Open
+        }
+    });
+    response.context_menu(|ui| {
+        let n = p.export_table_count(session, schema, &table.name);
+        let label = if n > 1 {
+            format!("Export {n} tables...")
+        } else {
+            "Export...".to_owned()
+        };
+        if ui.button(label).clicked() {
+            click = Some(TableClick::Export);
+            ui.close();
+        }
+        let pick = if picked {
+            "Remove from the export selection"
+        } else {
+            "Select for export (Ctrl+click)"
+        };
+        if ui.button(pick).clicked() {
+            click = Some(TableClick::Pick);
+            ui.close();
+        }
+    });
     response.on_hover_ui(|ui| {
         ui.label(RichText::new(&table.name).strong());
         for col in &table.columns {
@@ -538,7 +593,7 @@ fn table_row(
             ui.label(format!("{}  {}{pk}{null}", col.name, col.data_type.0));
         }
     });
-    clicked
+    click
 }
 
 #[allow(dead_code)]

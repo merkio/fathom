@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Context;
-use application::ports::{DestinationFactory, SecretStore, SystemClock};
+use application::ports::{FileStorageFactory, SecretStore, SystemClock};
 use application::registry::{DriverRegistry, LlmRegistry};
 use application::usecases::{ExecuteOptions, ExportOptions, Ports, StorageConnections, UseCases};
 #[cfg(any(feature = "llm-anthropic", feature = "llm-openai"))]
@@ -125,7 +125,7 @@ fn export_dir(data_dir: &std::path::Path) -> PathBuf {
 
 /// Export adapters: one line each. Which of them may be used is decided by `enabled` in the
 /// configuration file, not here.
-fn export_factories() -> Vec<Box<dyn DestinationFactory>> {
+fn export_factories() -> Vec<Box<dyn FileStorageFactory>> {
     vec![
         Box::new(export_local::FolderFactory::local()),
         Box::new(export_local::FolderFactory::smb()),
@@ -228,9 +228,7 @@ pub fn build() -> anyhow::Result<Wired> {
         ExecuteOptions::default(),
     )
     .with_export(ExportOptions {
-        max_rows: config
-            .max_export_rows
-            .unwrap_or(application::usecases::DEFAULT_MAX_EXPORT_ROWS),
+        max_rows: config.max_export_rows,
     })
     .with_encoders(export_encoders())
     .with_destinations(storage);

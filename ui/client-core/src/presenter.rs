@@ -29,12 +29,14 @@ mod instances;
 mod palette;
 mod saved;
 mod saved_tabs;
+mod scripts;
 pub use databases::{DatabaseNode, DatabaseState};
-pub use export::{ExportUi, StorageForm, TestState};
+pub use export::{ExportJob, ExportUi, JobState, StorageForm, TableRef, TestState};
 pub use grid::{GridState, NULL_TEXT, ReviewKind, ReviewLine};
 pub use instances::{DatabaseRow, InstanceTab, InstancesState};
 pub use palette::{PaletteAction, PaletteItem, PaletteState};
 pub use saved::SaveDialog;
+pub use scripts::{ScriptMode, ScriptsDialog};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Status {
@@ -140,6 +142,15 @@ pub struct Presenter {
     pub ai: AiState,
     pub inline: InlineState,
     pub export: ExportUi,
+    /// The export jobs, oldest first.
+    pub jobs: Vec<ExportJob>,
+    /// The list of export jobs is showing.
+    pub jobs_open: bool,
+    next_job: u64,
+    /// Tables picked in the explorer, to be exported together.
+    pub picked_tables: Vec<TableRef>,
+    /// "Save to storage" or "Open from storage", when open.
+    pub scripts: Option<ScriptsDialog>,
     /// The configured export destinations (from the configuration file).
     pub destinations: Vec<DestinationInfo>,
     /// The saved queries (sidebar), by name.
@@ -249,6 +260,11 @@ impl Presenter {
             ai: AiState::new(llm_providers),
             inline: InlineState::new(),
             export: ExportUi::default(),
+            jobs: Vec::new(),
+            jobs_open: false,
+            next_job: 1,
+            picked_tables: Vec::new(),
+            scripts: None,
             destinations: Vec::new(),
             saved: Vec::new(),
             save_dialog: None,

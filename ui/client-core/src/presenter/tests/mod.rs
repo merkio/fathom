@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::ai::{AiMode, AiRunState, ModelsState};
-use crate::bridge::{ExportDone, ExportSource};
+use crate::bridge::{ExportDone, ExportOutcome, ExportSource, JobId};
 use application::export::ExportFormat;
 use application::llm::StatementKind;
 use application::ports::ModelInfo;
@@ -147,7 +147,9 @@ fn cancel_only_while_running() {
     p.run(tab);
     p.take_commands();
     p.cancel(tab);
-    assert!(matches!(p.take_commands().as_slice(), [Command::Cancel(s)] if *s == session));
+    assert!(
+        matches!(p.take_commands().as_slice(), [Command::Cancel { session: s, .. }] if *s == session)
+    );
 }
 
 #[test]
@@ -158,7 +160,9 @@ fn closing_a_running_tab_cancels_it() {
     p.take_commands();
     p.close_tab(tab);
     assert!(p.tabs.is_empty() && p.selected.is_none());
-    assert!(matches!(p.take_commands().as_slice(), [Command::Cancel(s)] if *s == session));
+    assert!(
+        matches!(p.take_commands().as_slice(), [Command::Cancel { session: s, .. }] if *s == session)
+    );
 }
 
 #[test]
@@ -171,7 +175,7 @@ fn disconnect_removes_session_and_its_tabs_without_cancelling() {
     assert!(
         !p.take_commands()
             .iter()
-            .any(|c| matches!(c, Command::Cancel(_)))
+            .any(|c| matches!(c, Command::Cancel { .. }))
     );
 }
 
@@ -799,3 +803,4 @@ mod instances;
 mod palette;
 mod row_editing;
 mod saved;
+mod scripts;

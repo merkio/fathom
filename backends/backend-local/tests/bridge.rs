@@ -15,8 +15,8 @@ use domain::{
     TableKind, Value,
 };
 use test_support::{
-    FakeDriver, InMemoryConnections, InMemoryHistory, InMemorySavedQueries, InMemorySecrets,
-    InMemorySettings,
+    FakeDriver, Gate, GeneratedDriver, InMemoryConnections, InMemoryHistory, InMemorySavedQueries,
+    InMemorySecrets, InMemorySettings,
 };
 
 fn setup() -> (Backend, Receiver<Event>, FakeDriver) {
@@ -994,54 +994,117 @@ fn explorer_visibility_round_trips_per_connection_through_the_backend() {
 // ---- export, friendly errors and logging --------------------------------------------------
 
 use application::export::ExportFormat;
+use application::ports::{
+    FileReader, FileStorage, FileStorageConfig, FileStorageError, FileStorageFactory, FileWriter,
+    Listing, StoredFile,
+};
 use application::usecases::ExportOptions;
-use client_core::ExportDone;
+use client_core::{ExportDone, ExportOutcome, ExportSource, JobId};
 
 /// An export destination that keeps files in memory and, like every real one, never overwrites.
-#[derive(Default)]
-struct MemoryDestination(std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>>);
+#[derive(Default, Clone)]
+struct MemoryDestination(
+    Arc<std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>>>,
+    /// Writers that were neither finished nor dropped.
+    Arc<std::sync::atomic::AtomicUsize>,
+);
+
+struct MemoryWriter(MemoryDestination, String, Vec<u8>);
+
+impl Drop for MemoryWriter {
+    fn drop(&mut self) {
+        self.0.1.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
 
 #[async_trait::async_trait]
-impl application::ports::ExportDestination for MemoryDestination {
+impl FileWriter for MemoryWriter {
+    async fn write(&mut self, data: &[u8]) -> Result<(), FileStorageError> {
+        self.2.extend_from_slice(data);
+        Ok(())
+    }
+    async fn finish(mut self: Box<Self>) -> Result<String, FileStorageError> {
+        let data = std::mem::take(&mut self.2);
+        let mut files = self.0.0.lock().expect("lock");
+        if files.contains_key(&self.1) {
+            return Err(FileStorageError::AlreadyExists(self.1.clone()));
+        }
+        let location = format!("memory://{}", self.1);
+        files.insert(self.1.clone(), data);
+        Ok(location)
+    }
+    async fn abort(self: Box<Self>) -> Result<(), FileStorageError> {
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl FileStorage for MemoryDestination {
     fn kind(&self) -> &'static str {
         "memory"
     }
     fn describe(&self) -> String {
         "memory://".into()
     }
-    async fn test(&self) -> Result<(), application::ports::ExportError> {
+    async fn test(&self) -> Result<(), FileStorageError> {
         Ok(())
     }
-    async fn put(
-        &self,
-        path: &str,
-        data: Vec<u8>,
-    ) -> Result<String, application::ports::ExportError> {
-        use application::ports::ExportError;
-        if path.split('/').any(|s| s == "..") {
-            return Err(ExportError::Invalid("outside".into()));
+    async fn create(&self, path: &str) -> Result<Box<dyn FileWriter>, FileStorageError> {
+        application::ports::storage::file_segments(path)?;
+        if self.0.lock().expect("lock").contains_key(path) {
+            return Err(FileStorageError::AlreadyExists(path.into()));
         }
-        let mut files = self.0.lock().expect("lock");
-        if files.contains_key(path) {
-            return Err(ExportError::AlreadyExists(path.into()));
+        self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(Box::new(MemoryWriter(
+            self.clone(),
+            path.into(),
+            Vec::new(),
+        )))
+    }
+    async fn open(&self, path: &str) -> Result<Box<dyn FileReader>, FileStorageError> {
+        let data = self.0.lock().expect("lock").get(path).cloned();
+        data.map(|d| Box::new(MemoryReader(Some(d))) as Box<dyn FileReader>)
+            .ok_or_else(|| FileStorageError::NotFound(path.into()))
+    }
+    async fn list(&self, _: &str, _: usize) -> Result<Listing, FileStorageError> {
+        let files = self.0.lock().expect("lock");
+        Ok(Listing {
+            files: files
+                .iter()
+                .map(|(path, data)| StoredFile {
+                    path: path.clone(),
+                    size: data.len() as u64,
+                    modified: None,
+                })
+                .collect(),
+            truncated: false,
+        })
+    }
+    async fn delete(&self, path: &str) -> Result<(), FileStorageError> {
+        match self.0.lock().expect("lock").remove(path) {
+            Some(_) => Ok(()),
+            None => Err(FileStorageError::NotFound(path.into())),
         }
-        files.insert(path.into(), data);
-        Ok(format!("memory://{path}"))
+    }
+}
+
+struct MemoryReader(Option<Vec<u8>>);
+
+#[async_trait::async_trait]
+impl FileReader for MemoryReader {
+    async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, FileStorageError> {
+        Ok(self.0.take().filter(|d| !d.is_empty()))
     }
 }
 
 /// Creates in-memory destinations, so connections can be added through the backend.
 struct MemoryFactory;
 
-impl application::ports::DestinationFactory for MemoryFactory {
+impl FileStorageFactory for MemoryFactory {
     fn kind(&self) -> &'static str {
         "memory"
     }
-    fn create(
-        &self,
-        _: &application::ports::DestinationConfig,
-    ) -> Result<Arc<dyn application::ports::ExportDestination>, application::ports::ExportError>
-    {
+    fn create(&self, _: &FileStorageConfig) -> Result<Arc<dyn FileStorage>, FileStorageError> {
         Ok(Arc::new(MemoryDestination::default()))
     }
 }
@@ -1060,32 +1123,19 @@ struct ExportEnv {
     backend: Backend,
     events: Receiver<Event>,
     driver: FakeDriver,
-    files: Arc<MemoryDestination>,
+    files: MemoryDestination,
 }
 
-fn export_env(row_count: i64, max_rows: u32) -> ExportEnv {
-    let result = QueryResult {
-        columns: vec![
-            ResultColumn {
-                name: "id".into(),
-                data_type: domain::DataType::new("int"),
-            },
-            ResultColumn {
-                name: "name".into(),
-                data_type: domain::DataType::new("text"),
-            },
-        ],
-        rows: (1..=row_count)
-            .map(|i| vec![Value::Int(i), Value::Text(format!("n{i}"))])
-            .collect(),
-        ..QueryResult::empty()
-    };
-    let driver = FakeDriver::new("fake").with_result(result);
+/// Use cases over `driver` with one in-memory destination named "Memory".
+fn export_backend(
+    driver: Arc<dyn application::ports::DatabaseDriver>,
+    max_rows: Option<u32>,
+) -> (Backend, Receiver<Event>, MemoryDestination) {
     let mut drivers = DriverRegistry::new();
-    drivers.register(Arc::new(driver.clone()));
-    let files = Arc::new(MemoryDestination::default());
+    drivers.register(driver);
+    let files = MemoryDestination::default();
     let mut destinations = application::registry::DestinationRegistry::new();
-    destinations.register("Memory", files.clone());
+    destinations.register("Memory", Arc::new(files.clone()));
     let use_cases = UseCases::new(
         Ports {
             connections: Arc::new(InMemoryConnections::default()),
@@ -1108,6 +1158,28 @@ fn export_env(row_count: i64, max_rows: u32) -> ExportEnv {
         destinations,
     )));
     let (backend, events) = Backend::spawn(Arc::new(use_cases), || {});
+    (backend, events, files)
+}
+
+fn export_env(row_count: i64, max_rows: u32) -> ExportEnv {
+    let result = QueryResult {
+        columns: vec![
+            ResultColumn {
+                name: "id".into(),
+                data_type: domain::DataType::new("int"),
+            },
+            ResultColumn {
+                name: "name".into(),
+                data_type: domain::DataType::new("text"),
+            },
+        ],
+        rows: (1..=row_count)
+            .map(|i| vec![Value::Int(i), Value::Text(format!("n{i}"))])
+            .collect(),
+        ..QueryResult::empty()
+    };
+    let driver = FakeDriver::new("fake").with_result(result);
+    let (backend, events, files) = export_backend(Arc::new(driver.clone()), Some(max_rows));
     ExportEnv {
         backend,
         events,
@@ -1156,21 +1228,65 @@ impl ExportEnv {
         format: ExportFormat,
         name: &str,
     ) -> Result<ExportDone, String> {
-        self.backend.send(Command::Export {
+        // As in the app: only the result of a statement that ran can be exported.
+        self.backend.send(Command::Execute {
             tab: TabId(1),
             session: s.0,
             connection: s.1,
-            source: client_core::ExportSource::Query(sql.into()),
+            text: sql.into(),
+        });
+        let Event::QueryFinished { .. } = next(&self.events) else {
+            panic!("expected the query to finish")
+        };
+        self.run(
+            s,
+            ExportSource::Query(sql.into()),
+            destination,
+            folder,
+            format,
+            name,
+        )
+    }
+
+    fn run(
+        &self,
+        s: (SessionId, domain::ConnectionId),
+        source: ExportSource,
+        destination: &str,
+        folder: &str,
+        format: ExportFormat,
+        name: &str,
+    ) -> Result<ExportDone, String> {
+        self.backend.send(Command::StartExport {
+            job: JobId(1),
+            session: s.0,
+            tab: Some(TabId(1)),
+            confirmed: false,
+            connection: s.1,
+            database: None,
+            source,
             destination: destination.into(),
             folder: folder.into(),
             name: name.into(),
             format,
             table: Some("people".into()),
         });
-        let Event::Exported { result, .. } = next(&self.events) else {
-            panic!("expected Exported")
-        };
-        result
+        loop {
+            match next(&self.events) {
+                Event::ExportStarted { .. } | Event::ExportProgress { .. } => {}
+                Event::ExportFinished {
+                    job: JobId(1),
+                    outcome,
+                } => {
+                    return match outcome {
+                        ExportOutcome::Done(done) => Ok(done),
+                        ExportOutcome::Failed(e) => Err(e),
+                        ExportOutcome::Cancelled => Err("cancelled".into()),
+                    };
+                }
+                other => panic!("unexpected {other:?}"),
+            }
+        }
     }
 }
 
@@ -1273,23 +1389,16 @@ fn selected_rows_are_exported_as_given_without_touching_the_database() {
         rows: vec![vec![Value::Int(7)]],
         ..QueryResult::empty()
     };
-    e.backend.send(Command::Export {
-        tab: TabId(1),
-        session: s.0,
-        connection: s.1,
-        source: client_core::ExportSource::Rows(rows),
-        destination: "Memory".into(),
-        folder: String::new(),
-        name: "picked".into(),
-        format: ExportFormat::Csv,
-        table: None,
-    });
-    let Event::Exported {
-        result: Ok(done), ..
-    } = next(&e.events)
-    else {
-        panic!("expected a finished export")
-    };
+    let done = e
+        .run(
+            s,
+            ExportSource::Rows(rows),
+            "Memory",
+            "",
+            ExportFormat::Csv,
+            "picked",
+        )
+        .expect("export");
     assert_eq!(done.rows, 1);
     assert_eq!(e.files.text("picked.csv").expect("file"), "id\r\n7\r\n");
     assert!(e.driver.executed().is_empty(), "no query was run");
@@ -1556,7 +1665,10 @@ fn only_settings_and_key_writes_are_ordered() {
     for command in [
         Command::LoadConnections,
         Command::LoadAiSettings,
-        Command::Cancel(SessionId(1)),
+        Command::Cancel {
+            session: SessionId(1),
+            tab: TabId(1),
+        },
         Command::AiStop(AiId(1)),
     ] {
         assert!(!command.is_ordered(), "{command:?} must stay concurrent");
@@ -1725,4 +1837,470 @@ fn tabs_round_trip_per_connection_through_the_backend() {
     backend.send(Command::LoadTabs(domain::ConnectionId::new()));
     assert!(matches!(next(&events),
         Event::Tabs { result: Ok(t), .. } if t.is_empty()));
+}
+
+// ---- export jobs ----------------------------------------------------------------------------
+
+struct JobEnv {
+    backend: Backend,
+    events: Receiver<Event>,
+    driver: GeneratedDriver,
+    gate: Gate,
+    files: MemoryDestination,
+    session: SessionId,
+    connection: domain::ConnectionId,
+}
+
+/// A connected backend whose statements return 5000 rows, pausing after the first batch until
+/// the gate opens.
+fn job_env() -> JobEnv {
+    let gate = Gate::default();
+    let driver = GeneratedDriver::new(5000, 8).gated(gate.clone());
+    let (backend, events, files) = export_backend(Arc::new(driver.clone()), None);
+    let profile = ConnectionProfile::new("g", DriverKind::new("generated"), "localhost");
+    let connection = profile.id;
+    backend.send(Command::SaveConnection {
+        profile,
+        password: None,
+    });
+    assert!(matches!(next(&events), Event::Saved(Ok(_))));
+    backend.send(Command::Connect(connection));
+    let Event::Connected {
+        result: Ok(session),
+        ..
+    } = next(&events)
+    else {
+        panic!("connect")
+    };
+    JobEnv {
+        backend,
+        events,
+        driver,
+        gate,
+        files,
+        session,
+        connection,
+    }
+}
+
+impl JobEnv {
+    fn start(&self, job: u64, name: &str) {
+        self.backend.send(Command::StartExport {
+            job: JobId(job),
+            session: self.session,
+            tab: None,
+            confirmed: false,
+            connection: self.connection,
+            database: None,
+            source: ExportSource::Table {
+                schema: "s".into(),
+                table: "big".into(),
+            },
+            destination: "Memory".into(),
+            folder: String::new(),
+            name: name.into(),
+            format: ExportFormat::Csv,
+            table: None,
+        });
+    }
+
+    /// Events up to and including the first that `wanted` accepts.
+    fn until(&self, mut wanted: impl FnMut(&Event) -> bool) -> Vec<Event> {
+        let mut seen = Vec::new();
+        loop {
+            let event = next(&self.events);
+            let found = wanted(&event);
+            seen.push(event);
+            if found {
+                return seen;
+            }
+        }
+    }
+
+    fn progress_of(&self, job: u64) {
+        self.until(|e| matches!(e, Event::ExportProgress { job: j, .. } if j.0 == job));
+    }
+
+    fn outcome_of(&self, job: u64) -> ExportOutcome {
+        let mut seen =
+            self.until(|e| matches!(e, Event::ExportFinished { job: j, .. } if j.0 == job));
+        match seen.pop() {
+            Some(Event::ExportFinished { outcome, .. }) => outcome,
+            _ => unreachable!(),
+        }
+    }
+
+    fn unfinished_files(&self) -> usize {
+        self.files.1.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[test]
+fn a_table_export_reports_progress_and_counts_from_a_session_of_its_own() {
+    let e = job_env();
+    e.start(1, "big.csv");
+    e.progress_of(1);
+    assert_eq!(e.driver.open_sessions(), 2, "the tab's and the job's");
+
+    // The tab's session is free while the export runs.
+    e.backend.send(Command::Execute {
+        tab: TabId(1),
+        session: e.session,
+        connection: e.connection,
+        text: "select 1".into(),
+    });
+    e.until(|ev| matches!(ev, Event::QueryFinished { result: Ok(_), .. }));
+
+    e.gate.open();
+    let ExportOutcome::Done(done) = e.outcome_of(1) else {
+        panic!("expected a finished export")
+    };
+    assert_eq!((done.rows, done.truncated), (5000, false));
+    assert_eq!(done.location, "memory://big.csv");
+    let text = e.files.text("big.csv").expect("file");
+    assert_eq!(done.bytes, text.len() as u64);
+    assert_eq!(text.lines().count(), 5001);
+    assert_eq!(e.driver.open_sessions(), 1, "the job's session is closed");
+    assert!(
+        e.driver
+            .executed()
+            .contains(&"SELECT * FROM \"s\".\"big\"".to_owned())
+    );
+}
+
+#[test]
+fn two_exports_run_at_once_and_one_can_be_cancelled() {
+    let e = job_env();
+    e.start(1, "one.csv");
+    e.start(2, "two.csv");
+    // Both report progress while neither can finish.
+    let mut running = std::collections::BTreeSet::new();
+    e.until(|ev| {
+        if let Event::ExportProgress { job, .. } = ev {
+            running.insert(job.0);
+        }
+        running.len() == 2
+    });
+    e.backend.send(Command::CancelExport(JobId(1)));
+    assert_eq!(e.outcome_of(1), ExportOutcome::Cancelled);
+    e.gate.open();
+    assert!(matches!(e.outcome_of(2), ExportOutcome::Done(_)));
+    assert!(e.files.text("one.csv").is_none(), "no partial file");
+    assert!(e.files.text("two.csv").is_some());
+    assert_eq!(e.unfinished_files(), 0);
+    assert_eq!(e.driver.open_sessions(), 1);
+    // Cancelling what has ended is ignored.
+    e.backend.send(Command::CancelExport(JobId(2)));
+}
+
+#[test]
+fn closing_the_connection_cancels_its_exports() {
+    let e = job_env();
+    e.start(1, "a.csv");
+    e.progress_of(1);
+    e.backend.send(Command::Disconnect(e.session));
+    assert_eq!(e.outcome_of(1), ExportOutcome::Cancelled);
+    assert!(e.files.text("a.csv").is_none());
+    assert_eq!(e.unfinished_files(), 0);
+}
+
+#[test]
+fn exports_beyond_the_limit_wait_and_can_be_cancelled_while_waiting() {
+    let e = job_env();
+    for job in 1..=5 {
+        e.start(job, &format!("f{job}.csv"));
+    }
+    let mut started = std::collections::BTreeSet::new();
+    e.until(|ev| {
+        if let Event::ExportStarted { job, .. } = ev {
+            started.insert(job.0);
+        }
+        started.len() == 4
+    });
+    let waiting = (1..=5).find(|j| !started.contains(j)).expect("one waits");
+    e.backend.send(Command::CancelExport(JobId(waiting)));
+    let seen = e.until(|ev| matches!(ev, Event::ExportFinished { job, .. } if job.0 == waiting));
+    assert!(
+        !seen
+            .iter()
+            .any(|ev| matches!(ev, Event::ExportStarted { job, .. } if job.0 == waiting))
+    );
+    e.gate.open();
+    let mut finished = 0;
+    e.until(|ev| {
+        finished += u32::from(matches!(
+            ev,
+            Event::ExportFinished {
+                outcome: ExportOutcome::Done(_),
+                ..
+            }
+        ));
+        finished == 4
+    });
+}
+
+#[test]
+fn quitting_stops_running_exports_and_discards_their_files() {
+    let mut e = job_env();
+    e.start(1, "a.csv");
+    e.progress_of(1);
+    e.backend.close();
+    assert_eq!(e.unfinished_files(), 0);
+    assert!(e.files.text("a.csv").is_none());
+    assert_eq!(e.driver.open_sessions(), 1, "the job closed its session");
+}
+
+#[test]
+fn scripts_are_saved_listed_opened_and_deleted_through_the_backend() {
+    let (backend, events, _) = export_backend(Arc::new(FakeDriver::new("fake")), None);
+    let memory = "Memory".to_owned();
+    backend.send(Command::SaveScript {
+        destination: memory.clone(),
+        folder: "q".into(),
+        name: "one".into(),
+        text: "select 1".into(),
+    });
+    assert!(matches!(next(&events),
+        Event::ScriptSaved(Ok(at)) if at == "memory://q/one.sql"));
+    backend.send(Command::ListScripts(memory.clone()));
+    assert!(matches!(next(&events),
+        Event::Scripts { result: Ok(l), .. } if l.files.len() == 1));
+    backend.send(Command::OpenScript {
+        destination: memory.clone(),
+        path: "q/one.sql".into(),
+    });
+    assert!(matches!(next(&events),
+        Event::ScriptOpened { result: Ok(t), .. } if t == "select 1"));
+    backend.send(Command::DeleteScript {
+        destination: memory.clone(),
+        path: "q/one.sql".into(),
+    });
+    assert!(matches!(
+        next(&events),
+        Event::ScriptDeleted { result: Ok(()), .. }
+    ));
+    backend.send(Command::ListScripts("Nowhere".into()));
+    assert!(matches!(next(&events),
+        Event::Scripts { result: Err(e), .. } if e.contains("not a configured")));
+}
+
+// ---- exports of queries whose session has state ----------------------------------------------
+
+impl JobEnv {
+    fn execute_on(&self, tab: u64, sql: &str) {
+        self.backend.send(Command::Execute {
+            tab: TabId(tab),
+            session: self.session,
+            connection: self.connection,
+            text: sql.into(),
+        });
+    }
+
+    fn finished(&self, tab: u64) -> Result<QueryResult, String> {
+        let mut seen =
+            self.until(|e| matches!(e, Event::QueryFinished { tab: t, .. } if t.0 == tab));
+        match seen.pop() {
+            Some(Event::QueryFinished { result, .. }) => result,
+            _ => unreachable!(),
+        }
+    }
+
+    /// Runs the statements in tab 1, one after the other.
+    fn ran(&self, statements: &[&str]) {
+        for sql in statements {
+            self.execute_on(1, sql);
+            self.finished(1).expect("statement");
+        }
+    }
+
+    fn export_query(&self, job: u64, sql: &str) {
+        self.backend.send(Command::StartExport {
+            job: JobId(job),
+            session: self.session,
+            tab: Some(TabId(1)),
+            confirmed: false,
+            connection: self.connection,
+            database: None,
+            source: ExportSource::Query(sql.into()),
+            destination: "Memory".into(),
+            folder: String::new(),
+            name: format!("q{job}"),
+            format: ExportFormat::Csv,
+            table: None,
+        });
+    }
+
+    fn started(&self, job: u64) -> bool {
+        let mut seen =
+            self.until(|e| matches!(e, Event::ExportStarted { job: j, .. } if j.0 == job));
+        match seen.pop() {
+            Some(Event::ExportStarted { holds_session, .. }) => holds_session,
+            _ => unreachable!(),
+        }
+    }
+
+    fn refusal(&self, job: u64) -> String {
+        match self.outcome_of(job) {
+            ExportOutcome::Failed(message) => message,
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_query_from_a_clean_session_is_exported_in_a_session_of_its_own() {
+    let e = job_env();
+    e.ran(&["select 1"]);
+    e.export_query(1, "select 1");
+    assert!(!e.started(1));
+    e.progress_of(1);
+    assert_eq!(e.driver.open_sessions(), 2);
+    e.gate.open();
+    assert!(matches!(e.outcome_of(1), ExportOutcome::Done(_)));
+
+    // Changes another tab makes to the session afterwards do not matter to that result.
+    e.execute_on(2, "SET search_path = other");
+    e.finished(2).expect("statement");
+    e.export_query(2, "select 1");
+    assert!(!e.started(2));
+    assert!(matches!(e.outcome_of(2), ExportOutcome::Done(_)));
+}
+
+#[test]
+fn a_query_from_a_session_with_state_runs_there_and_other_statements_wait() {
+    let e = job_env();
+    e.ran(&["SET search_path = other", "select 1"]);
+    e.export_query(1, "select 1");
+    assert!(e.started(1), "the user is told the session is taken");
+    e.progress_of(1);
+    assert_eq!(e.driver.open_sessions(), 1, "no session of its own");
+
+    // Another tab's statement waits; cancelling it stops only the wait.
+    e.execute_on(2, "select 2");
+    e.backend.send(Command::Cancel {
+        session: e.session,
+        tab: TabId(2),
+    });
+    assert!(e.finished(2).is_err_and(|m| m.contains("cancelled")));
+    assert_eq!(e.driver.cancels(), 0, "the export was not touched");
+
+    // A second export waits for the session; cancelling it does not touch the first.
+    e.export_query(2, "select 1");
+    assert!(e.started(2));
+    e.backend.send(Command::CancelExport(JobId(2)));
+    assert_eq!(e.outcome_of(2), ExportOutcome::Cancelled);
+    assert_eq!(e.driver.cancels(), 0);
+
+    e.execute_on(3, "select 3");
+    assert!(!e.driver.executed().contains(&"select 3".to_owned()));
+    e.gate.open();
+    assert!(matches!(e.outcome_of(1), ExportOutcome::Done(_)));
+    e.finished(3)
+        .expect("the waiting statement runs afterwards");
+}
+
+#[test]
+fn cancelling_the_export_that_holds_the_session_stops_it() {
+    let e = job_env();
+    e.ran(&["BEGIN", "select 1"]);
+    e.export_query(1, "select 1");
+    e.progress_of(1);
+    e.backend.send(Command::CancelExport(JobId(1)));
+    assert_eq!(e.outcome_of(1), ExportOutcome::Cancelled);
+    assert!(e.driver.cancels() >= 1);
+    assert!(e.files.text("q1.csv").is_none());
+    e.ran(&["select 2"]);
+}
+
+#[test]
+fn an_export_waiting_for_a_running_statement_can_be_cancelled_without_stopping_it() {
+    let e = job_env();
+    e.ran(&["SET a = 1", "select 1"]);
+    e.execute_on(2, "select slow");
+    e.export_query(1, "select 1");
+    assert!(e.started(1));
+    e.backend.send(Command::CancelExport(JobId(1)));
+    assert_eq!(e.outcome_of(1), ExportOutcome::Cancelled);
+    assert_eq!(e.driver.cancels(), 0, "the tab's statement goes on");
+
+    // The tab's own cancel does stop it.
+    e.backend.send(Command::Cancel {
+        session: e.session,
+        tab: TabId(2),
+    });
+    assert!(e.finished(2).is_err_and(|m| m.contains("cancelled")));
+    assert_eq!(e.driver.cancels(), 1);
+}
+
+#[test]
+fn a_table_export_from_a_session_with_state_runs_there() {
+    let e = job_env();
+    e.ran(&["CREATE TEMPORARY TABLE big (id int)"]);
+    e.start(1, "big.csv");
+    assert!(e.started(1));
+    e.progress_of(1);
+    assert_eq!(e.driver.open_sessions(), 1);
+    // Closing the connection cancels it like any other.
+    e.backend.send(Command::Disconnect(e.session));
+    assert_eq!(e.outcome_of(1), ExportOutcome::Cancelled);
+    assert!(e.files.text("big.csv").is_none());
+}
+
+#[test]
+fn results_whose_session_state_changed_or_is_gone_are_not_run_again() {
+    let mut e = job_env();
+    e.ran(&["SET search_path = a", "select 1"]);
+    // Another tab of the same session changes it after the result was shown.
+    e.execute_on(2, "SET search_path = b");
+    e.finished(2).expect("statement");
+    let before = e.driver.executed().len();
+    e.export_query(1, "select 1");
+    assert!(e.refusal(1).contains("Run the query again"));
+    assert_eq!(e.driver.executed().len(), before, "nothing was executed");
+
+    // The session is closed and the database opened again: its state is gone.
+    e.ran(&["select 1"]);
+    e.backend.send(Command::Disconnect(e.session));
+    e.backend.send(Command::Connect(e.connection));
+    let mut seen = e.until(|ev| matches!(ev, Event::Connected { .. }));
+    let Some(Event::Connected {
+        result: Ok(session),
+        ..
+    }) = seen.pop()
+    else {
+        panic!("connect")
+    };
+    e.backend.send(Command::StartExport {
+        job: JobId(2),
+        session,
+        tab: Some(TabId(1)),
+        confirmed: false,
+        connection: e.connection,
+        database: None,
+        source: ExportSource::Query("select 1".into()),
+        destination: "Memory".into(),
+        folder: String::new(),
+        name: "gone".into(),
+        format: ExportFormat::Csv,
+        table: None,
+    });
+    assert!(e.refusal(2).contains("Run the query again"));
+
+    // A statement the backend never ran for that tab.
+    e.session = session;
+    e.export_query(3, "select 'something else'");
+    assert!(e.refusal(3).contains("Run the query again"));
+}
+
+#[test]
+fn the_backend_refuses_to_run_a_write_again_whatever_the_front_end_sends() {
+    let e = job_env();
+    e.ran(&["DELETE FROM t RETURNING *"]);
+    e.export_query(1, "DELETE FROM t RETURNING *");
+    assert!(e.refusal(1).contains("rows on screen"));
+    assert_eq!(
+        e.driver.executed(),
+        ["DELETE FROM t RETURNING *"],
+        "only once"
+    );
 }

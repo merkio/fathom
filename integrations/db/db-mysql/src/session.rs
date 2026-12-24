@@ -7,10 +7,10 @@ use domain::{
     SchemaTree, TableChanges, Value,
 };
 use futures::StreamExt;
-use ports::{DbError, DbSession, IntrospectScope};
+use ports::{Batcher, DbError, DbSession, IntrospectScope, Push, RowSink, StreamOutcome};
 use sql_tools::changes::{self, BuildOptions, ParamStyle};
 use sqlx::mysql::MySqlConnection;
-use sqlx::{AssertSqlSafe, Column, Either, Executor, Row};
+use sqlx::{AssertSqlSafe, Column, Either, Executor, Row, SqlSafeStr, Statement, TypeInfo};
 use tokio::sync::Mutex;
 
 use crate::errors::map_error;
@@ -18,6 +18,17 @@ use crate::introspect;
 use crate::values::{map_row, type_name};
 
 const RESYNC_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long the server may wait for a stream's reader.
+const SLOW_READER_SECONDS: u64 = 600;
+
+async fn set_net_write_timeout(conn: &mut MySqlConnection, seconds: u64) {
+    // A number, so formatting it in is safe. Failing only means the server's limit stays.
+    let _ = sqlx::query(AssertSqlSafe(format!(
+        "SET SESSION net_write_timeout = {seconds}"
+    )))
+    .execute(conn)
+    .await;
+}
 
 /// One query connection plus one control connection used only to cancel running statements.
 ///
@@ -55,9 +66,13 @@ impl MySqlSession {
     /// `KILL QUERY` stops the statement but keeps the connection.
     async fn kill_query(&self) -> Result<(), DbError> {
         let mut control = self.control.lock().await;
+        Self::send_kill(&mut control, self.connection_id).await
+    }
+
+    async fn send_kill(control: &mut MySqlConnection, connection_id: u64) -> Result<(), DbError> {
         // The id is an integer from the server, so formatting it in is safe.
-        sqlx::query(AssertSqlSafe(format!("KILL QUERY {}", self.connection_id)))
-            .execute(&mut *control)
+        sqlx::query(AssertSqlSafe(format!("KILL QUERY {connection_id}")))
+            .execute(control)
             .await
             .map_err(map_error)?;
         Ok(())
@@ -74,6 +89,113 @@ impl MySqlSession {
                 Ok(Err(_)) => continue,
             }
         }
+    }
+
+    /// A slow destination must not make the server give up on us (it waits 60 s by default).
+    /// Returns the value to put back: the session may be one the user works in.
+    async fn allow_slow_reader(&self) -> Option<u64> {
+        let mut conn = self.conn.lock().await;
+        let before: u64 = sqlx::query("SELECT CAST(@@session.net_write_timeout AS UNSIGNED)")
+            .fetch_one(&mut *conn)
+            .await
+            .ok()?
+            .try_get(0)
+            .ok()?;
+        if before >= SLOW_READER_SECONDS {
+            return None;
+        }
+        set_net_write_timeout(&mut conn, SLOW_READER_SECONDS).await;
+        Some(before)
+    }
+
+    /// Feeds the sink. The flag says the statement was left unfinished, so it still has to be
+    /// stopped on the server.
+    async fn feed(
+        &self,
+        req: &QueryRequest,
+        sink: &mut dyn RowSink,
+    ) -> (Result<StreamOutcome, DbError>, bool) {
+        let mut conn = self.conn.lock().await;
+        // Preparing does not run the statement and tells its columns, also when it has no rows.
+        let statement = match (&mut *conn)
+            .prepare(AssertSqlSafe(req.text.clone()).into_sql_str())
+            .await
+        {
+            Ok(s) => s,
+            Err(e) => return (Err(map_error(e)), false),
+        };
+        let described: Vec<ResultColumn> = statement
+            .columns()
+            .iter()
+            .map(|c| ResultColumn {
+                name: c.name().to_owned(),
+                data_type: DataType::new(c.type_info().name().to_lowercase()),
+            })
+            .collect();
+        let mut announced = false;
+        if described.is_empty() {
+            announced = true;
+            if sink.columns(Vec::new()).await.is_break() {
+                return (Ok(StreamOutcome::default()), false);
+            }
+        }
+
+        let mut stream = (&mut *conn).fetch_many(sqlx::query(AssertSqlSafe(req.text.clone())));
+        let mut batcher = Batcher::new(req.row_limit);
+        let mut outcome = StreamOutcome::default();
+        let cancelled = || self.cancel_requested.load(Ordering::SeqCst);
+        while let Some(step) = stream.next().await {
+            let row = match step {
+                Ok(Either::Left(_)) => continue,
+                Ok(Either::Right(row)) => row,
+                Err(e) => return (Err(map_error(e)), false),
+            };
+            if !announced {
+                announced = true;
+                let columns = row
+                    .columns()
+                    .iter()
+                    .enumerate()
+                    .map(|(i, c)| ResultColumn {
+                        name: c.name().to_owned(),
+                        data_type: DataType::new(type_name(&row, i)),
+                    })
+                    .collect();
+                if sink.columns(columns).await.is_break() {
+                    return (Ok(outcome), true);
+                }
+            }
+            match batcher.push(map_row(&row)) {
+                Push::More => {}
+                Push::Full(rows) => {
+                    outcome.rows += rows.len() as u64;
+                    let flow = sink.rows(rows).await;
+                    if cancelled() {
+                        return (Err(DbError::Cancelled), true);
+                    }
+                    if flow.is_break() {
+                        return (Ok(outcome), true);
+                    }
+                }
+                Push::Over => {
+                    outcome.truncated = true;
+                    break;
+                }
+            }
+        }
+        drop(stream);
+        if cancelled() {
+            return (Err(DbError::Cancelled), outcome.truncated);
+        }
+        if !announced && sink.columns(described).await.is_break() {
+            return (Ok(outcome), outcome.truncated);
+        }
+        let rest = batcher.rest();
+        if !rest.is_empty() {
+            outcome.rows += rest.len() as u64;
+            let _ = sink.rows(rest).await;
+        }
+        (Ok(outcome), outcome.truncated)
     }
 
     async fn run(&self, req: &QueryRequest) -> Result<QueryResult, DbError> {
@@ -163,6 +285,42 @@ impl DbSession for MySqlSession {
         outcome
     }
 
+    async fn stream(
+        &self,
+        req: QueryRequest,
+        sink: &mut dyn RowSink,
+    ) -> Result<StreamOutcome, DbError> {
+        if req.language != QueryLanguage::Sql {
+            return Err(DbError::Unsupported("MySQL only runs SQL".into()));
+        }
+        self.cancel_requested.store(false, Ordering::SeqCst);
+        let restore = self.allow_slow_reader().await;
+        self.running.store(true, Ordering::SeqCst);
+        let (outcome, unfinished) = if self.cancel_requested.load(Ordering::SeqCst) {
+            (Err(DbError::Cancelled), false)
+        } else {
+            self.feed(&req, sink).await
+        };
+        // From here on an outside cancel does nothing: it must not hit what follows. Taking
+        // the control connection waits for one already on its way.
+        self.running.store(false, Ordering::SeqCst);
+        drop(self.control.lock().await);
+        if unfinished {
+            let _ = self.kill_query().await;
+            self.resync().await;
+        }
+        if let Some(seconds) = restore {
+            if outcome.is_err() && !unfinished {
+                self.resync().await;
+            }
+            set_net_write_timeout(&mut *self.conn.lock().await, seconds).await;
+        }
+        if self.cancel_requested.swap(false, Ordering::SeqCst) {
+            return Err(DbError::Cancelled);
+        }
+        outcome
+    }
+
     async fn apply_changes(&self, edits: TableChanges) -> Result<ApplyOutcome, DbError> {
         // MySQL converts a bound value to the column's type itself, so values bind natively.
         let plans = changes::build(
@@ -215,9 +373,11 @@ impl DbSession for MySqlSession {
     }
 
     async fn cancel(&self) -> Result<(), DbError> {
+        let mut control = self.control.lock().await;
+        // Looked at with the connection held, so that a stream that is cleaning up waits.
         if self.running.load(Ordering::SeqCst) {
             self.cancel_requested.store(true, Ordering::SeqCst);
-            self.kill_query().await?;
+            Self::send_kill(&mut control, self.connection_id).await?;
         }
         Ok(())
     }

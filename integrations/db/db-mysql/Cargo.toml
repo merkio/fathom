@@ -25,5 +25,6 @@ tokio = { version = "1", features = ["time", "sync"] }
 testcontainers-modules = { version = "0.15", features = ["mysql", "mariadb"], optional = true }
 
 [dev-dependencies]
+cap = { version = "0.1", features = ["stats"] }
 test-support = { path = "../../../testing/test-support" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }

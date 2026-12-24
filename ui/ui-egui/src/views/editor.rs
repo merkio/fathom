@@ -19,6 +19,7 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
 
     let running = matches!(p.selected_tab().map(|t| &t.state), Some(TabState::Running));
     let (mut run, mut cancel, mut save) = (false, false, false);
+    let (mut save_to_storage, mut open_from_storage) = (false, false);
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         ui.add_space(8.0);
@@ -39,6 +40,14 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
                     "Keep this query under a name ({})",
                     p.keymap.hint(Action::SaveQuery).unwrap_or_default()
                 ))
+                .clicked();
+            save_to_storage = ui
+                .button("Save to storage")
+                .on_hover_text("Write this SQL as a .sql file to a storage")
+                .clicked();
+            open_from_storage = ui
+                .button("Open from storage")
+                .on_hover_text("Open a .sql file in a new tab, without running it")
                 .clicked();
             if running {
                 cancel = ui.button("Cancel").clicked();
@@ -84,6 +93,12 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
 
     if save {
         p.save_current();
+    }
+    if save_to_storage {
+        p.open_save_script();
+    }
+    if open_from_storage {
+        p.open_script_browser();
     }
     if run {
         p.run(id);

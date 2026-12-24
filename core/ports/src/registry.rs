@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use domain::{DriverKind, ProviderId, SecretRef};
 
-use crate::{DatabaseDriver, ExportDestination, LlmProvider};
+use crate::{DatabaseDriver, FileStorage, LlmProvider};
 
 #[derive(Default)]
 pub struct DriverRegistry {
@@ -75,10 +75,10 @@ impl LlmRegistry {
     }
 }
 
-/// A configured export destination.
+/// A configured storage destination.
 pub struct RegisteredDestination {
     pub name: String,
-    pub destination: Arc<dyn ExportDestination>,
+    pub destination: Arc<dyn FileStorage>,
 }
 
 /// The destinations the user configured, in configuration order.
@@ -94,7 +94,7 @@ impl DestinationRegistry {
     }
 
     /// Adds a destination; a later one with the same name replaces the earlier.
-    pub fn register(&mut self, name: impl Into<String>, destination: Arc<dyn ExportDestination>) {
+    pub fn register(&mut self, name: impl Into<String>, destination: Arc<dyn FileStorage>) {
         let name = name.into();
         self.items.retain(|i| i.name != name);
         self.items.push(RegisteredDestination { name, destination });
@@ -113,7 +113,7 @@ impl DestinationRegistry {
         self.items.retain(|i| i.name != name);
     }
 
-    pub fn get(&self, name: &str) -> Option<Arc<dyn ExportDestination>> {
+    pub fn get(&self, name: &str) -> Option<Arc<dyn FileStorage>> {
         self.items
             .iter()
             .find(|i| i.name == name)

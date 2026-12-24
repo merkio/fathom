@@ -5,15 +5,20 @@
 //! the caller supplies a `sleep` function for the cancel scenario.
 
 use std::fmt::Debug;
+use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use async_trait::async_trait;
 use domain::{
-    ConnectionProfile, DatabaseModel, QueryRequest, RowChange, SchemaTree, Table, TableChanges,
-    Value,
+    ConnectionProfile, DatabaseModel, QueryRequest, ResultColumn, RowChange, SchemaTree, Table,
+    TableChanges, Value,
 };
+use futures::channel::oneshot;
 use futures::future::BoxFuture;
-use ports::{DatabaseDriver, DbError, DbSession, IntrospectScope};
+use ports::{
+    BATCH_ROWS, DatabaseDriver, DbError, DbSession, IntrospectScope, RowSink, StreamOutcome,
+};
 use secrecy::SecretString;
 
 /// Async sleep supplied by the caller's runtime.
@@ -32,6 +37,9 @@ pub struct Capabilities {
     pub atomic_changes: bool,
     /// An edit whose row no longer exists is an error rather than a silent no-op.
     pub detects_missing_rows: bool,
+    /// Can tell the columns of a statement without running it, so a sink that refuses an empty
+    /// result set stops it from running.
+    pub describes_statements: bool,
 }
 
 impl Default for Capabilities {
@@ -41,6 +49,7 @@ impl Default for Capabilities {
             update_row_counts: true,
             atomic_changes: true,
             detects_missing_rows: true,
+            describes_statements: true,
         }
     }
 }
@@ -63,6 +72,13 @@ pub struct DriverFixture {
     pub teardown: Vec<String>,
     /// A statement that runs for at least 20 seconds unless cancelled.
     pub sleep_statement: String,
+    /// Returns a column `n` with the integers 1 to [`STREAM_ROWS`] in order (other columns may
+    /// follow).
+    pub many_rows_statement: String,
+    /// Returns millions of rows, so it is certainly still running after the first batch.
+    pub huge_statement: String,
+    /// Starts returning rows and fails after more than one batch of them.
+    pub failing_statement: String,
     pub capabilities: Capabilities,
 }
 
@@ -114,6 +130,7 @@ pub async fn run_database_driver_contract(
     writes_and_limits(session.as_ref(), f).await;
     row_changes(session.as_ref(), f).await;
     timeout_and_cancel(session.as_ref(), f, &sleep).await;
+    streaming(session.as_ref(), f, &sleep).await;
 
     for sql in &f.teardown {
         run(session.as_ref(), sql).await;
@@ -483,4 +500,252 @@ async fn row_changes(session: &dyn DbSession, f: &DriverFixture) {
             "contract: an edit of a missing row must fail"
         );
     }
+}
+
+/// Rows of `many_rows_statement`: several batches and a partial one.
+pub const STREAM_ROWS: i64 = 3500;
+
+/// Records what a stream delivers, and can stop or pause it after the first batch.
+#[derive(Default)]
+struct Collect {
+    columns: Vec<Vec<ResultColumn>>,
+    rows: u64,
+    batches: Vec<usize>,
+    /// The first value of every row (not kept past `STREAM_ROWS`).
+    first: Vec<Value>,
+    refuse_columns: bool,
+    break_after_first: bool,
+    /// Announced after the first batch, which then waits for the answer.
+    pause: Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>,
+}
+
+#[async_trait]
+impl RowSink for Collect {
+    async fn columns(&mut self, columns: Vec<ResultColumn>) -> ControlFlow<()> {
+        self.columns.push(columns);
+        if self.refuse_columns {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    }
+
+    async fn rows(&mut self, rows: Vec<Vec<Value>>) -> ControlFlow<()> {
+        assert_eq!(
+            self.columns.len(),
+            1,
+            "contract: columns are announced once, before the rows"
+        );
+        assert!(
+            !rows.is_empty() && rows.len() <= BATCH_ROWS,
+            "contract: batch of {} rows",
+            rows.len()
+        );
+        self.rows += rows.len() as u64;
+        self.batches.push(rows.len());
+        for row in rows {
+            if self.first.len() < STREAM_ROWS as usize {
+                self.first.push(row[0].clone());
+            }
+        }
+        if let Some((reached, resume)) = self.pause.take() {
+            let _ = reached.send(());
+            let _ = resume.await;
+        }
+        if self.break_after_first {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    }
+}
+
+async fn stream(
+    session: &dyn DbSession,
+    sql: &str,
+    limit: Option<u32>,
+    sink: &mut Collect,
+) -> Result<StreamOutcome, DbError> {
+    let mut req = QueryRequest::sql(sql);
+    req.row_limit = limit;
+    session.stream(req, sink).await
+}
+
+/// The session must answer correctly, not with leftovers of the abandoned statement.
+async fn assert_usable(session: &dyn DbSession, after: &str) {
+    match session
+        .execute(QueryRequest::sql("SELECT 41 + 1 AS answer"))
+        .await
+    {
+        Ok(r) => assert_eq!(
+            r.rows,
+            vec![vec![Value::Int(42)]],
+            "contract: stale result after {after}"
+        ),
+        Err(e) => panic!("contract: session unusable after {after}: {e:?}"),
+    }
+}
+
+async fn streaming(session: &dyn DbSession, f: &DriverFixture, sleep: &Sleeper) {
+    let mut all = Collect::default();
+    let outcome = must(
+        stream(session, &f.many_rows_statement, None, &mut all).await,
+        "stream",
+    );
+    assert_eq!(
+        outcome,
+        StreamOutcome {
+            rows: STREAM_ROWS as u64,
+            truncated: false
+        }
+    );
+    assert_eq!(all.columns.len(), 1);
+    assert_eq!(all.columns[0][0].name, "n", "contract: column names");
+    assert!(
+        !all.columns[0][0].data_type.0.is_empty(),
+        "contract: column types"
+    );
+    assert!(all.batches.len() >= 4, "contract: {:?}", all.batches);
+    assert_eq!(
+        all.first,
+        (1..=STREAM_ROWS).map(Value::Int).collect::<Vec<_>>(),
+        "contract: every row, in order"
+    );
+
+    for (limit, rows, truncated) in [
+        (1500, 1500, true),
+        (STREAM_ROWS as u32, STREAM_ROWS as u64, false),
+    ] {
+        let mut some = Collect::default();
+        let outcome = must(
+            stream(session, &f.many_rows_statement, Some(limit), &mut some).await,
+            "limited stream",
+        );
+        assert_eq!(outcome, StreamOutcome { rows, truncated }, "limit {limit}");
+        assert_eq!(some.rows, rows);
+        assert_usable(session, "a limited stream").await;
+    }
+
+    let mut empty = Collect::default();
+    let outcome = must(
+        stream(
+            session,
+            "SELECT id, name FROM contract_parent WHERE id < 0",
+            None,
+            &mut empty,
+        )
+        .await,
+        "empty stream",
+    );
+    assert_eq!((outcome.rows, empty.rows), (0, 0));
+    let names: Vec<_> = empty.columns[0].iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["id", "name"],
+        "contract: columns of an empty result"
+    );
+
+    // The sink stops early.
+    let started = Instant::now();
+    let mut stopped = Collect {
+        break_after_first: true,
+        ..Collect::default()
+    };
+    let outcome = must(
+        stream(session, &f.huge_statement, None, &mut stopped).await,
+        "stream stopped by its sink",
+    );
+    assert_eq!(outcome.rows, stopped.rows);
+    assert_eq!(stopped.batches.len(), 1);
+    assert_usable(session, "a sink that broke off").await;
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "contract: the rest of the result was not abandoned"
+    );
+
+    // Cancel midway.
+    let started = Instant::now();
+    let (reached_tx, reached) = oneshot::channel();
+    let (resume, resume_rx) = oneshot::channel();
+    let mut paused = Collect {
+        pause: Some((reached_tx, resume_rx)),
+        ..Collect::default()
+    };
+    let running = stream(session, &f.huge_statement, None, &mut paused);
+    let canceller = async {
+        must(reached.await, "first batch");
+        must(session.cancel().await, "cancel a stream");
+        let _ = resume.send(());
+    };
+    let (result, ()) = futures::join!(running, canceller);
+    assert_eq!(result.err(), Some(DbError::Cancelled), "contract: cancel");
+    assert_usable(session, "a cancelled stream").await;
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "contract: cancel did not stop the stream"
+    );
+
+    // Cancel while nothing has arrived yet.
+    let started = Instant::now();
+    let mut waiting = Collect::default();
+    let running = stream(session, &f.sleep_statement, None, &mut waiting);
+    let canceller = async {
+        sleep(Duration::from_millis(600)).await;
+        session.cancel().await
+    };
+    let (result, cancelled) = futures::join!(running, canceller);
+    must(cancelled, "cancel");
+    assert_eq!(result.err(), Some(DbError::Cancelled), "contract: cancel");
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert_usable(session, "a cancel before the first row").await;
+
+    // An error after rows have started.
+    let mut failing = Collect::default();
+    match stream(session, &f.failing_statement, None, &mut failing).await {
+        Err(DbError::Query(_)) => {}
+        other => panic!(
+            "contract: a failing stream gave {other:?} after {} rows",
+            failing.rows
+        ),
+    }
+    assert!(
+        failing.rows >= BATCH_ROWS as u64,
+        "contract: the failing statement must fail midway, got {} rows",
+        failing.rows
+    );
+    assert_usable(session, "an error midway").await;
+
+    match stream(session, "SELEKT nonsense", None, &mut Collect::default()).await {
+        Err(DbError::Query(_)) => {}
+        other => panic!("contract: syntax error gave {other:?}"),
+    }
+    assert_usable(session, "a stream that never started").await;
+
+    // A statement without a result set.
+    let count = "SELECT count(*) FROM contract_parent";
+    let before = run(session, count).await.rows;
+    let insert = "INSERT INTO contract_parent (id, name) VALUES (100, 'streamed')";
+    if f.capabilities.describes_statements {
+        let mut refusing = Collect {
+            refuse_columns: true,
+            ..Collect::default()
+        };
+        must(
+            stream(session, insert, None, &mut refusing).await,
+            "refused statement",
+        );
+        assert_eq!(refusing.columns, vec![Vec::new()]);
+        assert_eq!(
+            run(session, count).await.rows,
+            before,
+            "contract: a refused statement must not run"
+        );
+    }
+    let mut accepting = Collect::default();
+    must(
+        stream(session, insert, None, &mut accepting).await,
+        "statement without rows",
+    );
+    assert_eq!(accepting.columns, vec![Vec::new()]);
+    assert_ne!(run(session, count).await.rows, before);
 }

@@ -15,7 +15,7 @@ use domain::SecretRef;
 
 use crate::error::UseCaseError;
 use crate::ports::{
-    DestinationConfig, DestinationFactory, ExportDestination, SecretStore, SettingsRepository,
+    FileStorage, FileStorageConfig, FileStorageFactory, SecretStore, SettingsRepository,
 };
 use crate::registry::{DestinationInfo, DestinationRegistry};
 
@@ -31,6 +31,8 @@ pub struct FieldSpec {
     pub secret: bool,
     pub required: bool,
     pub hint: &'static str,
+    /// The only values allowed (empty: free text). `""` stands for "not set".
+    pub choices: &'static [&'static str],
 }
 
 const fn field(
@@ -45,6 +47,22 @@ const fn field(
         secret: false,
         required,
         hint,
+        choices: &[],
+    }
+}
+
+const fn choice(
+    key: &'static str,
+    label: &'static str,
+    choices: &'static [&'static str],
+) -> FieldSpec {
+    FieldSpec {
+        key,
+        label,
+        secret: false,
+        required: false,
+        hint: "",
+        choices,
     }
 }
 
@@ -55,6 +73,7 @@ const fn secret(key: &'static str, label: &'static str, hint: &'static str) -> F
         secret: true,
         required: false,
         hint,
+        choices: &[],
     }
 }
 
@@ -78,6 +97,13 @@ pub fn form_for(kind: &str) -> (&'static str, Vec<FieldSpec>) {
                     "AWS profile",
                     false,
                     "leave empty for the default credential chain",
+                ),
+                choice("sse", "Server-side encryption", &["", "AES256", "aws:kms"]),
+                field(
+                    "sse_kms_key_id",
+                    "KMS key id",
+                    false,
+                    "aws:kms only; empty = the default key",
                 ),
                 secret(
                     "access_key_id",
@@ -149,7 +175,7 @@ struct State {
 pub struct StorageConnections {
     settings: Arc<dyn SettingsRepository>,
     secrets: Arc<dyn SecretStore>,
-    factories: Vec<Box<dyn DestinationFactory>>,
+    factories: Vec<Box<dyn FileStorageFactory>>,
     /// Kinds the configuration allows.
     enabled: Vec<String>,
     /// Destinations from the configuration file, read-only.
@@ -165,7 +191,7 @@ impl StorageConnections {
     pub fn new(
         settings: Arc<dyn SettingsRepository>,
         secrets: Arc<dyn SecretStore>,
-        factories: Vec<Box<dyn DestinationFactory>>,
+        factories: Vec<Box<dyn FileStorageFactory>>,
         enabled: Vec<String>,
         file: DestinationRegistry,
     ) -> Self {
@@ -191,7 +217,7 @@ impl StorageConnections {
             .collect()
     }
 
-    fn factory(&self, kind: &str) -> Result<&dyn DestinationFactory, StorageConnectionError> {
+    fn factory(&self, kind: &str) -> Result<&dyn FileStorageFactory, StorageConnectionError> {
         if !self.enabled.iter().any(|k| k == kind) {
             return Err(UseCaseError::Blocked(format!(
                 "The `{kind}` adapter is disabled. Add it to `enabled` under [export] in fathom.toml."
@@ -229,7 +255,7 @@ impl StorageConnections {
         &self,
         s: &Stored,
         typed: &BTreeMap<String, SecretString>,
-    ) -> Result<Arc<dyn ExportDestination>, StorageConnectionError> {
+    ) -> Result<Arc<dyn FileStorage>, StorageConnectionError> {
         let mut secrets = BTreeMap::new();
         for name in &s.secrets {
             let value = match typed.get(name).filter(|v| !v.expose_secret().is_empty()) {
@@ -240,7 +266,7 @@ impl StorageConnections {
                 secrets.insert(name.clone(), v);
             }
         }
-        let config = DestinationConfig {
+        let config = FileStorageConfig {
             name: s.name.clone(),
             kind: s.kind.clone(),
             settings: s.settings.clone(),
@@ -263,6 +289,13 @@ impl StorageConnections {
                     return Err(UseCaseError::Blocked(format!("{} is required.", f.label)));
                 }
             } else {
+                if !f.choices.is_empty() && !f.choices.contains(&v) {
+                    return Err(UseCaseError::Blocked(format!(
+                        "{} must be one of: {}.",
+                        f.label,
+                        f.choices[1..].join(", ")
+                    )));
+                }
                 settings.insert(f.key.to_owned(), v.to_owned());
             }
         }
@@ -388,7 +421,7 @@ impl StorageConnections {
     }
 
     /// Looks a destination up by name: configuration file first, then the app's own.
-    pub fn get(&self, name: &str) -> Option<Arc<dyn ExportDestination>> {
+    pub fn get(&self, name: &str) -> Option<Arc<dyn FileStorage>> {
         self.file
             .get(name)
             .or_else(|| self.state.read().ok().and_then(|s| s.built.get(name)))
@@ -439,7 +472,9 @@ mod tests {
     use async_trait::async_trait;
 
     use super::*;
-    use crate::ports::{ExportError, SecretError, StorageError};
+    use crate::ports::{
+        FileReader, FileStorageError, FileWriter, Listing, SecretError, StorageError,
+    };
 
     #[derive(Default)]
     struct Settings(Mutex<BTreeMap<String, String>>);
@@ -481,35 +516,44 @@ mod tests {
         }
     }
 
-    struct Dest(DestinationConfig);
+    struct Dest(FileStorageConfig);
 
     #[async_trait]
-    impl ExportDestination for Dest {
+    impl FileStorage for Dest {
         fn kind(&self) -> &'static str {
             "local"
         }
         fn describe(&self) -> String {
             self.0.settings.get("path").cloned().unwrap_or_default()
         }
-        async fn test(&self) -> Result<(), ExportError> {
+        async fn test(&self) -> Result<(), FileStorageError> {
             if self.0.settings.get("path").map(String::as_str) == Some("/denied") {
-                Err(ExportError::Denied("read-only".into()))
+                Err(FileStorageError::Denied("read-only".into()))
             } else {
                 Ok(())
             }
         }
-        async fn put(&self, path: &str, _: Vec<u8>) -> Result<String, ExportError> {
-            Ok(path.into())
+        async fn create(&self, _: &str) -> Result<Box<dyn FileWriter>, FileStorageError> {
+            unimplemented!("these tests never write")
+        }
+        async fn open(&self, _: &str) -> Result<Box<dyn FileReader>, FileStorageError> {
+            unimplemented!("these tests never read")
+        }
+        async fn list(&self, _: &str, _: usize) -> Result<Listing, FileStorageError> {
+            Ok(Listing::default())
+        }
+        async fn delete(&self, _: &str) -> Result<(), FileStorageError> {
+            Ok(())
         }
     }
 
     struct Factory(&'static str);
 
-    impl DestinationFactory for Factory {
+    impl FileStorageFactory for Factory {
         fn kind(&self) -> &'static str {
             self.0
         }
-        fn create(&self, c: &DestinationConfig) -> Result<Arc<dyn ExportDestination>, ExportError> {
+        fn create(&self, c: &FileStorageConfig) -> Result<Arc<dyn FileStorage>, FileStorageError> {
             Ok(Arc::new(Dest(c.clone())))
         }
     }
@@ -617,6 +661,45 @@ mod tests {
         uc.save(draft("A", "local", "/x")).await.unwrap();
         assert!(uc.save(draft("A", "local", "/y")).await.is_err());
         assert_eq!(uc.kinds(), vec!["local".to_owned()]);
+    }
+
+    /// The JSON an earlier version wrote (no encryption settings) still loads and can be edited.
+    #[tokio::test]
+    async fn connections_stored_by_an_earlier_version_keep_working() {
+        let (st, se) = (Arc::new(Settings::default()), Arc::new(Secrets::default()));
+        st.set(
+            KEY,
+            r#"[{"name":"Archive","kind":"s3","settings":{"bucket":"b","prefix":"x/"},"secrets":["access_key_id","secret_access_key","session_token"]},{"name":"Mine","kind":"local","settings":{"path":"/data"}}]"#,
+        )
+        .await
+        .unwrap();
+        se.0.lock()
+            .unwrap()
+            .insert("storage/Archive/secret_access_key".into(), "old".into());
+        let uc = make(&st, &se, &["local", "s3"]);
+        uc.load().await.unwrap();
+        assert!(uc.problems().is_empty(), "{:?}", uc.problems());
+        assert_eq!(uc.list().len(), 2);
+        assert!(uc.get("Archive").is_some() && uc.get("Mine").is_some());
+
+        let mut edit = ConnectionDraft {
+            original_name: Some("Archive".into()),
+            name: "Archive".into(),
+            kind: "s3".into(),
+            ..ConnectionDraft::default()
+        };
+        edit.settings.insert("bucket".into(), "b".into());
+        edit.settings.insert("sse".into(), "AES256".into());
+        uc.save(edit.clone()).await.unwrap();
+        assert_eq!(
+            se.0.lock()
+                .unwrap()
+                .get("storage/Archive/secret_access_key")
+                .map(String::as_str),
+            Some("old")
+        );
+        edit.settings.insert("sse".into(), "rot13".into());
+        assert!(uc.save(edit).await.is_err());
     }
 
     #[tokio::test]

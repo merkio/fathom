@@ -19,6 +19,9 @@ pub trait Gateway {
     fn send(&self, command: Command);
     /// The next event from the backend, if one has arrived.
     fn try_recv(&self) -> Option<Event>;
+    /// The front end is quitting: a backend in this process stops its jobs and removes what
+    /// they left unfinished. May block for a few seconds.
+    fn close(&mut self) {}
 }
 
 /// A presenter connected to a backend. A front end calls [`Client::pump`] once per frame and
@@ -38,6 +41,11 @@ impl Client {
         while let Some(event) = self.gateway.try_recv() {
             self.presenter.handle(event);
         }
+    }
+
+    /// See [`Gateway::close`].
+    pub fn close(&mut self) {
+        self.gateway.close();
     }
 
     /// Sends the commands the presenter produced. Call after drawing.

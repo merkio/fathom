@@ -3,7 +3,7 @@
 //! Errors cross the bridge as display strings: the UI only shows them.
 
 use application::export::ExportFormat;
-use application::ports::{HistoryEntry, ModelInfo};
+use application::ports::{HistoryEntry, Listing, ModelInfo};
 use application::usecases::{
     AiSettings, AssistReply, AssistTask, InlineCompletion, InlineSettings, PromptPreview, SavedTab,
     UiPrefs,
@@ -22,6 +22,10 @@ pub struct SessionId(pub u64);
 /// An editor tab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct TabId(pub u64);
+
+/// One export, chosen by the front end that starts it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct JobId(pub u64);
 
 /// One AI request, from the click on "Ask" to its finished reply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -124,7 +128,12 @@ pub enum Command {
         connection: ConnectionId,
         text: String,
     },
-    Cancel(SessionId),
+    /// Cancels the tab's statement, whether it runs or still waits for the session. Nothing
+    /// else running in the session is stopped.
+    Cancel {
+        session: SessionId,
+        tab: TabId,
+    },
     LoadHistory(ConnectionId),
     /// Starts an AI request; the reply streams back as `AiText` events.
     AiAsk(Box<AiAsk>),
@@ -168,12 +177,22 @@ pub enum Command {
         connection: ConnectionId,
         visible: Vec<String>,
     },
-    /// Exports the rows to a new file in a configured destination. Existing files are never
-    /// overwritten.
-    Export {
-        tab: TabId,
+    /// Writes data to a new file in a configured destination, as a job of its own: it reports
+    /// with `ExportStarted`, `ExportProgress` and `ExportFinished`. Existing files are never
+    /// overwritten. Closing the connection cancels it.
+    StartExport {
+        job: JobId,
+        /// The session of the tab (or of the explorer's database). The export uses a session
+        /// of its own, unless this one may hold state a new one lacks; then it runs in this one
+        /// and other work on it waits.
         session: SessionId,
+        /// The tab whose result is exported (`None` for a whole table).
+        tab: Option<TabId>,
+        /// The user confirmed that a statement Fathom cannot understand is executed again.
+        confirmed: bool,
         connection: ConnectionId,
+        /// The database of the server the data is in (`None`: the connection's default).
+        database: Option<String>,
         source: ExportSource,
         /// The configured destination's name.
         destination: String,
@@ -184,6 +203,26 @@ pub enum Command {
         format: ExportFormat,
         /// The table the rows came from, for the SQL format.
         table: Option<String>,
+    },
+    CancelExport(JobId),
+    /// Saves the text as a new `.sql` file in a destination.
+    SaveScript {
+        destination: String,
+        folder: String,
+        name: String,
+        text: String,
+    },
+    /// Lists the `.sql` files of a destination.
+    ListScripts(String),
+    /// Reads a script. It is never run.
+    OpenScript {
+        destination: String,
+        path: String,
+    },
+    /// Deletes a script (only sent after the user confirmed it).
+    DeleteScript {
+        destination: String,
+        path: String,
     },
     /// Lists the configured export destinations.
     LoadDestinations,
@@ -206,19 +245,25 @@ pub enum Command {
 /// Which rows an export holds.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ExportSource {
-    /// Run this statement again, up to the export row cap (may hold more than the grid).
+    /// Run this statement again, without the grid's row limit (may hold more than the grid).
     Query(String),
+    /// Every row of a table or view.
+    Table { schema: String, table: String },
     /// Exactly these rows, already on screen (the user's selection).
     Rows(domain::QueryResult),
 }
 
 impl Command {
-    /// Commands that write settings or keys. The backend runs them one after another in the
-    /// order they were sent; every other command runs concurrently as its own task.
+    /// Commands that write settings or keys, or register and cancel jobs. The backend runs them
+    /// one after another in the order they were sent; every other command runs concurrently as
+    /// its own task.
     pub fn is_ordered(&self) -> bool {
         matches!(
             self,
-            Command::SaveAiSettings(_)
+            // A job is registered before a later cancel or disconnect is looked at.
+            Command::StartExport { .. }
+                | Command::CancelExport(_)
+                | Command::SaveAiSettings(_)
                 | Command::SaveInlineSettings(_)
                 | Command::SaveUiPrefs(_)
                 | Command::SaveVisibility { .. }
@@ -237,9 +282,20 @@ impl Command {
 pub struct ExportDone {
     /// Where the file ended up (a path, an `s3://` URL, ...), for display.
     pub location: String,
-    pub rows: usize,
-    /// More rows existed than the cap allowed.
+    pub rows: u64,
+    pub bytes: u64,
+    /// More rows existed than the configured cap allowed.
     pub truncated: bool,
+}
+
+/// How an export ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ExportOutcome {
+    Done(ExportDone),
+    /// Stopped on request (or because its connection was closed); no file was left.
+    Cancelled,
+    /// Failed; no file was left.
+    Failed(String),
 }
 
 /// Backend to UI.
@@ -342,8 +398,35 @@ pub enum Event {
         name: String,
         result: Result<(), String>,
     },
-    Exported {
-        tab: TabId,
-        result: Result<ExportDone, String>,
+    /// The export left the queue and is running.
+    ExportStarted {
+        job: JobId,
+        /// It runs in the tab's session: other statements there wait until it is done.
+        holds_session: bool,
+    },
+    ExportProgress {
+        job: JobId,
+        rows: u64,
+        bytes: u64,
+    },
+    ExportFinished {
+        job: JobId,
+        outcome: ExportOutcome,
+    },
+    /// Where the saved script is.
+    ScriptSaved(Result<String, String>),
+    Scripts {
+        destination: String,
+        result: Result<Listing, String>,
+    },
+    ScriptOpened {
+        destination: String,
+        path: String,
+        result: Result<String, String>,
+    },
+    ScriptDeleted {
+        destination: String,
+        path: String,
+        result: Result<(), String>,
     },
 }

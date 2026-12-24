@@ -28,5 +28,6 @@ testcontainers-modules = { version = "0.15", features = ["clickhouse"], optional
 clickhouse = { version = "0.15", default-features = false, features = ["rustls-tls-ring", "rustls-tls-native-roots"] }
 
 [dev-dependencies]
+cap = { version = "0.1", features = ["stats"] }
 test-support = { path = "../../../testing/test-support" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }

@@ -11,7 +11,10 @@ pub mod inline;
 pub mod keymap;
 pub mod presenter;
 
-pub use bridge::{AiAsk, AiId, AiTask, Command, Event, ExportDone, ExportSource, SessionId, TabId};
+pub use bridge::{
+    AiAsk, AiId, AiTask, Command, Event, ExportDone, ExportOutcome, ExportSource, JobId, SessionId,
+    TabId,
+};
 pub use client::{Client, Gateway, Notify};
 pub use keymap::{Action, Key, Keymap, Shortcut};
 pub use presenter::Presenter;

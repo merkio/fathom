@@ -2,27 +2,40 @@
 //! `Event`s. The UI thread only ever does non-blocking channel operations.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, PoisonError};
+use std::thread::JoinHandle;
+use std::time::Duration;
 
 use application::error::UseCaseError;
 use application::error_text::describe;
-use application::ports::{DbSession, IntrospectScope, LlmChunk};
+use application::ports::{DbError, DbSession, IntrospectScope, LlmChunk};
 use application::redact::redact;
-use application::usecases::{AssistRequest, ExportResult, InlineRequest, UseCases};
-use domain::{Dialect, QueryRequest, SchemaTree};
+use application::usecases::{AssistRequest, InlineRequest, UseCases};
+use domain::{ConnectionId, Dialect, QueryRequest, SchemaTree};
 use futures::StreamExt;
-use tokio::sync::{Mutex, mpsc, oneshot};
+use tokio::sync::{Mutex, Semaphore, mpsc, oneshot};
 
-use client_core::{
-    AiAsk, AiId, Command, Event, ExportDone, ExportSource, Gateway, Notify, SessionId,
-};
+use client_core::{AiAsk, AiId, Command, Event, Gateway, Notify, SessionId, TabId};
+
+mod exports;
+mod scripts;
+mod sessions;
+
+use exports::Jobs;
+use sessions::{Ran, SessionState, Tabs};
 
 const HISTORY_LIMIT: usize = 200;
+/// Exports that run at once; further ones wait their turn.
+const RUNNING_EXPORTS: usize = 4;
+/// How long quitting waits for jobs to stop and clean up.
+const SHUTDOWN_WAIT: Duration = Duration::from_secs(5);
 
 struct OpenSession {
+    connection: ConnectionId,
     session: Box<dyn DbSession>,
+    state: SessionState,
     dialect: Dialect,
     /// Per-connection read-only mode: only plain reads may run.
     read_only: bool,
@@ -38,6 +51,11 @@ struct Shared {
     /// Running AI requests, each with the channel that stops it.
     ai_stops: Mutex<HashMap<AiId, oneshot::Sender<()>>>,
     next_session: AtomicU64,
+    /// Export jobs that have not ended.
+    jobs: Jobs,
+    export_slots: Semaphore,
+    /// The statements the tabs sent.
+    tabs: Tabs,
     events: Sender<Event>,
     notify: Box<dyn Fn() + Send + Sync>,
 }
@@ -59,9 +77,11 @@ impl Shared {
     }
 }
 
-/// Handle used by the UI to send commands. Dropping it stops the runtime thread.
+/// Handle used by the UI to send commands. Dropping it stops the runtime thread, which first
+/// cancels the export jobs.
 pub struct Backend {
-    commands: mpsc::UnboundedSender<Command>,
+    commands: Option<mpsc::UnboundedSender<Command>>,
+    thread: Option<JoinHandle<()>>,
 }
 
 impl Backend {
@@ -78,11 +98,14 @@ impl Backend {
             sessions: Mutex::new(HashMap::new()),
             ai_stops: Mutex::new(HashMap::new()),
             next_session: AtomicU64::new(1),
+            jobs: Jobs::default(),
+            export_slots: Semaphore::new(RUNNING_EXPORTS),
+            tabs: Tabs::default(),
             events,
             notify: Box::new(notify),
         });
 
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("fathom-runtime".into())
             .spawn(move || {
                 let Ok(runtime) = tokio::runtime::Builder::new_multi_thread()
@@ -94,6 +117,12 @@ impl Backend {
                 };
                 runtime.block_on(async move {
                     while let Some(command) = command_rx.recv().await {
+                        // Noted in arrival order: a cancel must find the statement it means.
+                        match &command {
+                            Command::Execute { tab, .. } => shared.tabs.sent(*tab),
+                            Command::Cancel { tab, .. } => shared.tabs.cancel(*tab),
+                            _ => {}
+                        }
                         if command.is_ordered() {
                             // Quick writes run in arrival order, so a later read or write
                             // always sees (or follows) an earlier one.
@@ -102,16 +131,37 @@ impl Backend {
                             tokio::spawn(handle(shared.clone(), command));
                         }
                     }
+                    // The front end is gone: stop the jobs so they can remove what they left.
+                    shared.jobs.cancel_all();
+                    let _ = tokio::time::timeout(SHUTDOWN_WAIT, shared.jobs.wait()).await;
                 });
+                // A statement that cannot be interrupted must not hold up quitting.
+                runtime.shutdown_timeout(Duration::from_secs(1));
             })
             .ok();
 
-        (Self { commands }, event_rx)
+        (
+            Self {
+                commands: Some(commands),
+                thread,
+            },
+            event_rx,
+        )
     }
 
     /// Non-blocking.
     pub fn send(&self, command: Command) {
-        let _ = self.commands.send(command);
+        if let Some(commands) = &self.commands {
+            let _ = commands.send(command);
+        }
+    }
+
+    /// Stops the runtime and waits until jobs have cleaned up (bounded).
+    pub fn close(&mut self) {
+        self.commands = None;
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
     }
 }
 
@@ -140,6 +190,7 @@ async fn handle(sh: Arc<Shared>, command: Command) {
             sh.emit(Event::Saved(result));
         }
         Command::DeleteConnection(id) => {
+            sh.jobs.cancel_connection(id);
             let result = uc
                 .delete_connection
                 .execute(id)
@@ -173,11 +224,13 @@ async fn handle(sh: Arc<Shared>, command: Command) {
         }
         Command::LoadDatabases(id) => {
             let result = match sh.session(id).await {
-                Ok(open) => open
-                    .session
-                    .list_databases()
-                    .await
-                    .map_err(|e| text(UseCaseError::Db(e))),
+                Ok(open) => {
+                    let _turn = open.state.turn.read().await;
+                    open.session
+                        .list_databases()
+                        .await
+                        .map_err(|e| text(UseCaseError::Db(e)))
+                }
                 Err(e) => Err(e),
             };
             sh.emit(Event::Databases {
@@ -210,7 +263,20 @@ async fn handle(sh: Arc<Shared>, command: Command) {
             }
         }
         Command::Disconnect(id) => {
-            let removed = sh.sessions.lock().await.remove(&id);
+            let (removed, closed) = {
+                let mut sessions = sh.sessions.lock().await;
+                let removed = sessions.remove(&id);
+                let closed = removed.as_ref().map(|r| r.connection).filter(|c| {
+                    // The connection is closed with its last session.
+                    !sessions.values().any(|other| other.connection == *c)
+                });
+                (removed, closed)
+            };
+            if let Some(connection) = closed {
+                sh.jobs.cancel_connection(connection);
+            }
+            // Exports running in this session end with it.
+            sh.jobs.cancel_borrowers(id);
             if let Some(open) = removed {
                 match Arc::try_unwrap(open) {
                     Ok(open) => uc.close_session.execute(open.session).await,
@@ -225,6 +291,7 @@ async fn handle(sh: Arc<Shared>, command: Command) {
         Command::LoadSchema(id) => {
             let result = match sh.session(id).await {
                 Ok(open) => {
+                    let _turn = open.state.turn.read().await;
                     let loaded = uc
                         .browse_schema
                         .execute(open.session.as_ref(), IntrospectScope::All)
@@ -251,20 +318,8 @@ async fn handle(sh: Arc<Shared>, command: Command) {
             text: sql,
         } => {
             let started = std::time::Instant::now();
-            let result = match sh.session(session).await {
-                Ok(open) => uc
-                    .execute_query
-                    .execute_guarded(
-                        connection,
-                        open.session.as_ref(),
-                        QueryRequest::sql(sql),
-                        &open.dialect,
-                        open.read_only,
-                    )
-                    .await
-                    .map_err(text),
-                Err(e) => Err(e),
-            };
+            let result = run_statement(&sh, tab, session, connection, sql).await;
+            sh.tabs.ended(tab);
             // Never log the SQL text: it can contain sensitive literals.
             match &result {
                 Ok(r) => tracing::info!(
@@ -283,8 +338,11 @@ async fn handle(sh: Arc<Shared>, command: Command) {
             }
             sh.emit(Event::QueryFinished { tab, result });
         }
-        Command::Cancel(id) => {
-            if let Ok(open) = sh.session(id).await {
+        Command::Cancel { session, tab } => {
+            // A statement that only waits was dropped when the command arrived.
+            if sh.tabs.is_running(tab)
+                && let Ok(open) = sh.session(session).await
+            {
                 let _ = open.session.cancel().await;
             }
         }
@@ -376,11 +434,14 @@ async fn handle(sh: Arc<Shared>, command: Command) {
         } => {
             let count = changes.changes.len();
             let result = match sh.session(session).await {
-                Ok(open) => uc
-                    .apply_changes
-                    .apply(open.session.as_ref(), open.read_only, changes)
-                    .await
-                    .map_err(text),
+                Ok(open) => {
+                    let _turn = open.state.turn.read().await;
+                    open.state.note(sql_tools::SessionEffect::Writes);
+                    uc.apply_changes
+                        .apply(open.session.as_ref(), open.read_only, changes)
+                        .await
+                        .map_err(text)
+                }
                 Err(e) => Err(e),
             };
             // Counts only: the values and the table contents stay out of the log.
@@ -433,38 +494,47 @@ async fn handle(sh: Arc<Shared>, command: Command) {
                 ))));
             }
         }
-        Command::Export {
-            tab,
+        Command::StartExport {
+            job,
             session,
+            tab,
+            confirmed,
             connection,
+            database,
             source,
             destination,
             folder,
             name,
             format,
             table,
-        } => {
-            let request = ExportRequest {
+        } => exports::start(
+            &sh,
+            job,
+            exports::Request {
                 session,
+                tab,
+                confirmed,
                 connection,
+                database,
                 source,
                 destination,
                 folder,
                 name,
                 format,
                 table,
-            };
-            let result = run_export(&sh, request).await;
-            match &result {
-                // Counts only: never the location (it can contain bucket and folder names).
-                Ok(done) => tracing::info!(
-                    rows = done.rows,
-                    truncated = done.truncated,
-                    "export finished"
-                ),
-                Err(message) => tracing::warn!(error = %redact(message), "export failed"),
-            }
-            sh.emit(Event::Exported { tab, result });
+            },
+        ),
+        Command::CancelExport(job) => exports::cancel(&sh, job),
+        Command::SaveScript {
+            destination,
+            folder,
+            name,
+            text,
+        } => scripts::save(&sh, &destination, &folder, &name, &text).await,
+        Command::ListScripts(destination) => scripts::list(&sh, destination).await,
+        Command::OpenScript { destination, path } => scripts::open(&sh, destination, path).await,
+        Command::DeleteScript { destination, path } => {
+            scripts::delete(&sh, destination, path).await
         }
         Command::LoadSavedQueries => {
             let result = uc.saved_queries.list().await.map_err(text);
@@ -515,7 +585,7 @@ async fn handle(sh: Arc<Shared>, command: Command) {
                 Some(destination) => destination
                     .test()
                     .await
-                    .map_err(|e| text(UseCaseError::Export(e))),
+                    .map_err(|e| text(UseCaseError::Files(e))),
                 None => Err(format!("`{name}` is not a configured destination.")),
             };
             tracing::info!(ok = result.is_ok(), "destination tested");
@@ -526,6 +596,45 @@ async fn handle(sh: Arc<Shared>, command: Command) {
             sh.emit(Event::Models { provider, result });
         }
     }
+}
+
+/// Runs a tab's statement in its session, once it has its turn, and notes what it ran under.
+async fn run_statement(
+    sh: &Shared,
+    tab: TabId,
+    session: SessionId,
+    connection: ConnectionId,
+    sql: String,
+) -> Result<domain::QueryResult, String> {
+    let open = sh.session(session).await?;
+    let Some(_turn) = sh.tabs.turn(tab, &open).await else {
+        return Err(text(UseCaseError::Db(DbError::Cancelled)));
+    };
+    open.state
+        .note(sql_tools::session_effect(&sql, &open.dialect));
+    let changes = open.state.changes();
+    let result = sh
+        .use_cases
+        .execute_query
+        .execute_guarded(
+            connection,
+            open.session.as_ref(),
+            QueryRequest::sql(sql.clone()),
+            &open.dialect,
+            open.read_only,
+        )
+        .await
+        .map_err(text);
+    sh.tabs.record(
+        tab,
+        Ran {
+            session,
+            sql,
+            had_state: open.state.may_differ(),
+            changes,
+        },
+    );
+    result
 }
 
 /// Opens a session of a connection, in its default database or the named one.
@@ -539,7 +648,9 @@ async fn open_session(
         Ok((profile, session)) => {
             let id = SessionId(sh.next_session.fetch_add(1, Ordering::Relaxed));
             let open = Arc::new(OpenSession {
+                connection,
                 session,
+                state: SessionState::default(),
                 dialect: uc.dialect_for(&profile.driver_kind),
                 read_only: profile.read_only(),
                 inline_override: profile.inline_ai(),
@@ -717,68 +828,6 @@ async fn run_inline(sh: &Arc<Shared>, id: AiId, session: SessionId, editor: Stri
     sh.emit(Event::InlineDone { id, error: failure });
 }
 
-/// Re-runs the statement (up to the export cap) and writes it to a **new** file: an existing
-/// file is never overwritten, and a failed export leaves no partial file behind.
-struct ExportRequest {
-    session: SessionId,
-    connection: domain::ConnectionId,
-    source: ExportSource,
-    destination: String,
-    folder: String,
-    name: String,
-    format: application::export::ExportFormat,
-    table: Option<String>,
-}
-
-async fn run_export(sh: &Arc<Shared>, req: ExportRequest) -> Result<ExportDone, String> {
-    use application::export::SqlOptions;
-
-    let uc = &sh.use_cases;
-    let open = sh.session(req.session).await?;
-    let destination = uc
-        .destinations
-        .get(&req.destination)
-        .ok_or_else(|| format!("`{}` is not a configured destination.", req.destination))?;
-    let (rows, truncated) = match req.source {
-        ExportSource::Query(sql) => {
-            let result = ExportResult::new(&uc.execute_query)
-                .fetch(
-                    req.connection,
-                    open.session.as_ref(),
-                    &sql,
-                    &open.dialect,
-                    open.read_only,
-                    uc.export.max_rows,
-                )
-                .await
-                .map_err(text)?;
-            let truncated = result.truncated;
-            (result, truncated)
-        }
-        ExportSource::Rows(result) => (result, false),
-    };
-    let table = req.table.as_deref().unwrap_or("exported_data");
-    let delivered = application::usecases::deliver(
-        destination.as_ref(),
-        &req.folder,
-        &req.name,
-        req.format,
-        &rows,
-        &SqlOptions {
-            table,
-            dialect: &open.dialect,
-        },
-        &uc.encoders,
-    )
-    .await
-    .map_err(text)?;
-    Ok(ExportDone {
-        location: delivered.location,
-        rows: rows.rows.len(),
-        truncated,
-    })
-}
-
 /// A [`Gateway`] that runs the use cases in this process, on a background runtime.
 pub struct LocalGateway {
     backend: Backend,
@@ -800,5 +849,9 @@ impl Gateway for LocalGateway {
 
     fn try_recv(&self) -> Option<Event> {
         self.events.try_recv().ok()
+    }
+
+    fn close(&mut self) {
+        self.backend.close();
     }
 }

@@ -5,7 +5,28 @@ use super::*;
 impl Presenter {
     pub fn handle(&mut self, event: Event) {
         match event {
-            Event::Exported { result, .. } => self.on_exported(result),
+            Event::ExportStarted { job, holds_session } => {
+                self.on_export_started(job, holds_session);
+            }
+            Event::ExportProgress { job, rows, bytes } => {
+                self.on_export_progress(job, rows, bytes);
+            }
+            Event::ExportFinished { job, outcome } => self.on_export_finished(job, outcome),
+            Event::ScriptSaved(result) => self.on_script_saved(result),
+            Event::Scripts {
+                destination,
+                result,
+            } => self.on_scripts(&destination, result),
+            Event::ScriptOpened {
+                destination,
+                path,
+                result,
+            } => self.on_script_opened(&destination, &path, result),
+            Event::ScriptDeleted {
+                destination,
+                path,
+                result,
+            } => self.on_script_deleted(&destination, &path, result),
             Event::SavedQueries(result) => self.on_saved_queries(result),
             Event::QuerySaved { tab, result } => self.on_query_saved(tab, result),
             Event::Destinations {
@@ -206,6 +227,9 @@ impl Presenter {
         self.opening.retain(|(c, _)| *c != connection);
         self.open_errors.retain(|(c, _), _| *c != connection);
         self.open.retain(|o| o.connection != connection);
+        let open = &self.open;
+        self.picked_tables
+            .retain(|t| open.iter().any(|o| o.session == t.session));
         let closing: Vec<TabId> = self
             .tabs
             .iter()

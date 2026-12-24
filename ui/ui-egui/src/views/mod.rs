@@ -9,9 +9,11 @@ mod editor;
 mod export;
 mod history;
 mod instances;
+mod jobs;
 mod palette;
 mod results;
 mod saved;
+mod scripts;
 mod shortcuts_dialog;
 mod sidebar;
 mod storage;
@@ -73,6 +75,8 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
     switch_dialog(ui.ctx(), p);
     storage::show(ui.ctx(), p);
     export::show(ui.ctx(), p);
+    scripts::show(ui.ctx(), p);
+    jobs::show(ui.ctx(), p);
     saved::save_dialog(ui.ctx(), p);
     instances::show(ui.ctx(), p);
     shortcuts_dialog::show(ui.ctx(), p);
@@ -192,6 +196,7 @@ fn header(ui: &mut egui::Ui, p: &mut Presenter) {
             {
                 p.set_theme(next);
             }
+            jobs::indicator(ui, p);
             ui.separator();
             let layout = RichText::new(format!(
                 "\u{25A4}  Layout   {}",
