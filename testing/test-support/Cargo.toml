@@ -11,6 +11,8 @@ workspace = true
 [dependencies]
 domain = { path = "../../core/domain" }
 ports = { path = "../../core/ports" }
+# Completion and diagnostics are checked against what each adapter introspects.
+sql-tools = { path = "../../core/sql-tools" }
 async-trait = "0.1"
 futures = "0.3"
 secrecy = "0.10"

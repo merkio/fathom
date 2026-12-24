@@ -6616,6 +6616,7 @@ dependencies = [
  "ports",
  "secrecy",
  "serde_json",
+ "sql-tools",
 ]
 
 [[package]]
