@@ -5,6 +5,8 @@
 //! reads files), so it always runs in binary mode, which turns them off, with MariaDB's sandbox
 //! and without `LOAD DATA LOCAL`.
 
+mod without_use;
+
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -22,6 +24,7 @@ use sqlx::{AssertSqlSafe, Connection, Executor, Row};
 
 use crate::driver::options;
 use crate::errors::{map_connect_error, map_error};
+use without_use::WithoutUse;
 
 const FORMAT: &str = "mysql-sql";
 const MYSQL: &str = "mysql";
@@ -68,6 +71,16 @@ fn tool_version(output: &str) -> Option<(u32, u32)> {
     let major = numbers.next()?.ok()?;
     let minor = numbers.next().and_then(Result::ok).unwrap_or(0);
     Some((major, minor))
+}
+
+/// The major version in "mysqldump 8.4", as [`check_version`] writes it.
+fn tool_major(shown: &str) -> u32 {
+    shown
+        .rsplit(' ')
+        .next()
+        .and_then(|v| v.split('.').next())
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
 }
 
 struct Server {
@@ -305,6 +318,59 @@ impl MySqlBackup {
             )))
         })?;
         Ok((row.try_get(0).map_err(db)?, row.try_get(1).map_err(db)?))
+    }
+
+    /// The procedures, functions or events of a database as statements the client runs.
+    async fn stored(
+        &self,
+        access: &ServerAccess,
+        database: &str,
+        kind: &str,
+    ) -> Result<String, BackupError> {
+        let mut conn = self.connect(access).await?;
+        let list = if kind == "EVENT" {
+            "SELECT CAST(EVENT_NAME AS CHAR) FROM information_schema.EVENTS
+             WHERE EVENT_SCHEMA = ? AND ? = 'EVENT' ORDER BY 1"
+        } else {
+            "SELECT CAST(ROUTINE_NAME AS CHAR) FROM information_schema.ROUTINES
+             WHERE ROUTINE_SCHEMA = ? AND ROUTINE_TYPE = ? ORDER BY 1"
+        };
+        let rows = sqlx::query(list)
+            .bind(database)
+            .bind(kind)
+            .fetch_all(&mut conn)
+            .await
+            .map_err(db)?;
+        let column = match kind {
+            "PROCEDURE" => "Create Procedure",
+            "FUNCTION" => "Create Function",
+            _ => "Create Event",
+        };
+        let mut out = String::new();
+        for row in rows {
+            let name: String = row.try_get(0).map_err(db)?;
+            let show = sqlx::raw_sql(AssertSqlSafe(format!(
+                "SHOW CREATE {kind} {}.{}",
+                quote(database),
+                quote(&name)
+            )));
+            let shown = conn.fetch_one(show).await.map_err(db)?;
+            let text = |column: &str| -> Result<String, BackupError> {
+                let bytes: Vec<u8> = shown.try_get_unchecked(column).map_err(db)?;
+                String::from_utf8(bytes).map_err(|e| BackupError::Io(e.to_string()))
+            };
+            let mode = text("sql_mode")?.replace('\'', "");
+            out.push_str(&format!("SET sql_mode = '{mode}';\n"));
+            if kind == "EVENT" {
+                let zone = text("time_zone")?.replace('\'', "");
+                out.push_str(&format!("SET time_zone = '{zone}';\n"));
+            }
+            out.push_str(&format!(
+                "DELIMITER $fathom$\n{} $fathom$\nDELIMITER ;\n",
+                text(column)?
+            ));
+        }
+        Ok(out)
     }
 
     async fn run_sql(conn: &mut MySqlConnection, sql: String) -> Result<(), BackupError> {
@@ -587,11 +653,62 @@ impl BackupEngine for MySqlBackup {
                 args.extend(["--no-create-info", "--skip-triggers"].map(str::to_owned));
             }
         }
+        // `mysqldump` before 9 escapes these in its own `use` statement and then finds no
+        // such database. `--databases` quotes it properly (except for routines and events,
+        // which are written here instead), but puts a `USE` into the dump, which would undo
+        // restoring under another name, so that line is taken out.
+        let misquoted = !server.mariadb
+            && tool_major(&tool_version) < 9
+            && database.contains(['"', '\'', '\\']);
+        if misquoted {
+            if database.chars().any(char::is_control) {
+                return Err(BackupError::Unsupported(
+                    "this mysqldump cannot dump a database with such a name; use a 9.x one".into(),
+                ));
+            }
+            args.extend(
+                [
+                    "--databases",
+                    "--no-create-db",
+                    "--skip-routines",
+                    "--skip-events",
+                ]
+                .map(str::to_owned),
+            );
+            if !tables.is_empty() {
+                // With `--databases` tables cannot be named, only left out.
+                for other in self.tables(access, database).await? {
+                    if !tables.iter().any(|t| t.name == other.name) {
+                        args.push(format!("--ignore-table={database}.{}", other.name));
+                    }
+                }
+            }
+        }
         // Everything after this is a name, whatever it starts with.
         args.push("--".into());
         args.push(database.to_owned());
-        args.extend(tables.iter().map(|t| t.name.clone()));
-        self.runner.run(run, None, Some(out), cancel).await?;
+        if misquoted {
+            let programs = tables.is_empty() && content != BackupContent::DataOnly;
+            // Before the dump, so that its views can use the functions.
+            if programs {
+                for kind in ["PROCEDURE", "FUNCTION"] {
+                    let text = self.stored(access, database, kind).await?;
+                    out.write(text.as_bytes()).await?;
+                }
+            }
+            let mut filtered = WithoutUse::new(out, &quote(database));
+            self.runner
+                .run(run, None, Some(&mut filtered), cancel)
+                .await?;
+            filtered.finish().await?;
+            if programs {
+                let events = self.stored(access, database, "EVENT").await?;
+                out.write(events.as_bytes()).await?;
+            }
+        } else {
+            args.extend(tables.iter().map(|t| t.name.clone()));
+            self.runner.run(run, None, Some(out), cancel).await?;
+        }
         Ok(BackupSummary {
             server: server.info(),
             tool_version: Some(tool_version),

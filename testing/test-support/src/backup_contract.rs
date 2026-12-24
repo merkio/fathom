@@ -383,13 +383,13 @@ async fn partial(
         );
         let session = harness.session(&s.third).await;
         for table in &s.chosen {
+            let written = s.tables.iter().find(|t| t.contains(&table.name));
+            let written = written.map_or(table.name.as_str(), String::as_str);
             let sql = format!(
                 "SELECT count(*) FROM {}",
-                (s.table_reference)(&s.third, &table.name)
+                (s.table_reference)(&s.third, written)
             );
-            if table.schema == "public" || table.schema == s.database {
-                must(session.as_ref(), &sql).await;
-            }
+            must(session.as_ref(), &sql).await;
         }
         if let Some(left_out) = &s.left_out {
             let sql = format!(
