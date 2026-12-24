@@ -22,7 +22,7 @@ llm-ollama = ["dep:llm-ollama"]
 export-s3 = ["dep:export-s3"]
 keyring = ["dep:secrets-keyring"]
 # Tests of whole exports against real servers, started with testcontainers (needs Docker).
-containers = ["db-postgres", "db-mysql", "db-clickhouse", "dep:testcontainers-modules"]
+containers = ["db-postgres", "db-mysql", "db-clickhouse", "export-s3", "dep:testcontainers-modules"]
 
 [dependencies]
 domain = { path = "../../core/domain" }

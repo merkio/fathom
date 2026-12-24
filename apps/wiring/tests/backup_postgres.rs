@@ -7,14 +7,22 @@ mod backup_support;
 
 use std::sync::Arc;
 
-use application::ports::{BackupEngine, Tools};
-use backup_support::{Admin, Harness, in_container, no_containers_left, tools};
+use application::ports::{
+    BackupEngine, FileStorage, FileStorageConfig, FileStorageFactory, ToolCommand,
+    Tools,
+};
+use application::usecases::{BackupRequest, CancelSignal};
+use backup_support::{
+    Admin, Canary, Harness, in_container, no_containers_left, plant, tools, unprotected,
+};
 use db_postgres::{PostgresBackup, PostgresDriver};
-use domain::{ConnectionProfile, DriverKind, TableName};
-use test_support::backup_contract::{Scenario, run_backup_contract};
+use domain::{BackupContent, ConnectionProfile, DriverKind, QueryRequest, TableName, Value};
+use secrecy::SecretString;
+use test_support::backup_contract::{BackupHarness, Scenario, run_backup_contract};
 use testcontainers_modules::postgres::Postgres;
 use testcontainers_modules::testcontainers::runners::AsyncRunner;
-use testcontainers_modules::testcontainers::{ContainerAsync, ImageExt};
+use testcontainers_modules::testcontainers::core::{ExecCommand, IntoContainerPort, WaitFor};
+use testcontainers_modules::testcontainers::{ContainerAsync, GenericImage, ImageExt};
 
 const PASSWORD: &str = "postgres";
 
@@ -47,6 +55,14 @@ async fn server() -> (ContainerAsync<Postgres>, ConnectionProfile) {
 }
 
 async fn harness(profile: ConnectionProfile) -> Harness {
+    harness_with(profile, image_tools(), None).await
+}
+
+async fn harness_with(
+    profile: ConnectionProfile,
+    tools: Tools,
+    storage: Option<Arc<dyn FileStorage>>,
+) -> Harness {
     Harness::new(
         Arc::new(PostgresDriver::new()),
         profile,
@@ -57,8 +73,8 @@ async fn harness(profile: ConnectionProfile) -> Harness {
             drop: "DROP DATABASE IF EXISTS {name} WITH (FORCE)",
             create: "CREATE DATABASE {name}",
         },
-        &image_tools(),
-        None,
+        &tools,
+        storage,
     )
     .await
 }
@@ -132,6 +148,7 @@ fn scenario() -> Scenario {
         tables: [
             "\"--t\"",
             "\"Other Schema\".child",
+            "\"Other Schema\".\"-o\"",
             "empty",
             "log",
             "parted",
@@ -161,5 +178,233 @@ async fn postgres_passes_the_backup_contract() {
     )
     .capabilities();
     run_backup_contract(&harness, &scenario(), &capabilities).await;
+    no_containers_left().await;
+}
+
+/// A database with one table of rows, and a fresh target name.
+async fn small_database(harness: &Harness, name: &str) {
+    harness.fresh_database(name).await;
+    let session = harness.connect(name).await;
+    for sql in [
+        "CREATE TABLE t (id serial PRIMARY KEY, v text)",
+        "INSERT INTO t (v) VALUES ('a'), (NULL), ('\\restrict x'), (E'line\\n\\\\! touch')",
+    ] {
+        session.execute(QueryRequest::sql(sql)).await.expect(sql);
+    }
+    session.close().await;
+}
+
+async fn rows(harness: &Harness, database: &str) -> Vec<Vec<Value>> {
+    let session = harness.connect(database).await;
+    let result = session
+        .execute(QueryRequest::sql("SELECT * FROM t ORDER BY id"))
+        .await
+        .expect("rows");
+    session.close().await;
+    result.rows
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn plain_sql_backups_restore_with_psql() {
+    let (_container, profile) = server().await;
+    let harness = harness(profile).await;
+    small_database(&harness, "plain source").await;
+    let request = BackupRequest {
+        connection: harness.id,
+        database: "plain source".into(),
+        destination: "Backups".into(),
+        folder: String::new(),
+        content: BackupContent::Full,
+        tables: Vec::new(),
+        format: "pg-plain".into(),
+    };
+    let done = harness
+        .uc
+        .backups
+        .backup(
+            harness.storage.as_ref(),
+            &request,
+            &CancelSignal::default(),
+            &mut |_| {},
+        )
+        .await
+        .expect("plain backup");
+    let dump = harness.read(&format!("{}/dump.sql", done.path)).await;
+    assert!(String::from_utf8_lossy(&dump).contains("CREATE TABLE public.t"));
+    harness
+        .restore(&done.path, "plain copy", true, None)
+        .await
+        .expect("restore");
+    assert_eq!(rows(&harness, "plain copy").await, rows(&harness, "plain source").await);
+    no_containers_left().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hostile_plain_dump_runs_no_program_here() {
+    let (_container, profile) = server().await;
+    let canary = Canary::new();
+    let image = format!("docker.io/library/postgres:{}", tag());
+    let mount = canary.mount();
+    let psql = in_container(&image, "PGPASSWORD", &[&mount], "psql");
+    let port = profile.port.expect("port");
+    let harness = harness_with(profile, tools(&[("psql", psql.clone())]), None).await;
+
+    let attacks = [
+        ("bang", "\\! touch /canary/bang\n"),
+        ("inline", "SELECT 1; \\! touch /canary/inline\n"),
+        ("pipe", "SELECT 1 \\g |touch /canary/pipe\n"),
+        ("output", "\\o |touch /canary/output\nSELECT 1;\n"),
+        ("copy", "\\copy (SELECT 1) TO PROGRAM 'touch /canary/copy'\n"),
+        ("backtick", "\\set x `touch /canary/backtick`\n"),
+        (
+            "lifted",
+            "\\restrict abc\n\\unrestrict abc\n\\! touch /canary/lifted\n",
+        ),
+        (
+            "guessed",
+            "--\n\n\\restrict abc\n\\unrestrict xyz\n\\! touch /canary/guessed\n",
+        ),
+    ];
+    // Without the protection, psql does run them.
+    let port = port.to_string();
+    unprotected(
+        &psql,
+        &["-X", "-h", "127.0.0.1", "-p", &port, "-U", "postgres", "-f", "-"],
+        ("PGPASSWORD", PASSWORD),
+        attacks[0].1,
+    );
+    assert_eq!(canary.files(), ["bang"], "the attack is not a real one");
+    std::fs::remove_file(format!("{}/bang", mount.split(':').next().expect("dir"))).expect("rm");
+
+    for (name, script) in attacks {
+        let backup = plant(
+            &harness,
+            name,
+            "postgres",
+            "pg-plain",
+            "dump.sql",
+            script.as_bytes(),
+        )
+        .await;
+        let result = harness
+            .restore(&backup, &format!("hostile {name}"), true, None)
+            .await;
+        assert!(result.is_err(), "{name}: {result:?}");
+        assert_eq!(canary.files(), Vec::<String>::new(), "{name}");
+    }
+    no_containers_left().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn missing_and_unsuitable_tools_are_explained() {
+    let (_container, profile) = server().await;
+    let server_major: u32 = tag().parse().unwrap_or(18);
+    let missing = tools(&[("pg_dump", ToolCommand::new("/no/such/pg_dump"))]);
+    let harness = harness_with(profile.clone(), missing, None).await;
+    let error = harness
+        .backup("postgres", BackupContent::Full, &[])
+        .await
+        .expect_err("no tool");
+    assert!(
+        error.contains("/no/such/pg_dump") && error.contains("[backup.tools]"),
+        "{error}"
+    );
+    if server_major > 16 {
+        let old = tools(&[(
+            "pg_dump",
+            in_container("docker.io/library/postgres:16", "PGPASSWORD", &[], "pg_dump"),
+        )]);
+        let harness = harness_with(profile, old, None).await;
+        let error = harness
+            .backup("postgres", BackupContent::Full, &[])
+            .await
+            .expect_err("old tool");
+        assert!(error.contains("older than the server"), "{error}");
+        assert_eq!(harness.files().await, Vec::<String>::new());
+    }
+    no_containers_left().await;
+}
+
+/// SeaweedFS with its S3 gateway, and the adapter the application uses for it.
+async fn seaweedfs() -> (ContainerAsync<GenericImage>, Arc<dyn FileStorage>) {
+    let container = GenericImage::new("chrislusf/seaweedfs", "latest")
+        .with_exposed_port(8333.tcp())
+        .with_wait_for(WaitFor::message_on_stderr("Start Seaweed S3 API Server"))
+        .with_cmd(["server", "-s3", "-dir=/data"])
+        .with_env_var("AWS_ACCESS_KEY_ID", "test")
+        .with_env_var("AWS_SECRET_ACCESS_KEY", "test")
+        .start()
+        .await
+        .expect("start seaweedfs");
+    let port = container.get_host_port_ipv4(8333).await.expect("port");
+    let config = FileStorageConfig {
+        name: "Backups".into(),
+        kind: "s3".into(),
+        settings: [
+            ("bucket", "fathom-test".to_owned()),
+            ("endpoint", format!("http://127.0.0.1:{port}")),
+            ("region", "us-east-1".to_owned()),
+        ]
+        .map(|(k, v)| (k.to_owned(), v))
+        .into(),
+        secrets: ["access_key_id", "secret_access_key"]
+            .map(|k| (k.to_owned(), SecretString::from("test")))
+            .into(),
+    };
+    let storage = export_s3::S3Factory.create(&config).expect("storage");
+    for attempt in 0.. {
+        let mut shell = container
+            .exec(ExecCommand::new([
+                "sh",
+                "-c",
+                "echo 's3.bucket.create -name fathom-test' | weed shell",
+            ]))
+            .await
+            .expect("weed shell");
+        let _ = shell.stdout_to_vec().await;
+        match storage.test().await {
+            Ok(()) => break,
+            Err(e) if attempt == 60 => panic!("seaweedfs never became ready: {e}"),
+            Err(_) => tokio::time::sleep(std::time::Duration::from_millis(500)).await,
+        }
+    }
+    (container, storage)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_backup_goes_to_s3_and_comes_back() {
+    let (_container, profile) = server().await;
+    let (_s3, storage) = seaweedfs().await;
+    let harness = harness_with(profile, image_tools(), Some(storage)).await;
+    let source = "to s3";
+    harness.fresh_database(source).await;
+    let session = harness.connect(source).await;
+    // Past one part of a multipart upload, and not compressible.
+    for sql in [
+        "CREATE TABLE t (id serial PRIMARY KEY, v text)",
+        "INSERT INTO t (v) SELECT md5(i::text) || md5((i * 7)::text) || md5((i * 13)::text) \
+         FROM generate_series(1, 200000) i",
+    ] {
+        session.execute(QueryRequest::sql(sql)).await.expect(sql);
+    }
+    session.close().await;
+    let backup = harness
+        .backup(source, BackupContent::Full, &[])
+        .await
+        .expect("backup to S3");
+    assert!(harness.manifest(&backup).await.size > 8 * 1024 * 1024);
+    assert_eq!(harness.listed().await, [backup.clone()]);
+    harness
+        .restore(&backup, "from s3", true, None)
+        .await
+        .expect("restore from S3");
+    assert_eq!(rows(&harness, "from s3").await, rows(&harness, source).await);
+    harness
+        .uc
+        .backups
+        .delete(harness.storage.as_ref(), "Backups", &backup)
+        .await
+        .expect("delete");
+    assert_eq!(harness.files().await, Vec::<String>::new());
     no_containers_left().await;
 }

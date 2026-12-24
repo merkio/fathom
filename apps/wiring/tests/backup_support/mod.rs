@@ -466,3 +466,97 @@ impl BackupHarness for Harness {
         }
     }
 }
+
+// ---- a backup someone else made ---------------------------------------------------------------
+
+/// Stores `data` as a complete, correct-looking backup, as someone else could.
+pub async fn plant(
+    harness: &Harness,
+    folder: &str,
+    engine: &str,
+    format: &str,
+    data_file: &str,
+    data: &[u8],
+) -> String {
+    use application::ports::ByteSink;
+    let gzip = data_file.ends_with(".gz");
+    let cancel = CancelSignal::default();
+    let mut progress = |_| {};
+    let writer = harness
+        .storage
+        .create(&format!("{folder}/{data_file}"))
+        .await
+        .unwrap();
+    let mut sink = application::backup::StorageSink::new(writer, gzip, &cancel, &mut progress);
+    sink.write(data).await.unwrap();
+    let (_, stored) = sink.finish().await.unwrap();
+    let manifest = Manifest {
+        format_version: 1,
+        engine: engine.into(),
+        server_version: "1".into(),
+        tool_version: None,
+        fathom_version: "0".into(),
+        database: "theirs".into(),
+        content: BackupContent::Full,
+        tables: Vec::new(),
+        created_at: "2026-01-01T00:00:00Z".into(),
+        dump_format: format.into(),
+        data_file: data_file.into(),
+        size: stored.size,
+        sha256: stored.sha256,
+        properties: Default::default(),
+        warnings: Vec::new(),
+    };
+    application::ports::storage::write_file(
+        harness.storage.as_ref(),
+        &manifest_path(folder),
+        &serde_json::to_vec(&manifest).unwrap(),
+    )
+    .await
+    .unwrap();
+    folder.to_owned()
+}
+
+/// A folder of this machine that the tools' containers see as `/canary`: whatever a dump
+/// manages to run leaves a file there.
+pub struct Canary(tempfile::TempDir);
+
+impl Canary {
+    pub fn new() -> Self {
+        Self(tempfile::tempdir().unwrap())
+    }
+
+    pub fn mount(&self) -> String {
+        format!("{}:/canary:z", self.0.path().display())
+    }
+
+    pub fn files(&self) -> Vec<String> {
+        std::fs::read_dir(self.0.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect()
+    }
+}
+
+/// Runs a tool directly, without any of Fathom's protections, to show that what a test feeds
+/// Fathom would otherwise run a program.
+pub fn unprotected(tool: &ToolCommand, args: &[&str], env: (&str, &str), script: &str) {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(&tool.program)
+        .args(&tool.args)
+        .args(args)
+        .env(env.0, env.1)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(script.as_bytes())
+        .unwrap();
+    child.wait().unwrap();
+}

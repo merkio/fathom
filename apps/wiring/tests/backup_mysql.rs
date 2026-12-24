@@ -9,10 +9,12 @@ use std::any::Any;
 use std::sync::Arc;
 
 use application::ports::{BackupEngine, Tools};
-use backup_support::{Admin, Harness, in_container, no_containers_left, tools};
+use backup_support::{
+    Admin, Canary, Harness, in_container, no_containers_left, plant, tools, unprotected,
+};
 use db_mysql::{MySqlBackup, MySqlDriver};
 use domain::{ConnectionProfile, DriverKind, TableName};
-use test_support::backup_contract::{Scenario, run_backup_contract};
+use test_support::backup_contract::{BackupHarness, Scenario, run_backup_contract};
 use testcontainers_modules::testcontainers::ImageExt;
 use testcontainers_modules::testcontainers::runners::AsyncRunner;
 
@@ -167,5 +169,86 @@ async fn mysql_passes_the_backup_contract() {
     )
     .capabilities();
     run_backup_contract(&harness, &scenario(), &capabilities).await;
+    no_containers_left().await;
+}
+
+/// Attacks on the client: each line is one a `mysql` or `mariadb` client obeys by itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hostile_dump_runs_no_program_here_and_reads_no_local_file() {
+    let (_container, profile) = server().await;
+    let canary = Canary::new();
+    let (flavor, key, program) = if mariadb() {
+        ("mariadb", "mariadb", "mariadb")
+    } else {
+        ("mysql", "mysql", "mysql")
+    };
+    let mount = canary.mount();
+    let image = format!("docker.io/library/{flavor}:{}", tag());
+    let client = in_container(&image, "MYSQL_PWD", &[&mount], program);
+    let port = profile.port.expect("port").to_string();
+    let harness = Harness::new(
+        Arc::new(MySqlDriver::new()),
+        profile,
+        Some(PASSWORD),
+        Admin::Server {
+            database: "test",
+            quote: '`',
+            drop: "DROP DATABASE IF EXISTS {name}",
+            create: "CREATE DATABASE {name}",
+        },
+        &tools(&[(key, client.clone())]),
+        None,
+    )
+    .await;
+
+    // Without the protections, the client does run programs.
+    let script = "\\! touch /canary/control\n";
+    let port_argument = format!("--port={port}");
+    unprotected(
+        &client,
+        &["--protocol=TCP", "--host=127.0.0.1", &port_argument, "--user=root"],
+        ("MYSQL_PWD", PASSWORD),
+        script,
+    );
+    // MySQL 9 clients turn `\\!` off by themselves.
+    if canary.files() == ["control"] {
+        std::fs::remove_file(format!("{}/control", mount.split(':').next().expect("dir")))
+            .expect("rm");
+    } else {
+        assert!(!mariadb() && tag().starts_with('9'), "the attack is not a real one");
+    }
+
+    let attacks = [
+        ("bang", "\\! touch /canary/bang\n"),
+        ("system", "system touch /canary/system\n"),
+        ("inline", "SELECT 1; \\! touch /canary/inline\n"),
+        ("comment", "/*! \\! touch /canary/comment */;\n"),
+        ("delimiter", "DELIMITER //\n\\! touch /canary/delimiter\n//\n"),
+        ("tee", "tee /canary/tee\nSELECT 1;\n"),
+        ("short-tee", "\\T /canary/short-tee\nSELECT 1;\n"),
+        ("pager", "pager touch /canary/pager\nSELECT 1;\n"),
+        ("short-pager", "\\P touch /canary/short-pager\nSELECT 1;\n"),
+        ("editor", "SELECT 1 \\e\n"),
+        (
+            "local",
+            "CREATE TABLE got (v text);\nLOAD DATA LOCAL INFILE '/etc/hostname' INTO TABLE got;\n",
+        ),
+        ("source", "source /etc/hostname\n"),
+    ];
+    for (name, script) in attacks {
+        let backup = plant(
+            &harness,
+            name,
+            flavor,
+            "mysql-sql",
+            "dump.sql.gz",
+            script.as_bytes(),
+        )
+        .await;
+        let target = format!("hostile {name}");
+        let result = harness.restore(&backup, &target, true, None).await;
+        assert_eq!(canary.files(), Vec::<String>::new(), "{name}: {result:?}");
+        assert!(result.is_err(), "{name}: {result:?}");
+    }
     no_containers_left().await;
 }
