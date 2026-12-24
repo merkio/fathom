@@ -11,11 +11,12 @@ pub mod schema;
 
 pub use changes::{ApplyOutcome, RowChange, TableChanges};
 pub use connection::{ConnectionId, ConnectionProfile, DriverKind, SecretRef};
-pub use dialect::{Dialect, LimitStyle};
+pub use dialect::{DatabaseModel, Dialect, LimitStyle};
 pub use error::DomainError;
 pub use llm::{ChatMessage, ModelId, ProviderId, Role};
 pub use query::{QueryLanguage, QueryRequest, QueryResult, ResultColumn, Value};
 pub use saved_query::{SavedQuery, SavedQueryId};
 pub use schema::{
-    Catalog, Column, DataType, ForeignKey, Index, Schema, SchemaTree, Table, TableKind,
+    Catalog, Column, DataType, DatabaseInfo, DatabaseList, ForeignKey, Index, Schema, SchemaTree,
+    Table, TableKind,
 };

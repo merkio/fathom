@@ -7,7 +7,10 @@
 use std::collections::BTreeMap;
 
 use clickhouse::Client;
-use domain::{Catalog, Column, DataType, DatabaseInfo, DatabaseList, Index, Schema, SchemaTree, Table, TableKind};
+use domain::{
+    Catalog, Column, DataType, DatabaseInfo, DatabaseList, Index, Schema, SchemaTree, Table,
+    TableKind,
+};
 use ports::{DbError, IntrospectScope};
 use serde_json::Value as Json;
 

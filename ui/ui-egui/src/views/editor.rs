@@ -5,6 +5,7 @@ use client_core::keymap::Action;
 use crate::theme;
 use client_core::bridge::TabId;
 use client_core::presenter::{Presenter, TabState};
+use domain::DatabaseModel;
 
 pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
     tab_bar(ui, p);
@@ -22,26 +23,7 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
     ui.horizontal(|ui| {
         ui.add_space(8.0);
         let pal = *theme::palette(ui);
-        if let Some(tab) = p.selected_tab()
-            && let Some(open) = p.open.iter().find(|o| o.session == tab.session)
-        {
-            let database = p
-                .connections
-                .iter()
-                .find(|c| c.id == open.connection)
-                .map(super::database_label)
-                .filter(|d| !d.is_empty());
-            match database {
-                Some(db) => {
-                    ui.label(RichText::new(&open.name).strong());
-                    ui.label(RichText::new("/").color(pal.text_faint));
-                    ui.label(RichText::new(db).color(pal.text_muted));
-                }
-                None => {
-                    ui.label(RichText::new(&open.name).strong());
-                }
-            }
-        }
+        database_bar(ui, p, id);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_space(8.0);
             let label = format!(
@@ -111,6 +93,86 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
     }
 }
 
+/// The connection of the tab and, where there is a choice, its database.
+fn database_bar(ui: &mut egui::Ui, p: &mut Presenter, id: TabId) {
+    let pal = *theme::palette(ui);
+    let Some(tab) = p.tabs.iter().find(|t| t.id == id) else {
+        return;
+    };
+    let connection = tab.connection;
+    let Some(name) = p
+        .open
+        .iter()
+        .find(|o| o.connection == connection)
+        .map(|o| o.name.clone())
+    else {
+        return;
+    };
+    ui.label(RichText::new(name).strong());
+    if p.model_of(connection) == DatabaseModel::Single {
+        let file = p
+            .connections
+            .iter()
+            .find(|c| c.id == connection)
+            .map(super::database_label)
+            .filter(|d| !d.is_empty());
+        if let Some(file) = file {
+            ui.label(RichText::new("/").color(pal.text_faint));
+            ui.label(RichText::new(file).color(pal.text_muted));
+        }
+        return;
+    }
+    ui.label(RichText::new("/").color(pal.text_faint));
+    let opening = tab.switching.is_some();
+    let detached = tab.session.is_none();
+    let shown = tab
+        .switching
+        .clone()
+        .or_else(|| tab.database.clone())
+        .unwrap_or_else(|| "(no database)".to_owned());
+    let current = tab.database.clone();
+    let mut chosen = None;
+    egui::ComboBox::from_id_salt("tab_database")
+        .selected_text(&shown)
+        .show_ui(ui, |ui| {
+            for d in p.databases_for_tab(id) {
+                let mut label = d.name.clone();
+                if !d.accessible {
+                    label.push_str("  (no access)");
+                } else if d.system {
+                    label.push_str("  (system)");
+                }
+                let selected = current.as_ref() == Some(&d.name);
+                if ui
+                    .add_enabled(d.accessible, egui::Button::selectable(selected, label))
+                    .clicked()
+                {
+                    chosen = Some(d.name);
+                }
+            }
+        });
+    if opening {
+        ui.spinner();
+        ui.label(RichText::new("Opening...").color(pal.text_muted));
+    } else if detached {
+        ui.label(RichText::new("not open").color(pal.text_muted))
+            .on_hover_text("Run the query to open this database");
+    }
+    let set_default = p.can_set_default(id)
+        && ui
+            .add(egui::Button::new(
+                RichText::new("Set as default").color(pal.text_muted),
+            ))
+            .on_hover_text("Start this connection in this database")
+            .clicked();
+    if let Some(database) = chosen {
+        p.switch_database(id, &database);
+    }
+    if set_default {
+        p.set_default_database(id);
+    }
+}
+
 fn tab_bar(ui: &mut egui::Ui, p: &mut Presenter) {
     let pal = *theme::palette(ui);
     let mut select: Option<TabId> = None;
@@ -155,11 +217,7 @@ fn tab_bar(ui: &mut egui::Ui, p: &mut Presenter) {
             }
             ui.add_space(6.0);
         }
-        let session = p
-            .selected_tab()
-            .map(|t| t.session)
-            .or_else(|| p.open.first().map(|o| o.session));
-        if session.is_some()
+        if !p.open.is_empty()
             && ui
                 .add(egui::Button::new("+").frame(false))
                 .on_hover_text("New query tab")
@@ -175,12 +233,7 @@ fn tab_bar(ui: &mut egui::Ui, p: &mut Presenter) {
     if let Some(id) = close {
         p.close_tab(id);
     }
-    if add
-        && let Some(session) = p
-            .selected_tab()
-            .map(|t| t.session)
-            .or_else(|| p.open.first().map(|o| o.session))
-    {
-        p.new_tab(session);
+    if add {
+        p.new_query();
     }
 }

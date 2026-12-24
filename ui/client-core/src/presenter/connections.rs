@@ -73,14 +73,61 @@ impl Presenter {
         }
     }
 
+    /// Disconnects the connection a session belongs to: all its sessions.
     pub fn disconnect(&mut self, session: SessionId) {
-        self.outbox.push(Command::Disconnect(session));
+        let Some(connection) = self
+            .open
+            .iter()
+            .find(|o| o.session == session)
+            .map(|o| o.connection)
+        else {
+            return;
+        };
+        // Whatever changed since the last save, then never again for this opening.
+        self.flush_tabs_of(connection);
+        self.closing.insert(connection);
+        self.opening.retain(|(c, _)| *c != connection);
+        let sessions = self.open.iter().filter(|o| o.connection == connection);
+        self.outbox
+            .extend(sessions.map(|o| Command::Disconnect(o.session)));
     }
 
+    /// Reloads everything the explorer shows of a connection.
+    pub fn refresh_connection(&mut self, connection: ConnectionId) {
+        let shared = self.model_of(connection) == DatabaseModel::Shared;
+        let sessions: Vec<SessionId> = self
+            .open
+            .iter()
+            .filter(|o| o.connection == connection)
+            .map(|o| o.session)
+            .collect();
+        // One session reloads them all on a shared engine.
+        let reload = if shared { 1 } else { sessions.len() };
+        for session in sessions.iter().take(reload) {
+            self.refresh_schema(*session);
+        }
+        if self.model_of(connection) != DatabaseModel::Single
+            && let Some(session) = sessions.first()
+        {
+            self.load_databases(*session);
+        }
+    }
+
+    /// Reloads a session's schema. On a shared engine every session reads the same databases,
+    /// so all of the connection's are reloaded.
     pub fn refresh_schema(&mut self, session: SessionId) {
-        if let Some(open) = self.open.iter_mut().find(|o| o.session == session) {
-            open.schema = Load::Loading;
-            self.outbox.push(Command::LoadSchema(session));
+        let Some(open) = self.open.iter().find(|o| o.session == session) else {
+            return;
+        };
+        let (connection, shared) = (
+            open.connection,
+            open.dialect.databases == DatabaseModel::Shared,
+        );
+        for open in &mut self.open {
+            if open.session == session || (shared && open.connection == connection) {
+                open.schema = Load::Loading;
+                self.outbox.push(Command::LoadSchema(open.session));
+            }
         }
     }
 }

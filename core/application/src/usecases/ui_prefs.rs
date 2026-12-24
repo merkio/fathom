@@ -93,10 +93,7 @@ impl UiPrefsStore {
             explorer: flag(self.settings.get(EXPLORER_KEY).await?, d.explorer),
             results: flag(self.settings.get(RESULTS_KEY).await?, d.results),
             side_panel: flag(self.settings.get(SIDE_PANEL_KEY).await?, d.side_panel),
-            all_databases: flag(
-                self.settings.get(ALL_DATABASES_KEY).await?,
-                d.all_databases,
-            ),
+            all_databases: flag(self.settings.get(ALL_DATABASES_KEY).await?, d.all_databases),
         })
     }
 

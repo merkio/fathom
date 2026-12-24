@@ -3,8 +3,8 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use domain::{
-    ApplyOutcome, DataType, DatabaseList, QueryLanguage, QueryRequest, QueryResult, ResultColumn, SchemaTree,
-    TableChanges, Value,
+    ApplyOutcome, DataType, DatabaseList, QueryLanguage, QueryRequest, QueryResult, ResultColumn,
+    SchemaTree, TableChanges, Value,
 };
 use futures::StreamExt;
 use ports::{DbError, DbSession, IntrospectScope};

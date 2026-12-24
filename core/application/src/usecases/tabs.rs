@@ -51,8 +51,68 @@ impl TabsStore {
         connection: ConnectionId,
         tabs: &[SavedTab],
     ) -> Result<(), StorageError> {
-        let text =
-            serde_json::to_string(tabs).map_err(|e| StorageError::Backend(e.to_string()))?;
+        let text = serde_json::to_string(tabs).map_err(|e| StorageError::Backend(e.to_string()))?;
         self.settings.set(&key(connection), &text).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    use async_trait::async_trait;
+    use futures::executor::block_on;
+
+    use super::*;
+
+    #[derive(Default)]
+    struct Memory(Mutex<HashMap<String, String>>);
+
+    #[async_trait]
+    impl SettingsRepository for Memory {
+        async fn get(&self, key: &str) -> Result<Option<String>, StorageError> {
+            Ok(self.0.lock().expect("lock").get(key).cloned())
+        }
+        async fn set(&self, key: &str, value: &str) -> Result<(), StorageError> {
+            self.0
+                .lock()
+                .expect("lock")
+                .insert(key.into(), value.into());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn tabs_round_trip_per_connection() {
+        let store = TabsStore::new(Arc::new(Memory::default()));
+        let (a, b) = (ConnectionId::new(), ConnectionId::new());
+        let tabs = vec![
+            SavedTab {
+                title: "one".into(),
+                text: "select 1;\nselect 'é'".into(),
+                database: Some("shop".into()),
+                saved: Some(SavedQueryId::new()),
+            },
+            SavedTab {
+                title: "two".into(),
+                text: "x".into(),
+                database: None,
+                saved: None,
+            },
+        ];
+        assert_eq!(block_on(store.load(a)), Ok(vec![]));
+        block_on(store.save(a, &tabs)).expect("save");
+        assert_eq!(block_on(store.load(a)), Ok(tabs));
+        assert_eq!(block_on(store.load(b)), Ok(vec![]));
+    }
+
+    #[test]
+    fn unreadable_content_counts_as_no_tabs() {
+        let settings = Arc::new(Memory::default());
+        let store = TabsStore::new(settings.clone());
+        let id = ConnectionId::new();
+        block_on(settings.set(&key(id), "not json")).expect("set");
+        assert_eq!(block_on(store.load(id)), Ok(vec![]));
     }
 }

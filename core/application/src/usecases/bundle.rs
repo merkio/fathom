@@ -14,8 +14,8 @@ use crate::registry::{DestinationRegistry, DriverRegistry, LlmRegistry};
 use crate::usecases::{
     AiSettingsStore, ApiKeys, ApplyChanges, Assistant, BrowseSchema, CloseSession,
     DeleteConnection, ExecuteOptions, ExecuteQuery, ExplorerVisibilityStore, ListConnections,
-    ListModels, OpenSession, QueryHistory, SaveConnection, SavedQueries, SetDefaultDatabase, StorageConnections,
-    SuggestInline, TabsStore, TestConnection, UiPrefsStore,
+    ListModels, OpenSession, QueryHistory, SaveConnection, SavedQueries, SetDefaultDatabase,
+    StorageConnections, SuggestInline, TabsStore, TestConnection, UiPrefsStore,
 };
 
 /// The adapters (as ports) the use cases need.

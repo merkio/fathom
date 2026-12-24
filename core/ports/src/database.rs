@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use domain::{
-    ApplyOutcome, ConnectionProfile, DatabaseList, Dialect, DriverKind, QueryRequest, QueryResult, SchemaTree,
-    TableChanges,
+    ApplyOutcome, ConnectionProfile, DatabaseList, Dialect, DriverKind, QueryRequest, QueryResult,
+    SchemaTree, TableChanges,
 };
 use secrecy::SecretString;
 use thiserror::Error;

@@ -3,8 +3,8 @@ use std::time::Instant;
 
 use async_trait::async_trait;
 use domain::{
-    ApplyOutcome, DataType, DatabaseInfo, DatabaseList, QueryLanguage, QueryRequest, QueryResult, ResultColumn, SchemaTree,
-    TableChanges, Value,
+    ApplyOutcome, DataType, DatabaseInfo, DatabaseList, QueryLanguage, QueryRequest, QueryResult,
+    ResultColumn, SchemaTree, TableChanges, Value,
 };
 use ports::{DbError, DbSession, IntrospectScope};
 use rusqlite::{Connection, InterruptHandle};

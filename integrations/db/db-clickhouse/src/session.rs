@@ -5,8 +5,8 @@ use std::time::Instant;
 use async_trait::async_trait;
 use clickhouse::Client;
 use domain::{
-    ApplyOutcome, DataType, DatabaseList, QueryLanguage, QueryRequest, QueryResult, ResultColumn, SchemaTree,
-    TableChanges, Value,
+    ApplyOutcome, DataType, DatabaseList, QueryLanguage, QueryRequest, QueryResult, ResultColumn,
+    SchemaTree, TableChanges, Value,
 };
 use ports::{DbError, DbSession, IntrospectScope};
 use serde_json::Value as Json;

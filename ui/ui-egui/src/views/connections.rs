@@ -134,7 +134,7 @@ fn connection_tab(
     });
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
-            field(ui, "Database (or file for SQLite)", pal);
+            field(ui, "Database (optional), or file for SQLite", pal);
             ui.add(egui::TextEdit::singleline(&mut form.database).desired_width(280.0));
         });
         ui.vertical(|ui| {

@@ -1,7 +1,10 @@
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use domain::{ConnectionProfile, DatabaseList, DatabaseModel, Dialect, DriverKind, QueryRequest, QueryResult, SchemaTree};
+use domain::{
+    ConnectionProfile, DatabaseList, DatabaseModel, Dialect, DriverKind, QueryRequest, QueryResult,
+    SchemaTree,
+};
 use ports::{DatabaseDriver, DbError, DbSession, IntrospectScope};
 use secrecy::SecretString;
 

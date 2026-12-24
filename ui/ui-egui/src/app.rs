@@ -45,6 +45,10 @@ impl eframe::App for FathomApp {
         }
         views::show(ui, presenter);
         self.client.flush();
+        // egui draws on input only: wake up when a change to the tabs is due to be saved.
+        if let Some(wait) = self.client.presenter.tabs_save_in(web_time::Instant::now()) {
+            ui.ctx().request_repaint_after(wait);
+        }
     }
 }
 

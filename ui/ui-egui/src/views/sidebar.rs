@@ -3,12 +3,12 @@
 
 use eframe::egui::{self, Frame, Margin, Panel, RichText, Sense};
 
-use domain::ConnectionId;
+use domain::{ConnectionId, DatabaseModel};
 
 use crate::theme;
 use client_core::bridge::SessionId;
 use client_core::keymap::Action;
-use client_core::presenter::{Load, Presenter};
+use client_core::presenter::{DatabaseNode, DatabaseState, Load, Presenter};
 
 use super::saved;
 
@@ -17,7 +17,11 @@ enum Act {
     Connect(ConnectionId),
     Disconnect(SessionId),
     NewQuery(SessionId),
-    Refresh(SessionId),
+    Refresh(ConnectionId),
+    NewQueryIn(ConnectionId, String),
+    OpenDatabase(ConnectionId, String),
+    RefreshDatabase(ConnectionId, String),
+    CloseDatabase(ConnectionId, String),
     Edit(ConnectionId),
     Delete(ConnectionId),
     OpenTable(SessionId, String, String),
@@ -74,6 +78,14 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
             if ui.link("Manage...").clicked() {
                 p.open_instances(None);
             }
+            let mut all = p.prefs.all_databases;
+            if ui
+                .checkbox(&mut all, "All databases")
+                .on_hover_text("Also list system databases and ones you may not open")
+                .changed()
+            {
+                p.toggle_all_databases();
+            }
         });
     });
 
@@ -102,7 +114,13 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
         Some(Act::NewQuery(s)) => {
             p.new_tab(s);
         }
-        Some(Act::Refresh(s)) => p.refresh_schema(s),
+        Some(Act::Refresh(id)) => p.refresh_connection(id),
+        Some(Act::NewQueryIn(c, db)) => {
+            p.new_query_in(c, &db);
+        }
+        Some(Act::OpenDatabase(c, db)) => p.open_database(c, &db),
+        Some(Act::RefreshDatabase(c, db)) => p.refresh_database(c, &db),
+        Some(Act::CloseDatabase(c, db)) => p.close_database(c, &db),
         Some(Act::Edit(id)) => p.edit_connection(id),
         Some(Act::Delete(id)) => p.delete_connection(id),
         Some(Act::OpenTable(s, schema, table)) => p.open_table(s, &schema, &table),
@@ -166,7 +184,7 @@ fn instance(
                             ui.close();
                         }
                         if ui.button("Refresh schema").clicked() {
-                            *act = Some(Act::Refresh(o.session));
+                            *act = Some(Act::Refresh(id));
                             ui.close();
                         }
                         if ui.button("Disconnect").clicked() {
@@ -209,17 +227,34 @@ fn instance(
                 true,
             )
             .show_header(ui, |ui| header(ui))
-            .body(|ui| match &o.schema {
-                Load::Loading => {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label(RichText::new("Loading schema...").color(pal.text_muted));
-                    });
+            .body(|ui| {
+                if let Some(nodes) = p.explorer_databases(id) {
+                    if nodes.is_empty() {
+                        ui.label(RichText::new("No databases shown.").color(pal.text_muted));
+                    }
+                    for node in &nodes {
+                        database(ui, p, id, node, filter, act);
+                    }
+                    return;
                 }
-                Load::Failed(e) => {
-                    ui.label(RichText::new(e).color(pal.danger));
+                match &o.schema {
+                    Load::Loading => loading(ui, "Loading schema..."),
+                    Load::Failed(e) => {
+                        ui.label(RichText::new(e).color(pal.danger));
+                    }
+                    Load::Ready(tree) => {
+                        // Where databases are isolated, the visibility choice is about them,
+                        // not about the schemas of one.
+                        let isolated = o.dialect.databases == DatabaseModel::Isolated;
+                        let shown: Vec<&domain::Schema> = tree
+                            .catalogs
+                            .iter()
+                            .flat_map(|c| &c.schemas)
+                            .filter(|s| isolated || p.is_database_visible(id, &s.name))
+                            .collect();
+                        schemas(ui, p, o.session, &shown, filter, act);
+                    }
                 }
-                Load::Ready(tree) => schemas(ui, p, o.session, o.connection, tree, filter, act),
             });
         }
         None => {
@@ -228,36 +263,148 @@ fn instance(
     }
 }
 
-fn schemas(
+fn loading(ui: &mut egui::Ui, what: &str) {
+    let pal = *theme::palette(ui);
+    ui.horizontal(|ui| {
+        ui.spinner();
+        ui.label(RichText::new(what).color(pal.text_muted));
+    });
+}
+
+fn matches(table: &domain::Table, filter: &str) -> bool {
+    filter.is_empty() || table.name.to_lowercase().contains(filter)
+}
+
+/// One database of a server. Expanding one that is not open opens it.
+fn database(
     ui: &mut egui::Ui,
     p: &Presenter,
-    session: SessionId,
     connection: ConnectionId,
-    tree: &domain::SchemaTree,
+    node: &DatabaseNode<'_>,
     filter: &str,
     act: &mut Option<Act>,
 ) {
     let pal = *theme::palette(ui);
-    let multiple: usize = tree.catalogs.iter().map(|c| c.schemas.len()).sum();
-    for schema in tree
-        .catalogs
+    let found = node
+        .schemas
         .iter()
-        .flat_map(|c| &c.schemas)
-        .filter(|s| p.is_database_visible(connection, &s.name))
-    {
-        let tables: Vec<&domain::Table> = schema
-            .tables
-            .iter()
-            .filter(|t| t.kind == domain::TableKind::Table)
-            .filter(|t| filter.is_empty() || t.name.to_lowercase().contains(filter))
-            .collect();
-        let views: Vec<&domain::Table> = schema
-            .tables
-            .iter()
-            .filter(|t| t.kind == domain::TableKind::View)
-            .filter(|t| filter.is_empty() || t.name.to_lowercase().contains(filter))
-            .collect();
-        if !filter.is_empty() && tables.is_empty() && views.is_empty() {
+        .any(|s| s.tables.iter().any(|t| matches(t, filter)));
+    if !filter.is_empty() && !found && !node.name.to_lowercase().contains(filter) {
+        return;
+    }
+    let id = ui.make_persistent_id(("database", connection.0, &node.name));
+    let current = p
+        .selected_tab()
+        .is_some_and(|t| t.connection == connection && t.database.as_ref() == Some(&node.name));
+    let open_by_default = node.state != DatabaseState::Closed && (current || !filter.is_empty());
+    let state = egui::collapsing_header::CollapsingState::load_with_default_open(
+        ui.ctx(),
+        id,
+        open_by_default,
+    );
+    let was_open = state.is_open();
+    let mut name_clicked = false;
+    let (toggle, _, _) = state
+        .show_header(ui, |ui| {
+            let color = if node.accessible && !node.system {
+                pal.text
+            } else {
+                pal.text_muted
+            };
+            let mut label = RichText::new(&node.name).color(color);
+            if current {
+                label = label.strong();
+            }
+            name_clicked = ui
+                .add(egui::Label::new(label).sense(Sense::click()))
+                .clicked();
+            if !node.accessible {
+                ui.label(RichText::new("no access").size(11.0).color(pal.text_faint));
+            } else if node.system {
+                ui.label(RichText::new("system").size(11.0).color(pal.text_faint));
+            }
+            if !node.accessible {
+                return;
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.menu_button(RichText::new("\u{22EF}").color(pal.text_muted), |ui| {
+                    let db = || node.name.clone();
+                    if ui.button("New query here").clicked() {
+                        *act = Some(Act::NewQueryIn(connection, db()));
+                        ui.close();
+                    }
+                    if ui.button("Refresh").clicked() {
+                        *act = Some(Act::RefreshDatabase(connection, db()));
+                        ui.close();
+                    }
+                    if ui
+                        .add_enabled(node.closable, egui::Button::new("Close"))
+                        .clicked()
+                    {
+                        *act = Some(Act::CloseDatabase(connection, db()));
+                        ui.close();
+                    }
+                });
+            });
+        })
+        .body(|ui| match &node.state {
+            DatabaseState::Closed if !node.accessible => {
+                ui.label(RichText::new("You may not open this database.").color(pal.text_muted));
+            }
+            DatabaseState::Closed => {
+                if ui.link("Open").clicked() {
+                    *act = Some(Act::OpenDatabase(connection, node.name.clone()));
+                }
+            }
+            DatabaseState::Opening => loading(ui, "Opening..."),
+            DatabaseState::Loading => loading(ui, "Loading schema..."),
+            DatabaseState::Failed(e) => {
+                ui.label(RichText::new(e).color(pal.danger));
+                if ui.link("Retry").clicked() {
+                    *act = Some(Act::RefreshDatabase(connection, node.name.clone()));
+                }
+            }
+            DatabaseState::Ready => {
+                let Some(session) = node.session else { return };
+                if node.schemas.iter().all(|s| s.tables.is_empty()) {
+                    ui.label(RichText::new("No tables.").color(pal.text_muted));
+                } else if p.model_of(connection) == DatabaseModel::Shared {
+                    // The database is the schema: no level in between.
+                    for schema in &node.schemas {
+                        schema_groups(ui, p, session, schema, filter, act);
+                    }
+                } else {
+                    schemas(ui, p, session, &node.schemas, filter, act);
+                }
+            }
+        });
+    if name_clicked {
+        let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
+            ui.ctx(),
+            id,
+            open_by_default,
+        );
+        state.toggle(ui);
+        state.store(ui.ctx());
+    }
+    let expanded = !was_open && (name_clicked || toggle.clicked());
+    if expanded && node.state == DatabaseState::Closed && node.accessible {
+        *act = Some(Act::OpenDatabase(connection, node.name.clone()));
+    }
+}
+
+fn schemas(
+    ui: &mut egui::Ui,
+    p: &Presenter,
+    session: SessionId,
+    schemas: &[&domain::Schema],
+    filter: &str,
+    act: &mut Option<Act>,
+) {
+    let pal = *theme::palette(ui);
+    let multiple = schemas.len();
+    for schema in schemas {
+        if !filter.is_empty() && !schema.tables.iter().any(|t| matches(t, filter)) {
             continue;
         }
         let id = ui.make_persistent_id(("schema", session.0, &schema.name));
@@ -270,30 +417,40 @@ fn schemas(
         .show_header(ui, |ui| {
             ui.label(RichText::new(&schema.name).color(pal.text));
         })
-        .body(|ui| {
-            group(
-                ui,
-                p,
-                session,
-                &schema.name,
-                "Tables",
-                &tables,
-                !filter.is_empty() || true,
-                act,
-            );
-            if !views.is_empty() {
-                group(
-                    ui,
-                    p,
-                    session,
-                    &schema.name,
-                    "Views",
-                    &views,
-                    !filter.is_empty(),
-                    act,
-                );
-            }
-        });
+        .body(|ui| schema_groups(ui, p, session, schema, filter, act));
+    }
+}
+
+/// The "Tables" and "Views" of one schema.
+fn schema_groups(
+    ui: &mut egui::Ui,
+    p: &Presenter,
+    session: SessionId,
+    schema: &domain::Schema,
+    filter: &str,
+    act: &mut Option<Act>,
+) {
+    let of_kind = |kind| {
+        schema
+            .tables
+            .iter()
+            .filter(|t| t.kind == kind && matches(t, filter))
+            .collect::<Vec<&domain::Table>>()
+    };
+    let tables = of_kind(domain::TableKind::Table);
+    let views = of_kind(domain::TableKind::View);
+    group(ui, p, session, &schema.name, "Tables", &tables, true, act);
+    if !views.is_empty() {
+        group(
+            ui,
+            p,
+            session,
+            &schema.name,
+            "Views",
+            &views,
+            !filter.is_empty(),
+            act,
+        );
     }
 }
 

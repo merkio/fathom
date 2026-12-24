@@ -5,7 +5,10 @@
 
 use std::collections::BTreeMap;
 
-use domain::{Catalog, Column, DataType, DatabaseInfo, DatabaseList, ForeignKey, Index, Schema, SchemaTree, Table, TableKind};
+use domain::{
+    Catalog, Column, DataType, DatabaseInfo, DatabaseList, ForeignKey, Index, Schema, SchemaTree,
+    Table, TableKind,
+};
 use ports::{DbError, IntrospectScope};
 use sqlx::mysql::MySqlConnection;
 use sqlx::{AssertSqlSafe, Row};

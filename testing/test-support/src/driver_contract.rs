@@ -8,7 +8,10 @@ use std::fmt::Debug;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use domain::{ConnectionProfile, DatabaseModel, QueryRequest, RowChange, SchemaTree, Table, TableChanges, Value};
+use domain::{
+    ConnectionProfile, DatabaseModel, QueryRequest, RowChange, SchemaTree, Table, TableChanges,
+    Value,
+};
 use futures::future::BoxFuture;
 use ports::{DatabaseDriver, DbError, DbSession, IntrospectScope};
 use secrecy::SecretString;

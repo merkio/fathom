@@ -7,8 +7,10 @@ use application::export::ExportFormat;
 use application::llm::StatementKind;
 use application::ports::ModelInfo;
 use application::usecases::AssistReply;
+use application::usecases::SavedTab;
 use application::usecases::{InlineCompletion, InlineSettings};
 use sql_tools::{Suggestion, SuggestionKind, SuggestionSource};
+use web_time::Instant;
 
 fn presenter() -> Presenter {
     let mut p = Presenter::new(vec![(DriverKind::new("postgres"), Dialect::ANSI)], vec![]);
@@ -789,6 +791,7 @@ pub(super) fn saved_cmd(
 }
 
 mod assistant;
+mod databases;
 mod export;
 mod grid;
 mod inline;

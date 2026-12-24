@@ -5,11 +5,12 @@
 use application::export::ExportFormat;
 use application::ports::{HistoryEntry, ModelInfo};
 use application::usecases::{
-    AiSettings, AssistReply, AssistTask, InlineCompletion, InlineSettings, PromptPreview, SavedTab, UiPrefs,
+    AiSettings, AssistReply, AssistTask, InlineCompletion, InlineSettings, PromptPreview, SavedTab,
+    UiPrefs,
 };
 use domain::{
-    ChatMessage, ConnectionId, ConnectionProfile, DatabaseList, DriverKind, ModelId, ProviderId, QueryResult,
-    SchemaTree,
+    ChatMessage, ConnectionId, ConnectionProfile, DatabaseList, DriverKind, ModelId, ProviderId,
+    QueryResult, SchemaTree,
 };
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
