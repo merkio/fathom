@@ -47,6 +47,7 @@ fn scenario(dir: &std::path::Path) -> Scenario {
             .map(str::to_owned)
             .into(),
         table_reference: |_, table| table.to_owned(),
+        refilled: Vec::new(),
         chosen: Vec::new(),
         left_out: None,
         authenticates: false,

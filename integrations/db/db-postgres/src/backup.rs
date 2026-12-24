@@ -349,6 +349,8 @@ impl BackupEngine for PostgresBackup {
                 "Owners and privileges are not restored unless you ask; a plain SQL backup does \
                  not hold them.",
                 "Chosen tables come without the types, functions and other objects they use.",
+                "A data-only restore runs the triggers of the database it loads into, unless a \
+                 superuser restores the custom format.",
             ]
             .map(str::to_owned)
             .into(),
@@ -624,6 +626,17 @@ impl BackupEngine for PostgresBackup {
                 .await?;
             }
         }
+        // Loading data only must not fire the triggers that wrote some of it the first time.
+        // Only a superuser may switch them off.
+        let superuser: bool = sqlx::query(
+            "SELECT current_setting('is_superuser') = 'on'",
+        )
+        .fetch_one(&mut conn)
+        .await
+        .map_err(db)?
+        .try_get(0)
+        .map_err(db)?;
+        let disable_triggers = superuser && spec.manifest.content == BackupContent::DataOnly;
         conn.close().await.map_err(db)?;
 
         match spec.manifest.dump_format.as_str() {
@@ -633,6 +646,9 @@ impl BackupEngine for PostgresBackup {
                 invocation
                     .args
                     .extend(["--exit-on-error", "--single-transaction"].map(str::to_owned));
+                if disable_triggers {
+                    invocation.args.push("--disable-triggers".into());
+                }
                 if !spec.owners {
                     invocation
                         .args
