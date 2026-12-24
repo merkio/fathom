@@ -10,7 +10,7 @@
 
 use application::export::ExportFormat;
 use application::registry::DestinationInfo;
-use application::usecases::{Rerun, rerun_of};
+use application::usecases::{RestorePhase, Rerun, rerun_of};
 use domain::QueryResult;
 
 use super::{Presenter, Status, TabState};
@@ -47,16 +47,31 @@ impl JobState {
     }
 }
 
-/// One export, running or finished.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobKind {
+    Export,
+    Backup,
+    Restore,
+}
+
+/// One job (an export, a backup or a restore), running or finished.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExportJob {
     pub id: JobId,
+    pub kind: JobKind,
     pub connection: ConnectionId,
-    /// The file being written, relative to its destination.
+    /// The file being written, relative to its destination; for a backup or restore, the
+    /// database.
     pub file: String,
     pub destination: String,
     pub rows: u64,
     pub bytes: u64,
+    /// The size of the file being restored.
+    pub total: Option<u64>,
+    /// What a restore is doing.
+    pub phase: Option<RestorePhase>,
+    /// Warnings of a finished backup or restore, or what a cancelled restore left behind.
+    pub note: Option<String>,
     pub state: JobState,
     /// The tab's (or explorer's) session the export was started from.
     pub session: SessionId,
@@ -592,11 +607,15 @@ impl Presenter {
             .unwrap_or_else(|_| name.clone());
         self.jobs.push(ExportJob {
             id: job,
+            kind: JobKind::Export,
             connection,
             file,
             destination: destination.to_owned(),
             rows: 0,
             bytes: 0,
+            total: None,
+            phase: None,
+            note: None,
             state: JobState::Queued,
             session,
             holds_session: false,
@@ -619,7 +638,7 @@ impl Presenter {
         });
     }
 
-    fn job_mut(&mut self, id: JobId) -> Option<&mut ExportJob> {
+    pub(super) fn job_mut(&mut self, id: JobId) -> Option<&mut ExportJob> {
         self.jobs.iter_mut().find(|j| j.id == id)
     }
 
@@ -716,7 +735,7 @@ impl Presenter {
         self.watched_job_ended();
     }
 
-    fn drop_old_jobs(&mut self) {
+    pub(super) fn drop_old_jobs(&mut self) {
         while self.jobs.len() > KEPT_JOBS {
             let Some(at) = self.jobs.iter().position(|j| !j.state.is_active()) else {
                 break;

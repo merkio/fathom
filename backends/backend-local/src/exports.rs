@@ -1,4 +1,4 @@
-//! Export jobs: each runs as its own task with its own database session, so it never holds up a
+//! Jobs (exports, and in `backups` backups and restores). Each export runs as its own task with its own database session, so it never holds up a
 //! tab; it can be cancelled, and is cancelled when its connection closes.
 
 use std::collections::HashMap;
@@ -23,9 +23,13 @@ const CANCEL_AGAIN: Duration = Duration::from_secs(1);
 
 struct Job {
     connection: ConnectionId,
+    /// The database it works on, when it is known.
+    database: Option<String>,
     cancel: CancelSignal,
     /// The tab's session the job runs in, if not one of its own.
     borrows: Option<SessionId>,
+    /// A restore does not use the connection's sessions, so closing them does not stop it.
+    restore: bool,
 }
 
 #[derive(Default)]
@@ -47,8 +51,62 @@ impl Jobs {
         }
     }
 
+    /// The connection was closed: stops what reads through it.
     pub(super) fn cancel_connection(&self, connection: ConnectionId) {
+        self.cancel_where(|job| job.connection == connection && !job.restore);
+    }
+
+    /// The connection was deleted: stops everything on it.
+    pub(super) fn cancel_deleted(&self, connection: ConnectionId) {
         self.cancel_where(|job| job.connection == connection);
+    }
+
+    /// A database is about to be overwritten: stops what reads it.
+    pub(super) fn cancel_readers(&self, connection: ConnectionId, database: &str) {
+        self.cancel_where(|job| {
+            job.connection == connection
+                && !job.restore
+                && job.database.as_deref().is_none_or(|d| d == database)
+        });
+    }
+
+    /// Registers a job and returns its cancel signal; `None` when the id is taken, or when a
+    /// restore into the same database is already running.
+    pub(super) fn register(
+        &self,
+        id: JobId,
+        connection: ConnectionId,
+        database: Option<String>,
+        restore: bool,
+    ) -> Result<Option<CancelSignal>, String> {
+        let mut running = self.lock();
+        if running.contains_key(&id) {
+            return Ok(None); // the same command twice
+        }
+        if restore
+            && running
+                .values()
+                .any(|j| j.restore && j.connection == connection && j.database == database)
+        {
+            return Err("That database is already being restored.".into());
+        }
+        let cancel = CancelSignal::default();
+        running.insert(
+            id,
+            Job {
+                connection,
+                database,
+                cancel: cancel.clone(),
+                borrows: None,
+                restore,
+            },
+        );
+        Ok(Some(cancel))
+    }
+
+    pub(super) fn done(&self, id: JobId) {
+        self.lock().remove(&id);
+        self.ended.notify_waiters();
     }
 
     pub(super) fn cancel_borrowers(&self, session: SessionId) {
@@ -94,21 +152,15 @@ pub(super) struct Request {
 
 /// Registers the job and starts it. Returns at once.
 pub(super) fn start(sh: &Arc<Shared>, job: JobId, request: Request) {
-    let cancel = CancelSignal::default();
-    {
-        let mut running = sh.jobs.lock();
-        if running.contains_key(&job) {
-            return; // the same command twice
-        }
-        running.insert(
-            job,
-            Job {
-                connection: request.connection,
-                cancel: cancel.clone(),
-                borrows: None,
-            },
-        );
-    }
+    let registered = sh.jobs.register(
+        job,
+        request.connection,
+        request.database.clone(),
+        false,
+    );
+    let Ok(Some(cancel)) = registered else {
+        return;
+    };
     let sh = sh.clone();
     tokio::spawn(async move {
         let started = Instant::now();
@@ -142,9 +194,9 @@ pub(super) fn start(sh: &Arc<Shared>, job: JobId, request: Request) {
                 tracing::warn!(job = job.0, elapsed_ms, error = %redact(message), "export failed");
             }
         }
-        sh.jobs.lock().remove(&job);
+        // The event first: whoever sees no job left has all of them.
         sh.emit(Event::ExportFinished { job, outcome });
-        sh.jobs.ended.notify_waiters();
+        sh.jobs.done(job);
     });
 }
 

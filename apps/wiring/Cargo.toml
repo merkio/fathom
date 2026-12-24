@@ -48,7 +48,7 @@ secrecy = "0.10"
 toml = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-testcontainers-modules = { version = "0.15", features = ["postgres", "mysql", "mariadb", "clickhouse"], optional = true }
+testcontainers-modules = { version = "0.15", features = ["postgres", "mysql", "mariadb", "clickhouse", "blocking"], optional = true }
 
 
 [dev-dependencies]

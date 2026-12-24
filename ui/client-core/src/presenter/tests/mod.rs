@@ -795,6 +795,7 @@ pub(super) fn saved_cmd(
 }
 
 mod assistant;
+mod backup;
 mod databases;
 mod export;
 mod grid;

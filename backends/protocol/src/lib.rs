@@ -16,7 +16,7 @@ use secrecy::SecretString;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 /// Bumped on any incompatible change to a message. Client and server must match exactly.
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 
 /// What the front end sends.
 #[derive(Debug, Serialize, Deserialize)]
