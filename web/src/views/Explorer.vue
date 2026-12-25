@@ -151,7 +151,7 @@ function actions(node: TreeNode): MenuItem[] {
         : [item("Connect", () => connections.connect(id), connections.connecting.has(id))];
     const edit: MenuItem[] = isDeclared(profile)
       ? [{ label: "Declared in fathom.toml", disabled: true }]
-      : [item("Edit...", () => connections.edit(id)), item("Delete", () => connections.remove(id))];
+      : [item("Edit...", () => connections.edit(id)), item("Delete", () => connections.requestDelete(id))];
     return [...open, { separator: true }, ...edit];
   }
   if (node.kind === "database" && node.database?.accessible) {

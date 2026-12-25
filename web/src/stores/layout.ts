@@ -39,6 +39,8 @@ export const useLayout = defineStore("layout", () => {
   /** Saved explorer choices (connections without an entry show everything). */
   const visibility = ref(new Map<string, string[]>());
   const instances = ref<InstancesState | null>(null);
+  /** What the side panel shows. */
+  const sideTab = ref<"history" | "ai">("history");
 
   function save(): void {
     useServer().send({ SaveUiPrefs: { ...prefs.value } });
@@ -57,6 +59,14 @@ export const useLayout = defineStore("layout", () => {
     prefs.value[field] = !prefs.value[field];
     if (field === "table_aliases") useServer().generation += 1;
     save();
+  }
+
+  /** Hides the explorer and the side panel; the query and results stay. */
+  function focusMode(): void {
+    if (prefs.value.explorer || prefs.value.side_panel) {
+      prefs.value = { ...prefs.value, explorer: false, side_panel: false };
+      save();
+    }
   }
 
   /** Theme, which databases are listed and how the editor behaves are not part of the layout. */
@@ -269,6 +279,8 @@ export const useLayout = defineStore("layout", () => {
     setTheme,
     toggle,
     resetLayout,
+    focusMode,
+    sideTab,
     onPrefs,
     onVisibility,
     isDatabaseVisible,

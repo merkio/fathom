@@ -20,6 +20,8 @@ import type {
 import { defineStore } from "pinia";
 import { markRaw, ref, shallowRef } from "vue";
 import { useConnections } from "./connections";
+import { useExport } from "./export";
+import { useJobs } from "./jobs";
 import { closeAllEngines, closeEngine, dialectEngine, engineOf, openEngine } from "./engines";
 import { isDeclared } from "./form";
 import { useSaved } from "./saved";
@@ -316,6 +318,9 @@ export const useWorkspace = defineStore("workspace", () => {
     if (execute(t, session, text)) {
       t.executed = text;
       t.ranIn = t.database;
+      if (useJobs().sessionIsHeld(session)) {
+        server().info("Waiting for the export that is using this session.");
+      }
     }
   }
 
@@ -723,6 +728,7 @@ export const useWorkspace = defineStore("workspace", () => {
       for (const k of [...set.keys()]) if (k.startsWith(`${connection}\u0000`)) set.delete(k);
     }
     removeSessions((o) => o.connection === connection);
+    useExport().forgetSessions(open.value.map((o) => o.session));
     for (const t of tabs.value.filter((t) => t.connection === connection)) {
       // The session is already gone; skip the cancel that `closeTab` would send.
       t.state = { kind: "idle" };
@@ -755,13 +761,6 @@ export const useWorkspace = defineStore("workspace", () => {
     removeSessions((x) => x.session === session);
   }
 
-  function onSessionsReopened(database: string, sessions: number[]): void {
-    for (const session of sessions) refreshSchema(session);
-    server().info(
-      `Sessions on \`${database}\` were reconnected: temporary tables and open transactions in them are gone.`,
-    );
-  }
-
   /** The server is gone, and with it every session. Tabs, results and staged edits stay. */
   function connectionLost(): void {
     for (const connection of new Set(open.value.map((o) => o.connection))) {
@@ -776,6 +775,7 @@ export const useWorkspace = defineStore("workspace", () => {
     initialTabs.clear();
     open.value = [];
     closeAllEngines();
+    useExport().forgetSessions([]);
     for (const t of tabs.value) {
       t.session = null;
       t.switching = null;
@@ -1033,7 +1033,6 @@ export const useWorkspace = defineStore("workspace", () => {
     onDisconnected,
     dropForgottenTabs,
     onSessionClosed,
-    onSessionsReopened,
     connectionLost,
     connectionBack,
     onQueryFinished,

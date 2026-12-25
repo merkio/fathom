@@ -1,5 +1,6 @@
 // What the presenter tests of `ui/client-core` set up, for the stores: a recording server, the
 // real WebAssembly engine, and helpers with the same names.
+import { PROTOCOL_VERSION } from "@protocol";
 import type {
   Command,
   ConnectionProfile,
@@ -90,10 +91,11 @@ export function setup(dialects: DialectInfo[] = [dialect("postgres", "Single")])
     layout: useLayout(),
   });
   const welcome: Welcome = {
-    version: 7,
+    version: PROTOCOL_VERSION,
     dialects,
     llm_providers: [],
     host: { hosted: true, secrets_persist: true, storage_kinds: [] },
+    keys: { overrides: [], problems: [] },
   };
   h.server.welcome = welcome;
   h.server.link = { kind: "ready", welcome };
