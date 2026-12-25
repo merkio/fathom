@@ -437,3 +437,117 @@ mod tests {
         assert_eq!(cursor_position("é", 1), (1, 1));
     }
 }
+
+/// The dialogs drawn headless: real frames, with the pointer clicking where a label was drawn.
+#[cfg(test)]
+mod dialog_tests {
+    use client_core::Command;
+    use client_core::presenter::{CellView, Presenter};
+    use domain::{ConnectionProfile, DriverKind};
+    use eframe::egui::{self, Event, PointerButton, Pos2, RawInput, Rect, Shape, vec2};
+
+    fn texts(shape: &Shape, out: &mut Vec<(String, Rect)>) {
+        match shape {
+            Shape::Text(t) => out.push((
+                t.galley.text().to_owned(),
+                Rect::from_min_size(t.pos, t.galley.size()),
+            )),
+            Shape::Vec(shapes) => shapes.iter().for_each(|s| texts(s, out)),
+            _ => {}
+        }
+    }
+
+    fn frame(ctx: &egui::Context, p: &mut Presenter, events: Vec<Event>) -> Vec<(String, Rect)> {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0))),
+            events,
+            ..RawInput::default()
+        };
+        let mut found = Vec::new();
+        let mut output = ctx.run_ui(input, |ui| super::show(ui, p));
+        for clipped in &output.shapes {
+            texts(&clipped.shape, &mut found);
+        }
+        // Nothing is painted: the font textures are not wanted.
+        output.textures_delta.clear();
+        found
+    }
+
+    /// Settles the layout, then returns everything written on the screen.
+    fn draw(ctx: &egui::Context, p: &mut Presenter) -> Vec<(String, Rect)> {
+        frame(ctx, p, Vec::new());
+        frame(ctx, p, Vec::new())
+    }
+
+    fn shown(drawn: &[(String, Rect)], text: &str) -> bool {
+        drawn.iter().any(|(t, _)| t.contains(text))
+    }
+
+    fn click(ctx: &egui::Context, p: &mut Presenter, label: &str) {
+        let drawn = draw(ctx, p);
+        let at = drawn
+            .iter()
+            .find(|(t, _)| t == label)
+            .unwrap_or_else(|| panic!("no `{label}` on the screen"))
+            .1
+            .center();
+        let button = |pressed| Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(ctx, p, vec![Event::PointerMoved(at), button(true)]);
+        frame(ctx, p, vec![button(false)]);
+    }
+
+    fn context() -> egui::Context {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, application::usecases::ThemePreference::Light);
+        ctx
+    }
+
+    #[test]
+    fn deleting_a_connection_is_asked_about_and_only_yes_deletes() {
+        let ctx = context();
+        let mut p = Presenter::new(Vec::new(), Vec::new());
+        let profile = ConnectionProfile::new("Warehouse", DriverKind::new("postgres"), "db");
+        let id = profile.id;
+        p.connections = vec![profile];
+        p.take_commands();
+
+        p.request_delete_connection(id);
+        assert!(shown(&draw(&ctx, &mut p), "Delete `Warehouse`"));
+        click(&ctx, &mut p, "Keep it");
+        assert_eq!(p.deleting_connection, None);
+        assert!(p.take_commands().is_empty());
+
+        p.request_delete_connection(id);
+        click(&ctx, &mut p, "Delete connection");
+        assert!(matches!(
+            p.take_commands().as_slice(),
+            [Command::DeleteConnection(deleted)] if *deleted == id
+        ));
+    }
+
+    #[test]
+    fn the_viewer_shows_the_value_and_copies_it() {
+        let ctx = context();
+        let mut p = Presenter::new(Vec::new(), Vec::new());
+        p.viewer = Some(CellView {
+            column: "payload".into(),
+            data_type: "bytea".into(),
+            size: "3 bytes".into(),
+            text: "00000000  41 42 00".into(),
+            null: false,
+            binary: true,
+        });
+        let drawn = draw(&ctx, &mut p);
+        for text in ["payload", "bytea, 3 bytes", "41 42 00"] {
+            assert!(shown(&drawn, text), "{text}");
+        }
+        click(&ctx, &mut p, "Copy");
+        click(&ctx, &mut p, "Done");
+        assert!(p.viewer.is_none());
+    }
+}
