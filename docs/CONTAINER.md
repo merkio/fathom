@@ -80,7 +80,7 @@ corresponding source (Debian's source packages, and MySQL's downloads).
 | Part | Licence | Where in the image |
 |---|---|---|
 | Fathom | Apache-2.0 | `/usr/share/doc/fathom/LICENSE` |
-| Rust crates in `fathom-server` and `sql-wasm` (about 340) | Mostly MIT and/or Apache-2.0; also Unicode-3.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, MPL-2.0 (one crate, unmodified) and a few others, all on the allow list in `deny.toml` | `/usr/share/doc/fathom/third-party/rust/` (each crate's own files; a few ship none, then `CRATE.txt` names the licence) |
+| Rust crates in `fathom-server` and `sql-wasm` (about 340) | Mostly MIT and/or Apache-2.0; also Unicode-3.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, MPL-2.0 (one crate, unmodified) and a few others, all on the allow list in `deny.toml` | `/usr/share/doc/fathom/third-party/rust/` (each crate's own files; a few ship none, then `CRATE.txt` names the licence, whose text is in `_texts/`) |
 | npm packages in the web app | MIT; the Inter and JetBrains Mono fonts OFL-1.1 | `/usr/share/doc/fathom/third-party/web/` |
 | PostgreSQL client and `libpq` (apt.postgresql.org) | PostgreSQL Licence | `/usr/share/doc/postgresql-client-18/`, `/usr/share/doc/libpq5/` |
 | MariaDB client (Debian) | GPL-2.0 | `/usr/share/doc/mariadb-client/` |

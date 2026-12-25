@@ -672,7 +672,7 @@ impl Results {
                                 "Mark the ticked rows for deletion; nothing is deleted until you \
                                  apply"
                             } else {
-                                "These results cannot be edited (see the README)"
+                                "Only a plain SELECT from one table with a primary key can be edited, on a connection that is not read-only"
                             })
                             .on_click(Self::on_tab(
                                 &self.model,

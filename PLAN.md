@@ -3,6 +3,8 @@
 A desktop database client (DBeaver-style) written in Rust, with LLM assistance.
 Written to be executed step by step in Claude Code. Work one milestone at a time. Each milestone ends with a passing `cargo test` and `cargo clippy`.
 
+Part 1 (sections 1-7) is the plan of the first version, kept for its reasoning; its milestones are done. **Part 2 (sections 8-10) is current and wins where they differ**, and it is done too (`PROGRESS.md`). How the code is laid out today: `CLAUDE.md` and `docs/DEVELOPMENT.md`.
+
 ## 1. Decisions
 
 ### Confirmed by you
@@ -31,39 +33,27 @@ Written to be executed step by step in Claude Code. Work one milestone at a time
 
 ## 2. Architecture (Clean Architecture)
 
-Dependencies point inward only: `ui` → `application` → `domain`. Adapters (infra) implement ports defined in `application`. Only the `app` binary knows concrete types.
+Dependencies point inward only: front end → `client-core` → `application` → `ports` → `domain`. Integrations implement the traits in `ports`. Only `apps/*` know concrete types.
 
 ```
 fathom/
-├── Cargo.toml                  # workspace
-├── CLAUDE.md                   # rules for Claude Code
-├── PLAN.md
-├── core/
-│   ├── domain/                 # entities & value objects. No I/O, no async, no framework deps
-│   ├── ports/                  # traits implemented by integrations (+ registries)
-│   ├── sql-tools/              # pure SQL lexer, completion, row-edit statements
-│   └── application/            # use cases + prompt building
-├── integrations/
-│   ├── db/                     # db-postgres, db-mysql, db-sqlite, db-clickhouse
-│   ├── llm/                    # llm-anthropic, llm-openai, llm-ollama
-│   ├── export/                 # export-local, export-s3, export-parquet
-│   ├── storage/                # storage-sqlite (repositories)
-│   └── secrets/                # secrets-keyring, secrets-memory
-├── ui/                         # client-core (presenter, messages, Gateway) + ui-egui (more frontends later)
-├── backends/                   # backend-local (in-process Gateway), protocol (wire messages), server-http (WebSocket host), backend-remote (WebSocket Gateway)
-├── apps/                       # wiring (composition root, config, logging) + app (desktop), server (WebSocket host), web (browser, wasm)
-└── testing/                    # test-support: contract suites, fakes
+├── core/            domain, ports, sql-tools, application
+├── integrations/    db/, llm/, export/, storage/, secrets/, tools/
+├── ui/              client-core (presenter, messages, Gateway), ui-egui, ui-gpui
+├── backends/        backend-local, protocol, server-http, backend-remote
+├── apps/            wiring (composition root), app (egui), desktop (GPUI), server, sql-wasm
+├── web/             the Vue web UI
+├── testing/         test-support: contract suites, fakes
+└── packaging/       what a release packs
 ```
 
-### Layer rules (enforced, see M0)
-- `domain`: depends only on `serde`, `thiserror`, `uuid`. No `tokio`, `sqlx`, `reqwest`, `egui`.
-- `application`: depends on `domain`, `async-trait`, `futures`, `sqlparser`. No concrete drivers or UI.
-- Adapters: depend on `application` (for the ports) and `domain`. They never depend on each other.
-- `client-core`: depends on `application` and `domain`; no UI framework, no async runtime.
-- `ui-egui`: depends on `client-core`, `application` and `domain`. It never imports `sqlx`, `reqwest` or any adapter.
-- `app`: the only crate that depends on everything.
+### Layer rules (enforced by `testing/test-support/tests/architecture.rs`)
+- `domain`: no I/O, no async runtime, no database, HTTP or UI crates.
+- `ports`: traits and plain data; `application`: use cases over `ports`. No concrete drivers or UI.
+- Integrations depend on `domain` and `ports`, never on `application` or each other.
+- `client-core`: no UI framework, no async runtime. Views never import an integration.
 
-### Domain (crates/domain)
+### Domain (core/domain)
 - `ConnectionProfile { id, name, driver_kind, host, port, database, username, secret_ref, options }` (no password field)
 - `DriverKind` (newtype over a string id such as `"postgres"`, not a closed enum, so new DBs don't touch domain)
 - Schema model: `Catalog → Schema → Table/View → Column`, plus `Index`, `ForeignKey`, `DataType`
@@ -72,7 +62,7 @@ fathom/
 - LLM concepts: `ChatMessage`, `Role`, `ModelId`, `ProviderId`
 - `DomainError`
 
-### Ports (crates/application/src/ports)
+### Ports (core/ports)
 ```rust
 #[async_trait] trait DatabaseDriver { fn kind(&self) -> DriverKind; fn dialect(&self) -> Dialect;
     async fn connect(&self, profile: &ConnectionProfile, secret: Option<SecretString>)
@@ -88,14 +78,14 @@ trait ConnectionRepository, QueryHistoryRepository, SettingsRepository, SecretSt
 ```
 `DriverRegistry` and `LlmRegistry` map ids to `Arc<dyn …>`. **Adding ClickHouse = new `db-clickhouse` crate implementing `DatabaseDriver` + one `registry.register(...)` line in `app`.** No other crate changes.
 
-### Use cases (crates/application/src/usecases)
+### Use cases (core/application)
 - Connections: `SaveConnection`, `ListConnections`, `DeleteConnection`, `TestConnection`, `OpenSession`, `CloseSession`
 - Data: `BrowseSchema`, `ExecuteQuery` (row limit, timeout, cancel), `ExportResult` (CSV/JSON), `QueryHistory`
 - LLM: `GenerateSql` (NL→SQL), `ExplainSql`, `OptimizeSql`, `FixSql` (given error), `ChatAboutSchema` (streaming, multi-turn)
 - Autocomplete: `CompleteSql` (schema-aware, local, no LLM) and `SuggestInline` (LLM ghost-text, opt-in). Both return a common `Suggestion { range, text, kind, source }` so the editor treats them uniformly. See section 3a.
 - Support: `SchemaContextBuilder` (prunes the schema to fit a token budget, ranks tables by relevance to the question), `PromptBuilder` (versioned templates per feature, dialect-aware), `SqlSafetyGuard` (classify statements as read/write/DDL via `sqlparser`; applies to LLM output)
 
-### UI (crates/ui-egui)
+### UI (ui/client-core and its front ends)
 - Pattern: each screen has a `State`, a `Presenter` (calls use cases) and a `View` (pure egui drawing). Views contain no business logic.
 - Async bridge: a `tokio` runtime on a background thread. The UI sends `Command`s over a channel, and results/stream chunks come back as `Event`s. Call `ctx.request_repaint()` on every event. Never block the UI thread.
 - Screens: connection manager, schema tree (left), tabbed SQL editor (centre) with result grid (virtualized, `egui_extras::TableBuilder`), history, AI side panel (Generate / Explain / Optimize / Fix / Chat), settings (providers, models, privacy toggles).
@@ -261,6 +251,8 @@ egui first, because it already works.
 ### N7. Parity and release
 - `docs/PARITY.md` complete for all three front ends; headless egui tests; documentation; both desktop apps in releases.
 
+All milestones N1-N7 are done; no release has been made from them yet.
+
 ## 10. Tests
 - Integration: testcontainers per engine and version, including restricted users, backup round trips and S3 streaming. moto for quick S3 tests, SeaweedFS for realistic ones. NFS/SMB are tested as folders. Dump tools run inside the database containers.
-- End to end: Playwright in Chromium against the real server is required. GPUI and egui have headless UI tests; a GPUI smoke test in a real window is informational at first.
+- End to end: Playwright in Chromium against the real server is required. GPUI and egui have headless UI tests; the built GPUI binary is driven through one journey per server engine on a virtual display, and a smoke test of it stays informational.

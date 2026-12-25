@@ -115,7 +115,7 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
                         .on_hover_text(if editable {
                             "Mark the ticked rows for deletion; nothing is deleted until you apply"
                         } else {
-                            "These results cannot be edited (see the README)"
+                            "Only a plain SELECT from one table with a primary key can be edited, on a connection that is not read-only"
                         })
                         .clicked()
                     {
