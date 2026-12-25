@@ -90,7 +90,8 @@ docker run --rm -p 127.0.0.1:8787:8787 -e FATHOM_SERVER_ALLOW_REMOTE=1 \
   -v fathom-data:/data --read-only --tmpfs /tmp --cap-drop ALL fathom
 ```
 
-The server listens on this machine only unless told otherwise; read [Security](#security) before
+The container prints its token in a `http://0.0.0.0:8787/#token=...` address: open it as
+`http://127.0.0.1:8787/#token=...`. The server listens on this machine only unless told otherwise; read [Security](#security) before
 changing that. [`docs/SERVER.md`](docs/SERVER.md) covers the web app, its keys and what a server
 does not allow.
 
