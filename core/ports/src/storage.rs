@@ -68,6 +68,7 @@ impl fmt::Debug for FileStorageConfig {
 pub struct StoredFile {
     /// Relative to the storage's root (not to the listed folder).
     pub path: String,
+    #[serde(with = "domain::wire::text")]
     pub size: u64,
     pub modified: Option<SystemTime>,
 }

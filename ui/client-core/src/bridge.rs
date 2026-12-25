@@ -312,7 +312,9 @@ impl Command {
 pub struct ExportDone {
     /// Where the file ended up (a path, an `s3://` URL, ...), for display.
     pub location: String,
+    #[serde(with = "domain::wire::text")]
     pub rows: u64,
+    #[serde(with = "domain::wire::text")]
     pub bytes: u64,
     /// More rows existed than the configured cap allowed.
     pub truncated: bool,
@@ -453,7 +455,9 @@ pub enum Event {
     },
     ExportProgress {
         job: JobId,
+        #[serde(with = "domain::wire::text")]
         rows: u64,
+        #[serde(with = "domain::wire::text")]
         bytes: u64,
     },
     ExportFinished {
@@ -473,8 +477,10 @@ pub enum Event {
         job: JobId,
         /// For a restore: whether it still checks the file or restores it.
         phase: Option<RestorePhase>,
+        #[serde(with = "domain::wire::text")]
         bytes: u64,
         /// The size of the data file, when it is known.
+        #[serde(with = "domain::wire::optional_text")]
         total: Option<u64>,
     },
     BackupFinished {

@@ -77,6 +77,7 @@ pub struct BackupDone {
     pub path: String,
     /// Where the data file is, for display.
     pub location: String,
+    #[serde(with = "domain::wire::text")]
     pub size: u64,
     pub warnings: Vec<String>,
 }
@@ -394,8 +395,8 @@ impl Backups {
             properties: summary.properties,
             warnings: summary.warnings.clone(),
         };
-        let bytes = serde_json::to_vec_pretty(&manifest)
-            .map_err(|e| UseCaseError::Blocked(e.to_string()))?;
+        let bytes =
+            manifest_file(&manifest).map_err(|e| UseCaseError::Blocked(e.to_string()))?;
         if let Err(e) = write_file(storage, &manifest_path(&dir), &bytes).await {
             // Without a manifest it is incomplete and could never be used; this run made it.
             let _ = storage
@@ -662,6 +663,14 @@ impl Backups {
         warnings.extend(manifest.warnings.clone());
         Ok(RestoreDone { warnings })
     }
+}
+
+/// The manifest as it is stored. Messages write its size as text (JavaScript could not hold a
+/// large one exactly); the file keeps the number that every version of Fathom reads.
+fn manifest_file(manifest: &Manifest) -> serde_json::Result<Vec<u8>> {
+    let mut value = serde_json::to_value(manifest)?;
+    value["size"] = manifest.size.into();
+    serde_json::to_vec_pretty(&value)
 }
 
 async fn read_manifest(storage: &dyn FileStorage, dir: &str) -> Result<Manifest, String> {

@@ -71,6 +71,7 @@ pub struct BackupRecord {
     pub path: String,
     pub content: domain::BackupContent,
     pub started_at: SystemTime,
+    #[serde(with = "domain::wire::text")]
     pub size: u64,
     /// `None` when it succeeded.
     pub error: Option<String>,

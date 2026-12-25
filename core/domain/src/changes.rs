@@ -45,8 +45,10 @@ impl TableChanges {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApplyOutcome {
     /// Statements that ran.
+    #[serde(with = "crate::wire::text")]
     pub applied: usize,
     /// Rows the database reports as changed. `None` when it cannot say (ClickHouse mutations).
+    #[serde(with = "crate::wire::optional_text")]
     pub rows_affected: Option<u64>,
     /// All changes were applied atomically (false for databases without transactions).
     pub atomic: bool,

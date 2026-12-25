@@ -35,17 +35,25 @@ impl QueryRequest {
 }
 
 /// A typed result cell.
+///
+/// In messages (see [`crate::wire`]): `"Null"`, `{"Bool":true}`, `{"Int":"-9223372036854775808"}`
+/// (digits in a string), `{"Float":1.5}` or `{"Float":"NaN"}`, `{"Decimal":"0.10"}`,
+/// `{"Text":"a"}`, `{"Bytes":"AAE="}` (base64), `{"Temporal":"2026-01-02T03:04:05"}` and
+/// `{"Json":"{...}"}`. An integer that does not fit 64 signed bits (a `UInt64` near its top)
+/// arrives from an adapter as a `Decimal`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Value {
     Null,
     Bool(bool),
-    Int(i64),
-    Float(f64),
+    Int(#[serde(with = "crate::wire::text")] i64),
+    Float(#[serde(with = "crate::wire::float")] f64),
     /// Exact numeric kept as text to avoid precision loss.
     Decimal(String),
     Text(String),
-    Bytes(Vec<u8>),
-    /// Date, time or timestamp in ISO-8601 text form.
+    Bytes(#[serde(with = "crate::wire::base64")] Vec<u8>),
+    /// Date, time or timestamp in ISO-8601 text form, as the database gives it: with or
+    /// without a zone, and with its range (years past 9999, `infinity`), so never assume it
+    /// parses as a JavaScript `Date`.
     Temporal(String),
     /// JSON document as text.
     Json(String),
@@ -79,6 +87,7 @@ pub struct ResultColumn {
 pub struct QueryResult {
     pub columns: Vec<ResultColumn>,
     pub rows: Vec<Vec<Value>>,
+    #[serde(with = "crate::wire::optional_text")]
     pub rows_affected: Option<u64>,
     pub elapsed: Duration,
     pub truncated: bool,
