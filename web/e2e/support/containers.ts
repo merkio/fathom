@@ -1,12 +1,14 @@
 // The database servers of one run: started once, seeded, and removed afterwards.
 import { GenericContainer, Wait, type StartedTestContainer } from "testcontainers";
 import { ADMIN_PASSWORD, LIMITED_PASSWORD } from "./databases.ts";
+import { BUCKET, S3_KEY, S3_SECRET } from "./s3.ts";
 import { clickhouseSeed, mysqlSeed, postgresSeed, postgresShopSeed, postgresWideSeed } from "./seed.ts";
 
 const IMAGES = {
   postgres: "docker.io/library/postgres:18",
   mysql: "docker.io/library/mysql:8.4",
   clickhouse: "docker.io/clickhouse/clickhouse-server:latest",
+  seaweedfs: "docker.io/chrislusf/seaweedfs:latest",
 };
 
 const SCRIPT = "/tmp/seed.sql";
@@ -74,8 +76,35 @@ async function clickhouse(): Promise<StartedTestContainer> {
   return c;
 }
 
+/** An S3 server, with the filer API to look at what was stored. */
+async function seaweedfs(): Promise<StartedTestContainer> {
+  const c = await new GenericContainer(IMAGES.seaweedfs)
+    .withCommand(["server", "-s3", "-dir=/data"])
+    .withEnvironment({ AWS_ACCESS_KEY_ID: S3_KEY, AWS_SECRET_ACCESS_KEY: S3_SECRET })
+    .withExposedPorts(8333, 8888)
+    .withWaitStrategy(Wait.forLogMessage("Start Seaweed S3 API Server"))
+    .withStartupTimeout(180_000)
+    .start();
+  publish("S3", c, 8333);
+  process.env.FATHOM_E2E_FILER_PORT = String(c.getMappedPort(8888));
+  // The gateway answers before the volume server can take data.
+  for (let attempt = 0; ; attempt++) {
+    const made = await c.exec(["sh", "-c", `echo "s3.bucket.create -name ${BUCKET}" | weed shell`]);
+    const filer = `http://${c.getHost()}:${c.getMappedPort(8888)}/buckets/${BUCKET}/ready.txt`;
+    const form = new FormData();
+    form.set("file", new Blob(["ready"]), "ready.txt");
+    const stored = await fetch(filer, { method: "POST", body: form }).catch(() => null);
+    if (made.exitCode === 0 && stored?.ok) {
+      await fetch(filer, { method: "DELETE" });
+      return c;
+    }
+    if (attempt === 60) throw new Error(`SeaweedFS never became ready: ${made.output}`);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+}
+
 export default async function setup(): Promise<() => Promise<void>> {
-  const started = await Promise.allSettled([postgres(), mysql(), clickhouse()]);
+  const started = await Promise.allSettled([postgres(), mysql(), clickhouse(), seaweedfs()]);
   const containers = started.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
   const stop = async () => {
     await Promise.all(containers.map((c) => c.stop()));

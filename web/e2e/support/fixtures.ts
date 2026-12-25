@@ -2,6 +2,7 @@
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { Api } from "./api.ts";
 import type { Login } from "./databases.ts";
+import { FakeLlm } from "./llm.ts";
 import { Server } from "./server.ts";
 
 export { expect };
@@ -13,7 +14,14 @@ export const test = base.extend<{
   serverEnv: Record<string, string>;
   server: Server;
   api: Api;
+  /** A model provider of the test's own (point the server at it with `serverEnv`). */
+  llm: FakeLlm;
 }>({
+  llm: async ({}, use) => {
+    const llm = await FakeLlm.start();
+    await use(llm);
+    await llm.stop();
+  },
   config: "",
   serverEnv: {},
   server: async ({ config, serverEnv }, use, info) => {
@@ -146,4 +154,14 @@ export async function connected(page: Page, server: Server, api: Api, login: Log
   await app.goto(server);
   await app.connect(login.profile.name);
   return app;
+}
+
+/** A dialog by its title. */
+export const dialog = (page: Page, name: string) => page.getByRole("dialog", { name, exact: true });
+
+/** Opens the command palette and runs the first thing found. */
+export async function command(page: Page, query: string): Promise<void> {
+  await page.getByRole("button", { name: /^Command palette/ }).click();
+  await page.getByRole("combobox", { name: "Search commands, tables and queries" }).fill(query);
+  await page.keyboard.press("Enter");
 }
