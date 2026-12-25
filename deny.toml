@@ -22,6 +22,12 @@ allow = [
     "OFL-1.1",                  # egui default fonts
     "Ubuntu-font-1.0",          # egui default fonts
 ]
+# Crates allowed under a licence that is not in the list above, one by one.
+exceptions = [
+    # Zero-clause BSD: permissive, with no conditions at all. Pulled in by `gpui-component`.
+    { allow = ["0BSD"], crate = "enum-iterator" },
+    { allow = ["0BSD"], crate = "enum-iterator-derive" },
+]
 
 [bans]
 multiple-versions = "warn"

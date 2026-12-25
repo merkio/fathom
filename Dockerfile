@@ -27,6 +27,7 @@ COPY ui ui
 COPY backends backends
 COPY apps apps
 COPY testing testing
+COPY vendor vendor
 RUN cargo build --release --locked -p server && apps/sql-wasm/build.sh
 COPY docker/collect-licences.sh docker/
 RUN docker/collect-licences.sh /licences

@@ -61,7 +61,7 @@ fn role_of(name: &str) -> Option<Role> {
         n if n.starts_with("ui-") => Some(Role::Ui),
         n if n.starts_with("backend-") || n == "protocol" => Some(Role::Backend),
         n if n.starts_with("server-") => Some(Role::Server),
-        "app" | "wiring" | "server" | "sql-wasm" => Some(Role::App),
+        "app" | "desktop" | "wiring" | "server" | "sql-wasm" => Some(Role::App),
         "test-support" => Some(Role::TestSupport),
         n if n.starts_with("db-")
             || n.starts_with("storage-")
@@ -80,7 +80,7 @@ fn role_of(name: &str) -> Option<Role> {
 const DOMAIN_ALLOWED: &[&str] = &["serde", "thiserror", "uuid"];
 
 const DB_AND_HTTP: &[&str] = &["sqlx", "reqwest", "rusqlite", "keyring"];
-const UI: &[&str] = &["egui", "eframe", "egui_extras"];
+const UI: &[&str] = &["egui", "eframe", "egui_extras", "gpui", "gpui-kit"];
 const RUNTIME: &[&str] = &["tokio", "async-std"];
 
 /// The top-level directory each role lives in.
@@ -445,6 +445,39 @@ fn ui_must_not_import_adapters_or_drivers() {
         check(&with_extra_dep("ui-egui", "sqlx", Kind::Normal)).len(),
         1
     );
+}
+
+#[test]
+fn the_gpui_front_end_follows_the_same_rules_as_the_egui_one() {
+    let with = |dep: &str, kind| {
+        let mut graph = valid_graph();
+        graph.push(pkg(
+            "ui-gpui",
+            &[("client-core", Kind::Normal), ("gpui-kit", Kind::Normal)],
+        ));
+        if let Some(p) = graph.iter_mut().find(|p| p.name == "ui-gpui") {
+            p.deps.push(Dep {
+                name: dep.into(),
+                kind,
+            });
+        }
+        check(&graph).len()
+    };
+    assert_eq!(with("sql-tools", Kind::Normal), 0);
+    for bad in ["db-postgres", "export-local", "sqlx"] {
+        assert_eq!(with(bad, Kind::Normal), 1, "{bad}");
+    }
+    let mut graph = valid_graph();
+    graph.push(pkg("backend-local-2", &[("ui-gpui", Kind::Normal)]));
+    graph.push(pkg("ui-gpui", &[]));
+    assert_eq!(check(&graph).len(), 1, "a backend never draws");
+    assert_eq!(
+        check(&with_extra_dep("client-core", "gpui-kit", Kind::Normal)).len(),
+        1
+    );
+    let mut graph = valid_graph();
+    graph.push(pkg("desktop", &[("db-sqlite", Kind::Normal)]));
+    assert_eq!(check(&graph).len(), 0, "the shell may wire anything");
 }
 
 #[test]

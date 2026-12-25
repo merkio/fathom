@@ -1,0 +1,13 @@
+# Stands in for GPUI's web platform, which Fathom never builds (see vendor/README.md).
+[package]
+name = "gpui_platform_web"
+version = "0.3.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[features]
+default = ["multithreaded"]
+multithreaded = []
+
+[dependencies]

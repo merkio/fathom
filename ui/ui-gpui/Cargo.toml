@@ -1,0 +1,23 @@
+[package]
+name = "ui-gpui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+application = { path = "../../core/application" }
+client-core = { path = "../client-core" }
+domain = { path = "../../core/domain" }
+sql-tools = { path = "../../core/sql-tools" }
+# GPUI (the Zed editor's UI framework) with its component library and icons. Only what Fathom
+# uses: no tree-sitter (highlighting comes from `sql-tools`), no web threads.
+gpui-kit = { version = "1.1", default-features = false, features = ["gpui-pre", "component", "assets", "x11"] }
+# The channel on which the backend wakes the UI.
+futures = "0.3"
+
+[dev-dependencies]
+gpui-kit = { version = "1.1", default-features = false, features = ["test-support"] }
