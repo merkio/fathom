@@ -3,7 +3,8 @@
 //! Secrets should never reach a log in the first place (they travel as `SecretString`); this is
 //! the safety net for the cases where an error message from a driver or server echoes one.
 //! Recognised: API keys (`sk-...`, `sk_...`), `Bearer` tokens, `password=`/`pwd=`/`secret=`/
-//! `token=`/`api_key=` values (also with `:`), and `user:password@host` in URLs.
+//! `token=`/`api_key=`/`access_key_id=` values (also with `:`), and `user:password@host` in
+//! URLs.
 
 const MASK: &str = "[redacted]";
 
@@ -15,9 +16,21 @@ fn is_boundary(prev: Option<char>) -> bool {
     prev.is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_')
 }
 
-/// Keys whose value is secret, matched case-insensitively.
+/// Keys whose value is secret, matched case-insensitively. The storage keys are also what the
+/// AWS SDK prints of a request when the log level is turned up.
 const SECRET_KEYS: &[&str] = &[
-    "password", "passwd", "pwd", "secret", "token", "api_key", "apikey", "api-key",
+    "password",
+    "passwd",
+    "pwd",
+    "secret",
+    "token",
+    "api_key",
+    "apikey",
+    "api-key",
+    "access_key_id",
+    "secret_access_key",
+    "session_token",
+    "x-amz-security-token",
 ];
 
 pub fn redact(text: &str) -> String {
@@ -197,6 +210,18 @@ mod tests {
             "api_key=[redacted] token=[redacted]"
         );
         assert_eq!(r("?pwd=secret&x=1"), "?pwd=[redacted]&x=1");
+    }
+
+    #[test]
+    fn storage_keys_in_a_debug_print_are_masked() {
+        assert_eq!(
+            r(r#"Credentials { access_key_id: "AKIAEXAMPLE", expires: "never" }"#),
+            r#"Credentials { access_key_id: "[redacted]", expires: "never" }"#
+        );
+        assert_eq!(
+            r(r#"headers: {"x-amz-security-token": "FwoGZXIvYXdz"}"#),
+            r#"headers: {"x-amz-security-token": "[redacted]"}"#
+        );
     }
 
     #[test]

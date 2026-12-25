@@ -669,3 +669,172 @@ async fn a_broken_configuration_is_explained_without_its_passwords_and_the_serve
         .collect();
     assert!(!log.contains("leaky-secret-99"));
 }
+
+/// Every command of the protocol, by the name of its example in the fixtures, and what of the
+/// server it could reach. A new command fails this until someone has said, and seen to it in
+/// `application::policy::Policy`.
+const COMMANDS: &[(&str, Reach)] = &[
+    ("LoadConnections", Reach::OwnData),
+    ("SaveConnection", Reach::Host),
+    ("DeleteConnection", Reach::OwnData),
+    ("TestConnection", Reach::Host),
+    ("Connect", Reach::Host),
+    ("OpenDatabase", Reach::Host),
+    ("Disconnect", Reach::OwnData),
+    ("LoadSchema", Reach::OwnData),
+    ("LoadDatabases", Reach::OwnData),
+    ("SetDefaultDatabase", Reach::OwnData),
+    ("LoadTabs", Reach::OwnData),
+    ("SaveTabs", Reach::OwnData),
+    ("Execute", Reach::OwnData),
+    ("Cancel", Reach::OwnData),
+    ("LoadHistory", Reach::OwnData),
+    ("AiAsk", Reach::Provider),
+    ("AiStop", Reach::OwnData),
+    ("AiPreview", Reach::OwnData),
+    ("LoadAiSettings", Reach::OwnData),
+    ("SaveAiSettings", Reach::OwnData),
+    ("SaveApiKey", Reach::Provider),
+    ("ClearApiKey", Reach::Provider),
+    ("LoadApiKeyStatus", Reach::Provider),
+    ("ListModels", Reach::Provider),
+    ("InlineSuggest", Reach::Provider),
+    ("InlineCancel", Reach::OwnData),
+    ("LoadInlineSettings", Reach::OwnData),
+    ("SaveInlineSettings", Reach::OwnData),
+    ("LoadUiPrefs", Reach::OwnData),
+    ("SaveUiPrefs", Reach::OwnData),
+    ("LoadVisibility", Reach::OwnData),
+    ("ApplyChanges", Reach::OwnData),
+    ("SaveVisibility", Reach::OwnData),
+    ("StartExport", Reach::Storage),
+    ("StartExportTable", Reach::Storage),
+    ("StartExportRows", Reach::Storage),
+    ("CancelExport", Reach::OwnData),
+    ("LoadJobs", Reach::OwnData),
+    ("LoadBackupOptions", Reach::Host),
+    ("StartBackup", Reach::Storage),
+    ("ListBackups", Reach::Storage),
+    ("CheckRestore", Reach::Storage),
+    ("StartRestore", Reach::Storage),
+    ("DeleteBackup", Reach::Storage),
+    ("LoadBackupHistory", Reach::OwnData),
+    ("SaveScript", Reach::Storage),
+    ("ListScripts", Reach::Storage),
+    ("OpenScript", Reach::Storage),
+    ("DeleteScript", Reach::Storage),
+    ("LoadDestinations", Reach::OwnData),
+    ("LoadSavedQueries", Reach::OwnData),
+    ("SaveQuery", Reach::OwnData),
+    ("DeleteSavedQuery", Reach::OwnData),
+    ("TestDestination", Reach::Storage),
+    ("SaveStorage", Reach::Storage),
+    ("DeleteStorage", Reach::Storage),
+    ("TestStorageDraft", Reach::Storage),
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    /// Only what the server keeps for its user, or a session the front end already has.
+    OwnData,
+    /// Makes the server contact a host the front end names: the profile rules.
+    Host,
+    /// Writes, reads or deletes files: the storage rules.
+    Storage,
+    /// Talks to an AI provider with a key the front end gave (the server's environment holds
+    /// none that is used).
+    Provider,
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_command_is_taken_and_none_reaches_beyond_a_declared_folder() {
+    let fixtures: Value = serde_json::from_str(include_str!(
+        "../../../backends/protocol/fixtures/client.json"
+    ))
+    .unwrap();
+    let mut known: Vec<&str> = COMMANDS.iter().map(|(name, _)| *name).collect();
+    known.push("Hello");
+    known.sort_unstable();
+    let mut sent: Vec<&str> = fixtures
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    sent.sort_unstable();
+    assert_eq!(known, sent, "say what a new command can reach");
+
+    let data = TempDir::new().unwrap();
+    let outside = TempDir::new().unwrap();
+    let share = outside.path().join("share");
+    std::fs::create_dir(&share).unwrap();
+    let canary = outside.path().join("canary.sql");
+    std::fs::write(&canary, "canary-of-the-server").unwrap();
+    let config = declared_config(1, &share);
+    let server = Server::start(data.path(), &config);
+    let mut client = Client::connect(&server).await;
+
+    // Each example as it is: its ids mean nothing here. The server answers afterwards.
+    for (name, _) in COMMANDS {
+        client.say_raw(fixtures[*name].clone()).await;
+        client.say(json!("LoadUiPrefs")).await;
+        client.event("UiPrefs").await;
+    }
+
+    // Paths that lead out of the folder a declared share is.
+    let absolute = canary.display().to_string();
+    for path in ["../canary.sql", "a/../../canary.sql", absolute.as_str()] {
+        let opened = client
+            .ask(
+                json!({"OpenScript": {"destination": "Mounted", "path": path}}),
+                "ScriptOpened",
+            )
+            .await;
+        refusal(&opened["result"]);
+        let deleted = client
+            .ask(
+                json!({"DeleteScript": {"destination": "Mounted", "path": path}}),
+                "ScriptDeleted",
+            )
+            .await;
+        refusal(&deleted["result"]);
+        let gone = client
+            .ask(
+                json!({"DeleteBackup": {"destination": "Mounted", "path": path}}),
+                "BackupDeleted",
+            )
+            .await;
+        refusal(&gone["result"]);
+    }
+    for (folder, name) in [
+        ("..", "new"),
+        ("", "../new"),
+        ("a/../..", "new"),
+        (outside.path().to_str().unwrap(), "new"),
+    ] {
+        let saved = client
+            .ask(
+                json!({"SaveScript": {"destination": "Mounted", "folder": folder,
+                    "name": name, "text": "select 1"}}),
+                "ScriptSaved",
+            )
+            .await;
+        refusal(&saved);
+    }
+    assert_eq!(
+        std::fs::read_to_string(&canary).unwrap(),
+        "canary-of-the-server"
+    );
+    let mut beside: Vec<_> = std::fs::read_dir(outside.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    beside.sort();
+    assert_eq!(beside, ["canary.sql", "share"]);
+
+    for frame in &client.heard {
+        for secret in [TOKEN, AMBIENT, DECLARED_PASSWORD, "canary-of-the-server"] {
+            assert!(!frame.contains(secret), "{frame}");
+        }
+    }
+}
