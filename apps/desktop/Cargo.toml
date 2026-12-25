@@ -21,3 +21,12 @@ backend-local = { path = "../../backends/backend-local" }
 anyhow = "1"
 futures = "0.3"
 tracing = "0.1"
+
+[dev-dependencies]
+# The whole application with real adapters for SQLite, in a headless window.
+domain = { path = "../../core/domain" }
+db-sqlite = { path = "../../integrations/db/db-sqlite" }
+storage-sqlite = { path = "../../integrations/storage/storage-sqlite" }
+secrets-memory = { path = "../../integrations/secrets/secrets-memory" }
+tempfile = "3"
+gpui-kit = { version = "1.1", default-features = false, features = ["test-support"] }
