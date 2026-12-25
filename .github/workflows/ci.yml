@@ -337,6 +337,46 @@ jobs:
             web/playwright-report/
           retention-days: 14
 
+  # The container image (not published): built, its compose example started and checked
+  # through the TLS proxy, and the backup and restore tests run against the image.
+  container:
+    name: Container image (build, smoke test, backup and restore)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: false
+          load: true
+          tags: fathom:local
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.11.1"
+      - run: docker/smoke-test.sh
+      - run: docker image ls fathom:local
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/package.json
+      - run: pnpm install --frozen-lockfile
+        working-directory: web
+      - run: pnpm exec playwright install --with-deps chromium
+        working-directory: web
+      - run: pnpm exec playwright test backup
+        working-directory: web
+        env:
+          FATHOM_E2E_IMAGE: fathom:local
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: container-results
+          path: web/test-results/
+          retention-days: 14
+
   audit:
     name: Dependencies (cargo-deny)
     runs-on: ubuntu-latest
