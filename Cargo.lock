@@ -5156,6 +5156,8 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
+ "sql-tools",
+ "syn 2.0.119",
  "thiserror 2.0.21",
 ]
 
@@ -6310,6 +6312,17 @@ dependencies = [
  "serde",
  "sqlparser",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "sql-wasm"
+version = "0.2.0"
+dependencies = [
+ "domain",
+ "serde",
+ "serde_json",
+ "sql-tools",
+ "wasm-bindgen",
 ]
 
 [[package]]
