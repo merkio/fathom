@@ -2,7 +2,7 @@
 //! elsewhere.
 
 use client_core::keymap::{Action, Keymap};
-use gpui_kit::component::input;
+use gpui_kit::component::{GlobalState, input};
 use gpui_kit::{App, KeyBinding, Menu, MenuItem, OsAction};
 
 use crate::keys::binding;
@@ -69,14 +69,19 @@ pub(crate) fn bind(keymap: &Keymap, cx: &mut App) {
     );
 }
 
+/// Gives the menus to the platform (macOS shows them in its menu bar) and to the bar drawn in
+/// the window elsewhere.
 pub(crate) fn install(cx: &mut App) {
     cx.set_menus(menus());
+    GlobalState::global_mut(cx).set_app_menus(menus().into_iter().map(Menu::owned).collect());
 }
 
 fn menus() -> Vec<Menu> {
     let menu = |name: &'static str, items: Vec<MenuItem>| Menu::new(name).items(items);
-    vec![
-        menu("Fathom", vec![MenuItem::action("Quit Fathom", Quit)]),
+    // macOS puts Quit under the application's own menu; elsewhere it closes the File menu.
+    let mac = cfg!(target_os = "macos");
+    let quit = || MenuItem::action("Quit Fathom", Quit);
+    let mut menus = vec![
         menu(
             "File",
             vec![
@@ -87,7 +92,15 @@ fn menus() -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action("Save query", SaveQuery),
                 MenuItem::action("Save query as...", SaveQueryAs),
-            ],
+            ]
+            .into_iter()
+            .chain(
+                (!mac)
+                    .then(|| [MenuItem::separator(), quit()])
+                    .into_iter()
+                    .flatten(),
+            )
+            .collect(),
         ),
         menu(
             "Edit",
@@ -129,5 +142,9 @@ fn menus() -> Vec<Menu> {
             "Help",
             vec![MenuItem::action("Keyboard shortcuts", KeyboardShortcuts)],
         ),
-    ]
+    ];
+    if mac {
+        menus.insert(0, menu("Fathom", vec![quit()]));
+    }
+    menus
 }

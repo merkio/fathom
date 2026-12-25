@@ -200,7 +200,10 @@ fn a_database_is_created_queried_edited_and_found_again(cx: &mut TestAppContext)
     while app.presenter(cx, |p| p.selected_tab().map(|t| t.text.clone()))
         != Some("select * from notes".to_owned())
     {
-        assert!(start.elapsed() < Duration::from_secs(20), "tab not restored");
+        assert!(
+            start.elapsed() < Duration::from_secs(20),
+            "tab not restored"
+        );
         std::thread::sleep(Duration::from_millis(10));
         app.draw(cx);
     }

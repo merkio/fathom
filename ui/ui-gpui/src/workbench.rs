@@ -13,10 +13,10 @@ use gpui_kit::component::menu::{AppMenuBar, DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Sizable as _, StyledExt as _, WindowExt as _};
+use gpui_kit::component::{Sizable as _, StyledExt as _, TitleBar, WindowExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyView, App, Context, Entity, FocusHandle, IntoElement, Keystroke, Render, Role,
+    AnyView, App, Context, Decorations, Entity, FocusHandle, IntoElement, Keystroke, Render, Role,
     StyleRefinement, Subscription, Task, TestSupportExt as _, Window, div, px, relative,
 };
 
@@ -663,6 +663,12 @@ impl Render for Workbench {
             .flex_col()
             .bg(p.bg)
             .text_color(p.text)
+            // Where the window system draws no title bar (some Wayland desktops), the window
+            // draws its own, with the buttons to minimise, maximise and close it.
+            .when(
+                matches!(window.window_decorations(), Decorations::Client { .. }),
+                |d| d.child(TitleBar::new().child(self.title.clone())),
+            )
             .child(self.header(cx))
             .child(div().flex_1().min_h_0().child(columns))
             .child(self.status_bar(cx))

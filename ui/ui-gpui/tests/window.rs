@@ -270,3 +270,12 @@ fn a_result_stays_with_its_tab_and_keys_reach_the_menu(cx: &mut TestAppContext) 
     h.press_on("Warehouse #1");
     assert!(h.shows("Olivia"));
 }
+
+#[gpui_kit::test]
+fn the_menu_bar_drawn_in_the_window_runs_commands(cx: &mut TestAppContext) {
+    let mut h = Harness::new(cx);
+    h.connected();
+    h.press_on("View");
+    h.press_on("Command palette");
+    assert_eq!(h.dialog(), Some(Dialog::Palette));
+}
