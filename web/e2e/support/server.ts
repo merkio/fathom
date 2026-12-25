@@ -58,14 +58,14 @@ export class Server {
       stdio: ["ignore", "ignore", "pipe"],
     });
     this.child = child;
-    const lines = createInterface({ input: child.stderr! });
+    const lines = createInterface({ input: child.stderr });
     await new Promise<void>((resolve, reject) => {
       child.once("exit", (code) => reject(new Error(`the server ended (${code}): ${this.log}`)));
       lines.on("line", (line) => {
         this.log = `${this.log}${line}\n`.slice(-20_000);
         const printed = /^Fathom server: http:\/\/([^/]+)\//.exec(line);
-        if (printed) {
-          this.address = printed[1]!;
+        if (printed?.[1]) {
+          this.address = printed[1];
           resolve();
         }
       });

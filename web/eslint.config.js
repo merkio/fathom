@@ -30,4 +30,9 @@ export default tseslint.config(
       "vue/no-mutating-props": "error",
     },
   },
+  {
+    // Playwright's fixtures name what they need by destructuring, also when that is nothing.
+    files: ["e2e/**/*.ts"],
+    rules: { "no-empty-pattern": "off" },
+  },
 );

@@ -61,10 +61,9 @@ export class Api {
   /** The next event of this name (that `matches`). */
   async event<T = unknown>(name: string, matches: (body: T) => boolean = () => true): Promise<T> {
     for (;;) {
-      const at = this.events.findIndex(
-        (e) => typeof e === "object" && name in e && matches((e as Record<string, T>)[name]!),
-      );
-      if (at >= 0) return (this.events.splice(at, 1)[0] as Record<string, T>)[name]!;
+      const body = (e: Event) => (e as unknown as Record<string, T>)[name]!;
+      const at = this.events.findIndex((e) => typeof e === "object" && name in e && matches(body(e)));
+      if (at >= 0) return body(this.events.splice(at, 1)[0]!);
       await new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error(`no ${name} event`)), 30_000);
         this.waiting = () => {

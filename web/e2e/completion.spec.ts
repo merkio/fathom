@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test";
 import { login } from "./support/databases.ts";
 import { connected, expect, test, type App } from "./support/fixtures.ts";
 
-async function ready(page: Page, app: App) {
+async function ready(app: App) {
   await app.schemaReady("customers");
   await app.editor.click();
 }
@@ -30,7 +30,7 @@ test.describe("completion", () => {
   test("is fuzzy, knows aliases, CTEs and joins, and uses no network", async ({ page, server, api }) => {
     const net = traffic(page);
     const app = await connected(page, server, api, login("postgres", "PG"));
-    await ready(page, app);
+    await ready(app);
     // Whatever connecting still loads has arrived once the status settled.
     await expect(app.status).toContainText("Connected to `PG`");
     net.watch();
@@ -105,7 +105,7 @@ test.describe("completion", () => {
 
   test("lets Escape then Tab leave the editor", async ({ page, server, api }) => {
     const app = await connected(page, server, api, login("postgres", "PG"));
-    await ready(page, app);
+    await ready(app);
     await page.keyboard.type("sel");
     await expect(app.popup).toBeVisible();
     // Esc closes the popup, and Tab then types a tab, as on the desktop.

@@ -32,8 +32,7 @@ export const test = base.extend<{
   // Nothing may be loaded from another host, and no page may report an error.
   // Depending on the server here keeps it running until a failing test's screenshot is taken.
   contextOptions: async ({ contextOptions, server }, use) => {
-    void server;
-    await use(contextOptions);
+    await use({ ...contextOptions, baseURL: server.origin });
   },
   page: async ({ page }, use) => {
     const problems: string[] = [];
