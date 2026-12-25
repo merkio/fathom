@@ -115,7 +115,6 @@ export async function tour(
   llm.reply = ["customers\nWHERE plan = 'Pro'"];
   await app.write("");
   await page.keyboard.type("SELECT * FROM ");
-  await page.keyboard.press("Escape");
   await expect(page.locator(".sql-ghost")).toBeVisible();
   await visit("ghost");
 

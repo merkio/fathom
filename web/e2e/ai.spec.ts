@@ -168,11 +168,16 @@ test("sends nothing while inline suggestions are off, and suggests once they are
   await ai.getByRole("checkbox", { name: /Suggest completions as I type/ }).check();
   await app.write("");
   await page.keyboard.type("SELECT * FROM ");
-  await page.keyboard.press("Escape");
+  // No popup opens after a space, so there is nothing to close (and Esc would make the next
+  // Tab leave the editor).
+  await expect(app.popup).toHaveCount(0);
   const ghost = page.locator(".sql-ghost");
   await expect(ghost).toHaveText("customers WHERE id = 1");
   expect(llm.chats().at(-1)!.body).toContain("SELECT * FROM ");
   await page.keyboard.press("Tab");
+  // The editor's text includes a suggestion that is only shown, so it must be gone first.
+  await expect(ghost).toHaveCount(0);
+  await expect(app.editor).toBeFocused();
   await expect(app.editor).toHaveText("SELECT * FROM customers WHERE id = 1");
   await expect(app.results).toContainText("Run a query to see results");
 
