@@ -23,7 +23,7 @@ const ago = (secs: number) => age(Math.max(0, Math.floor(Date.now() / 1000) - se
     <ul v-else tabindex="0" aria-label="Backups made">
       <li v-for="(r, i) in history.value" :key="i">
         <strong>{{ connectionName(r.connection_id) }} / {{ r.database }}</strong>
-        <span class="small muted"> {{ ago(r.started_at.secs_since_epoch) }}</span>
+        <span class="small muted when">{{ ago(r.started_at.secs_since_epoch) }}</span>
         <p v-if="r.error === null" class="small muted">
           {{ CONTENT_LABELS[r.content] }}, {{ sizeLabel(Number(r.size)) }} to {{ r.destination }}: {{ r.path }}
         </p>
@@ -37,6 +37,10 @@ const ago = (secs: number) => age(Math.max(0, Math.floor(Date.now() / 1000) - se
 </template>
 
 <style scoped>
+.when {
+  margin-left: 8px;
+}
+
 ul {
   list-style: none;
   margin: 0;

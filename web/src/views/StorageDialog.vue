@@ -68,7 +68,12 @@ function add(kind: string): void {
           </div>
           <div v-for="f in fields" :key="f.key" class="field">
             <label :for="`storage-${f.key}`">{{ f.label }}{{ f.required ? " *" : "" }}</label>
-            <select v-if="f.choices.length" :id="`storage-${f.key}`" v-model="form.settings[f.key]">
+            <select
+              v-if="f.choices.length"
+              :id="`storage-${f.key}`"
+              :value="form.settings[f.key] ?? ''"
+              @change="form.settings[f.key] = ($event.target as HTMLSelectElement).value"
+            >
               <option v-for="c in f.choices" :key="c" :value="c">{{ c || "None" }}</option>
             </select>
             <input

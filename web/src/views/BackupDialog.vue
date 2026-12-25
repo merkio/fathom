@@ -126,7 +126,7 @@ fieldset.list {
   flex-direction: column;
   flex-wrap: nowrap;
   gap: 4px;
-  max-height: 120px;
+  max-height: 148px;
   overflow: auto;
 }
 

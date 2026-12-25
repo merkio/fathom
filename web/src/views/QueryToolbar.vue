@@ -85,29 +85,30 @@ function choose(event: Event): void {
       </button>
     </span>
 
-    <span class="spacer" />
-    <span v-if="running" class="row muted"><span class="spinner" />Running...</span>
-    <button v-if="running" type="button" class="btn" @click="workspace.cancel(tab.id)">
-      <Icon name="stop" />Cancel
-    </button>
-    <button type="button" class="btn" :title="`Keep this query under a name (${keys.hint('save_query') ?? 'no shortcut'})`" @click="saved.saveCurrent()">
-      <Icon name="save" />Save
-    </button>
-    <button type="button" class="btn" title="Write this SQL as a .sql file to a storage" @click="scripts.openSave()">
-      Save to storage
-    </button>
-    <button type="button" class="btn" title="Browse a storage for .sql files" @click="scripts.openBrowser()">
-      Open from storage
-    </button>
-    <button
-      type="button"
-      class="btn primary"
-      :disabled="running"
-      :aria-keyshortcuts="keys.aria('run_query')"
-      @click="workspace.run(tab.id)"
-    >
-      <Icon name="play" />Run query <kbd v-if="keys.hint('run_query')" aria-hidden="true">{{ keys.hint("run_query") }}</kbd>
-    </button>
+    <div class="actions">
+      <span v-if="running" class="row muted"><span class="spinner" />Running...</span>
+      <button v-if="running" type="button" class="btn" @click="workspace.cancel(tab.id)">
+        <Icon name="stop" />Cancel
+      </button>
+      <button type="button" class="btn" :title="`Keep this query under a name (${keys.hint('save_query') ?? 'no shortcut'})`" @click="saved.saveCurrent()">
+        <Icon name="save" />Save
+      </button>
+      <button type="button" class="btn" title="Write this SQL as a .sql file to a storage" @click="scripts.openSave()">
+        Save to storage
+      </button>
+      <button type="button" class="btn" title="Browse a storage for .sql files" @click="scripts.openBrowser()">
+        Open from storage
+      </button>
+      <button
+        type="button"
+        class="btn primary"
+        :disabled="running"
+        :aria-keyshortcuts="keys.aria('run_query')"
+        @click="workspace.run(tab.id)"
+      >
+        <Icon name="play" />Run query <kbd v-if="keys.hint('run_query')" aria-hidden="true">{{ keys.hint("run_query") }}</kbd>
+      </button>
+    </div>
   </div>
 </template>
 
@@ -119,6 +120,15 @@ function choose(event: Event): void {
   gap: 8px;
   padding: 6px 10px;
   border-bottom: 1px solid var(--border);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
 }
 
 .connection,

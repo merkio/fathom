@@ -3,6 +3,8 @@ import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 import { login } from "./support/databases.ts";
 import { connected, expect, test } from "./support/fixtures.ts";
+import { toolsConfig } from "./support/tools.ts";
+import { tour } from "./support/tour.ts";
 
 async function check(page: Page, what: string): Promise<void> {
   const found = await new AxeBuilder({ page }).analyze();
@@ -16,7 +18,16 @@ async function check(page: Page, what: string): Promise<void> {
 
 for (const theme of ["light", "dark"] as const) {
   test.describe(`axe, ${theme} theme`, () => {
-    test.use({ colorScheme: theme });
+    test.use({
+      colorScheme: theme,
+      config: async ({}, use) => use(toolsConfig()),
+      serverEnv: async ({ llm }, use) => use({ FATHOM_OLLAMA_URL: llm.url }),
+    });
+
+    test("finds nothing on exports, storage, backups and the AI", async ({ page, server, api, llm }) => {
+      test.slow();
+      await tour(page, server, api, llm, (name) => check(page, name));
+    });
 
     test("finds nothing on the token page", async ({ page, server }) => {
       await page.goto(`${server.origin}/#token=wrong`);

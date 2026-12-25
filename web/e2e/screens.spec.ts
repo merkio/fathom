@@ -4,6 +4,8 @@
 import type { Page } from "@playwright/test";
 import { login } from "./support/databases.ts";
 import { App, expect, test } from "./support/fixtures.ts";
+import { toolsConfig } from "./support/tools.ts";
+import { tour } from "./support/tour.ts";
 
 test.skip(!process.env.FATHOM_SCREENSHOTS, "screenshots are taken on request");
 
@@ -13,7 +15,19 @@ for (const theme of ["light", "dark"] as const) {
     [1920, 1080],
   ] as const) {
     test.describe(`${theme} ${width}`, () => {
-      test.use({ colorScheme: theme, viewport: { width, height } });
+      test.use({
+        colorScheme: theme,
+        viewport: { width, height },
+        config: async ({}, use) => use(toolsConfig()),
+        serverEnv: async ({ llm }, use) => use({ FATHOM_OLLAMA_URL: llm.url }),
+      });
+
+      test("screens of the rest", async ({ page, server, api, llm }) => {
+        test.slow();
+        await tour(page, server, api, llm, async (name) => {
+          await page.screenshot({ path: `screenshots/${theme}-${width}-x-${name}.png` });
+        });
+      });
 
       test("screens", async ({ page, server, api }) => {
         const shot = async (p: Page, name: string) =>

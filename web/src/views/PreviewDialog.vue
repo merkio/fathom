@@ -18,10 +18,10 @@ const preview = computed(() => ai.preview!);
       {{ preview.includes_sample_rows ? "INCLUDED (you ticked the box)" : "not included" }}.
     </p>
     <div class="sent" tabindex="0" role="region" aria-label="The prompt">
-      <h3>System</h3>
+      <h2>System</h2>
       <pre>{{ preview.system }}</pre>
       <template v-for="(m, i) in preview.messages" :key="i">
-        <h3>{{ m.role }}</h3>
+        <h2>{{ m.role }}</h2>
         <pre>{{ m.content }}</pre>
       </template>
     </div>
@@ -37,7 +37,7 @@ const preview = computed(() => ai.preview!);
   overflow: auto;
 }
 
-h3 {
+h2 {
   font-size: 12px;
   margin: 8px 0 2px;
 }
