@@ -1,7 +1,9 @@
 <script setup lang="ts">
-// A modal dialog: focus stays inside, Esc closes, and focus returns to where it was.
-import Dialog from "primevue/dialog";
-import { onBeforeUnmount, useId } from "vue";
+// A modal dialog on the native `<dialog>`: the rest of the page is inert, Esc closes, and focus
+// returns to where it was. Focus is placed once, when it opens (on the `autofocus` element):
+// a library that moves it again later would send what is being typed into another field.
+import { onBeforeUnmount, onMounted, ref, useId } from "vue";
+import Icon from "./Icon.vue";
 
 // An absent boolean prop is `false` in Vue, hence the default.
 const props = withDefaults(defineProps<{ title: string; width?: string; closable?: boolean }>(), {
@@ -10,46 +12,94 @@ const props = withDefaults(defineProps<{ title: string; width?: string; closable
 });
 const emit = defineEmits<{ close: [] }>();
 const titleId = useId();
+const dialog = ref<HTMLDialogElement | null>(null);
 
 // The component exists only while its dialog is open.
 const before = document.activeElement as HTMLElement | null;
+let leaving = false;
+
+onMounted(() => dialog.value?.showModal());
 onBeforeUnmount(() => {
-  setTimeout(() => {
-    if (document.activeElement === document.body && before?.isConnected) before.focus();
-  });
+  leaving = true;
+  dialog.value?.close();
+  if (document.activeElement === document.body && before?.isConnected) before.focus();
 });
 
-function visible(value: boolean): void {
-  if (!value && props.closable) emit("close");
+function request(): void {
+  if (props.closable) emit("close");
+}
+
+/** A browser may close a dialog over our heads (Esc twice). */
+function closed(): void {
+  if (leaving) return;
+  if (props.closable) emit("close");
+  else dialog.value?.showModal();
 }
 </script>
 
 <template>
-  <Dialog
-    :visible="true"
-    modal
-    :draggable="false"
-    :closable="closable"
-    :close-on-escape="closable"
+  <dialog
+    ref="dialog"
+    class="app-dialog"
     :style="{ width }"
-    :pt="{ mask: { class: 'app-mask' } }"
     :aria-labelledby="titleId"
-    @update:visible="visible"
+    @cancel.prevent="request"
+    @close="closed"
   >
-    <template #header>
+    <header>
       <div>
         <h1 :id="titleId">{{ title }}</h1>
         <slot name="subtitle" />
       </div>
-    </template>
-    <template #closebutton="{ closeCallback }">
-      <button type="button" class="btn quiet icon" aria-label="Close" @click="closeCallback">
-        &#x2715;
+      <button v-if="closable" type="button" class="btn quiet icon" aria-label="Close" @click="request">
+        <Icon name="close" :size="12" />
       </button>
-    </template>
-    <slot />
-    <template v-if="$slots.footer" #footer>
+    </header>
+    <div class="content">
+      <slot />
+    </div>
+    <footer v-if="$slots.footer">
       <slot name="footer" />
-    </template>
-  </Dialog>
+    </footer>
+  </dialog>
 </template>
+
+<style scoped>
+.app-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 48px);
+  max-width: calc(100vw - 32px);
+  padding: 0;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+}
+
+.app-dialog::backdrop {
+  background: rgb(10 12 16 / 45%);
+}
+
+header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 20px 8px;
+}
+
+.content {
+  padding: 0 20px 4px;
+  overflow: auto;
+}
+
+footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 20px 18px;
+}
+</style>

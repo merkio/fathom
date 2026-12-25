@@ -1,4 +1,5 @@
-// What every run starts with. Tests that change data make tables of their own.
+// What every run starts with. Nothing changes `shop`; tests that write make tables of their own
+// in `scratch`, so that repeated and parallel runs see the same data.
 
 export const BIG = "9223372036854775807";
 export const DECIMAL = "12345678901234567890.1234567890";
@@ -8,8 +9,9 @@ CREATE DATABASE shop;
 CREATE DATABASE empty_db;
 CREATE DATABASE hidden;
 CREATE DATABASE wide;
+CREATE DATABASE scratch;
 CREATE ROLE limited LOGIN PASSWORD '${limited}';
-REVOKE CONNECT ON DATABASE hidden, wide, postgres, template1 FROM PUBLIC;
+REVOKE CONNECT ON DATABASE hidden, wide, scratch, postgres, template1 FROM PUBLIC;
 GRANT CONNECT ON DATABASE shop, empty_db TO limited;
 `;
 

@@ -200,42 +200,6 @@ kbd {
 
 /* ---- PrimeVue (unstyled): the parts Fathom uses ------------------------------------------- */
 
-.app-mask {
-  background: rgb(10 12 16 / 45%);
-}
-
-[data-pc-name="dialog"][data-pc-section="root"] {
-  display: flex;
-  flex-direction: column;
-  max-height: calc(100vh - 48px);
-  max-width: calc(100vw - 32px);
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  box-shadow: var(--shadow);
-}
-
-[data-pc-name="dialog"] [data-pc-section="header"] {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 18px 20px 8px;
-}
-
-[data-pc-name="dialog"] [data-pc-section="content"] {
-  padding: 0 20px 4px;
-  overflow: auto;
-}
-
-[data-pc-name="dialog"] [data-pc-section="footer"] {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 12px 20px 18px;
-}
-
 [data-pc-name="menu"][data-pc-section="root"],
 [data-pc-name="popover"][data-pc-section="root"] {
   position: absolute;

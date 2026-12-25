@@ -4,7 +4,7 @@ import { connected, expect, test } from "./support/fixtures.ts";
 
 /** A table of this test's own, with three rows. */
 async function table(api: Api): Promise<string> {
-  const admin = login("postgres", "seed");
+  const admin = login("postgres", "seed", { database: "scratch" });
   const id = await api.save(admin);
   const name = unique("people");
   await api.execute(
@@ -18,7 +18,7 @@ async function table(api: Api): Promise<string> {
 test.describe("row editing", () => {
   test("stages, reviews and applies edits and deletions", async ({ page, server, api }) => {
     const name = await table(api);
-    const app = await connected(page, server, api, login("postgres", "PG"));
+    const app = await connected(page, server, api, login("postgres", "PG", { database: "scratch" }));
     await app.run(`SELECT * FROM ${name} ORDER BY id`);
 
     await app.cell("Free").dblclick();
@@ -51,7 +51,7 @@ test.describe("row editing", () => {
 
   test("says that edits inside your transaction are not committed", async ({ page, server, api }) => {
     const name = await table(api);
-    const app = await connected(page, server, api, login("postgres", "PG"));
+    const app = await connected(page, server, api, login("postgres", "PG", { database: "scratch" }));
     await app.run("BEGIN");
     await expect(app.results).toContainText("affected");
     await app.run(`SELECT * FROM ${name} ORDER BY id`);
@@ -70,7 +70,7 @@ test.describe("row editing", () => {
 
   test("refuses writes and editing on a read-only connection", async ({ page, server, api }) => {
     const name = await table(api);
-    const app = await connected(page, server, api, login("postgres", "Ro", { readOnly: true }));
+    const app = await connected(page, server, api, login("postgres", "Ro", { readOnly: true, database: "scratch" }));
     await expect(app.node("Ro (read-only)")).toBeVisible();
     await app.run(`DELETE FROM ${name}`);
     await expect(app.results.getByRole("alert")).toContainText(/read-only/i);
