@@ -19,3 +19,9 @@ export function age(seconds: number): string {
   if (seconds < 86_400) return `${Math.floor(seconds / 3600)} h ago`;
   return `${Math.floor(seconds / 86_400)} days ago`;
 }
+
+/** A readable name for a storage adapter kind. */
+export function kindLabel(kind: string): string {
+  const names: Record<string, string> = { local: "Local folder", s3: "Amazon S3", smb: "SMB", nfs: "NFS" };
+  return names[kind] ?? kind.toUpperCase();
+}

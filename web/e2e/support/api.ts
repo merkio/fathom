@@ -8,10 +8,9 @@ import type {
   ServerFrame,
   Welcome,
 } from "../../../backends/protocol/typescript/protocol.ts";
+import { PROTOCOL_VERSION } from "../../../backends/protocol/typescript/protocol.ts";
 import type { Login } from "./databases.ts";
 import type { Server } from "./server.ts";
-
-export const PROTOCOL_VERSION = 7;
 
 export class Api {
   private events: Event[] = [];

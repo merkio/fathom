@@ -6,8 +6,8 @@ const when = (secs: number) => new Date(secs * 1000).toLocaleString();
 </script>
 
 <template>
-  <aside class="history" aria-labelledby="history-heading">
-    <h2 id="history-heading" class="section-label">History</h2>
+  <div class="history">
+    <h2 class="sr-only">History</h2>
     <p v-if="!workspace.history.length" class="muted">No queries yet</p>
     <ul v-else>
       <li v-for="(entry, i) in workspace.history" :key="i">
@@ -22,21 +22,10 @@ const when = (secs: number) => new Date(secs * 1000).toLocaleString();
         </button>
       </li>
     </ul>
-  </aside>
+  </div>
 </template>
 
 <style scoped>
-.history {
-  height: 100%;
-  overflow: auto;
-  background: var(--surface);
-  padding: 8px 10px;
-}
-
-h2 {
-  margin-bottom: 6px;
-}
-
 ul {
   list-style: none;
   margin: 0;

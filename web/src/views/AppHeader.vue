@@ -3,11 +3,21 @@ import type { ThemePreference } from "@protocol";
 import Popover from "primevue/popover";
 import { computed, ref } from "vue";
 import Icon from "@/components/Icon.vue";
+import { useBackup } from "@/stores/backup";
 import { useConnections } from "@/stores/connections";
+import { useJobs } from "@/stores/jobs";
+import { useKeys } from "@/stores/keys";
+import { usePalette } from "@/stores/palette";
+import { useUi } from "@/stores/ui";
 import { useLayout } from "@/stores/layout";
 import { useWorkspace } from "@/stores/workspace";
 
+const backup = useBackup();
 const connections = useConnections();
+const jobs = useJobs();
+const keys = useKeys();
+const palette = usePalette();
+const ui = useUi();
 const layout = useLayout();
 const workspace = useWorkspace();
 
@@ -33,6 +43,11 @@ const PANELS = [
   ["results", "Results panel"],
   ["side_panel", "History panel"],
 ] as const;
+function fromMenu(run: () => void): void {
+  popover.value?.hide();
+  run();
+}
+
 const EDITOR = [
   ["table_aliases", "Table aliases in completion"],
   ["diagnostics", "Underline unknown names"],
@@ -66,8 +81,27 @@ const EDITOR = [
         </label>
         <hr />
         <button type="button" class="btn quiet" @click="layout.resetLayout()">Reset layout</button>
+        <hr />
+        <button type="button" class="btn quiet" @click="fromMenu(() => backup.openHistory())">Backup history</button>
+        <button type="button" class="btn quiet" @click="fromMenu(() => (ui.dialog = 'shortcuts'))">
+          Keyboard shortcuts
+        </button>
+        <button type="button" class="btn quiet" @click="fromMenu(() => (ui.dialog = 'settings'))">Settings</button>
       </div>
     </Popover>
+    <button v-if="jobs.list.length" type="button" class="btn quiet" @click="jobs.open = true">
+      <span v-if="jobs.active" class="spinner" aria-hidden="true" />
+      {{ jobs.active ? `${jobs.active} running` : "Jobs" }}
+    </button>
+    <button
+      type="button"
+      class="btn"
+      :aria-keyshortcuts="keys.aria('command_palette')"
+      title="Search commands, tables and queries"
+      @click="palette.open()"
+    >
+      <Icon name="search" /><span class="sr-only">Command palette </span><kbd>{{ keys.hint("command_palette") }}</kbd>
+    </button>
     <button
       type="button"
       class="btn quiet icon"

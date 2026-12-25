@@ -3,14 +3,20 @@ import { computed } from "vue";
 import Icon from "@/components/Icon.vue";
 import { copyText } from "@/lib/clipboard";
 import { commandKey } from "@/lib/platform";
+import { useAi } from "@/stores/ai";
+import { useExport } from "@/stores/export";
 import { useGrid } from "@/stores/grid";
+import { useKeys } from "@/stores/keys";
 import { useServer } from "@/stores/server";
 import { hasPending } from "@/stores/types";
 import { useWorkspace } from "@/stores/workspace";
 import ResultGrid from "./ResultGrid.vue";
 
 const props = defineProps<{ tab: number }>();
+const ai = useAi();
+const ex = useExport();
 const grid = useGrid();
+const keys = useKeys();
 const server = useServer();
 const workspace = useWorkspace();
 
@@ -52,7 +58,17 @@ function focusFilter(element: unknown): void {
       <span class="spinner" />Running...
       <button type="button" class="btn" @click="workspace.cancel(tab.id)">Cancel</button>
     </div>
-    <pre v-else-if="state.kind === 'failed'" class="message error" role="alert">{{ state.error }}</pre>
+    <div v-else-if="state.kind === 'failed'" class="failed">
+      <pre class="message error" role="alert">{{ state.error }}</pre>
+      <button
+        type="button"
+        class="btn"
+        title="Sends the query, the error and your schema (no data) to your AI provider"
+        @click="ai.fixLastError()"
+      >
+        Fix with AI
+      </button>
+    </div>
     <p v-else-if="!table" class="message" role="status">
       {{ state.result.rows_affected ?? 0 }} row(s) affected in {{ millis }} ms
     </p>
@@ -92,6 +108,7 @@ function focusFilter(element: unknown): void {
           <Icon name="filter" />Filter
         </button>
         <button type="button" class="btn" @click="grid.refresh(tab.id)"><Icon name="refresh" />Refresh</button>
+        <button type="button" class="btn" @click="ex.openDialog()"><Icon name="save" />Export...</button>
       </div>
       <div v-if="tab.grid.filterOpen" class="filter">
         <input
@@ -106,9 +123,13 @@ function focusFilter(element: unknown): void {
       <ResultGrid :key="tab.id" :tab="tab.id" :result="table" />
       <footer class="footer small muted">
         <span>Showing {{ visible ? `1–${visible}` : "0" }} of {{ table.rows.length }} rows</span>
-        <span v-if="table.truncated" class="truncated">limited: more rows exist, but are not shown</span>
+        <span v-if="table.truncated" class="truncated">
+          limited: more rows exist{{ ex.canRerun() ? ", Export saves more" : ", but are not shown" }}
+        </span>
         <span class="spacer" />
-        <span v-if="editable">Double-click to edit &middot; {{ commandKey }}+C copy &middot; Delete stage deletion</span>
+        <span v-if="editable">
+          Double-click to edit &middot; {{ commandKey }}+C copy &middot; {{ keys.hint("stage_deletion") }} stage deletion
+        </span>
         <span v-else>Double-click to view &middot; {{ commandKey }}+C copy</span>
       </footer>
       <div v-if="hasPending(tab.grid)" class="pending">
@@ -124,10 +145,10 @@ function focusFilter(element: unknown): void {
         <button
           type="button"
           class="btn primary"
-          aria-keyshortcuts="Control+Shift+Enter Meta+Shift+Enter"
+          :aria-keyshortcuts="keys.aria('review_changes')"
           @click="grid.openReview(tab.id)"
         >
-          Review &amp; apply <kbd aria-hidden="true">{{ commandKey }}+Shift+Enter</kbd>
+          Review &amp; apply <kbd aria-hidden="true">{{ keys.hint("review_changes") }}</kbd>
         </button>
       </div>
     </template>
@@ -145,6 +166,14 @@ function focusFilter(element: unknown): void {
 .message {
   padding: 10px 14px;
   margin: 0;
+}
+
+.failed {
+  overflow: auto;
+}
+
+.failed .btn {
+  margin: 0 14px 10px;
 }
 
 .message.error {

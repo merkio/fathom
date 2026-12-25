@@ -89,7 +89,7 @@ export const useStorage = defineStore("storage", () => {
       original: d.name,
       name: d.name,
       kind: d.kind,
-      settings: { ...(d.settings as Record<string, string>) },
+      settings: { ...d.settings },
       secrets: {},
       storedSecrets: true,
       test: null,

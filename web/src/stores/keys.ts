@@ -129,11 +129,16 @@ export const useKeys = defineStore("keys", () => {
     const first = bindings(action)[0];
     return first ? formatCombo(first) : null;
   };
+  /** For `aria-keyshortcuts`. */
+  const aria = (action: Action) =>
+    bindings(action)
+      .map((k) => formatCombo(k, false).replace("Ctrl", isMac ? "Meta" : "Control"))
+      .join(" ") || undefined;
   const matches = (action: Action, event: KeyboardEvent) =>
     bindings(action).some((k) => matchesCombo(k, event));
   /** The action a key press stands for. */
   const actionOf = (event: KeyboardEvent): Action | null =>
     ACTIONS.find(([action]) => action !== "stage_deletion" && matches(action, event))?.[0] ?? null;
 
-  return { problems, bindings, changed, hint, matches, actionOf };
+  return { problems, bindings, changed, hint, aria, matches, actionOf };
 });

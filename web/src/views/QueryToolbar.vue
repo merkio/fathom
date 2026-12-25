@@ -2,16 +2,19 @@
 // The connection and database of the tab, and what can be done with its SQL.
 import { computed } from "vue";
 import Icon from "@/components/Icon.vue";
-import { commandKey } from "@/lib/platform";
 import { placeOf } from "@/stores/explorer";
 import { useConnections } from "@/stores/connections";
+import { useKeys } from "@/stores/keys";
 import { useLayout } from "@/stores/layout";
+import { useScripts } from "@/stores/scripts";
 import { useSaved } from "@/stores/saved";
 import { useWorkspace } from "@/stores/workspace";
 
 const props = defineProps<{ tab: number }>();
 const connections = useConnections();
+const keys = useKeys();
 const layout = useLayout();
+const scripts = useScripts();
 const saved = useSaved();
 const workspace = useWorkspace();
 
@@ -87,17 +90,23 @@ function choose(event: Event): void {
     <button v-if="running" type="button" class="btn" @click="workspace.cancel(tab.id)">
       <Icon name="stop" />Cancel
     </button>
-    <button type="button" class="btn" :title="`Keep this query under a name (${commandKey}+S)`" @click="saved.saveCurrent()">
+    <button type="button" class="btn" :title="`Keep this query under a name (${keys.hint('save_query') ?? 'no shortcut'})`" @click="saved.saveCurrent()">
       <Icon name="save" />Save
+    </button>
+    <button type="button" class="btn" title="Write this SQL as a .sql file to a storage" @click="scripts.openSave()">
+      Save to storage
+    </button>
+    <button type="button" class="btn" title="Browse a storage for .sql files" @click="scripts.openBrowser()">
+      Open from storage
     </button>
     <button
       type="button"
       class="btn primary"
       :disabled="running"
-      aria-keyshortcuts="Control+Enter Meta+Enter"
+      :aria-keyshortcuts="keys.aria('run_query')"
       @click="workspace.run(tab.id)"
     >
-      <Icon name="play" />Run query <kbd aria-hidden="true">{{ commandKey }}+Enter</kbd>
+      <Icon name="play" />Run query <kbd v-if="keys.hint('run_query')" aria-hidden="true">{{ keys.hint("run_query") }}</kbd>
     </button>
   </div>
 </template>
