@@ -247,6 +247,32 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy -p web --target wasm32-unknown-unknown --locked -- -D warnings
 
+  # `sql-tools` as WebAssembly for JavaScript editors: built with the pinned `wasm-bindgen` and
+  # exercised in Node, which also reports its size and time per call. The generated TypeScript
+  # types are checked against the golden JSON messages.
+  sql-wasm:
+    name: Build and test (sql-wasm, protocol types)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          # Exactly the version of the `wasm-bindgen` crate in apps/sql-wasm/Cargo.toml.
+          tool: wasm-bindgen@0.2.130
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.11.1"
+      - run: cargo clippy -p sql-wasm --target wasm32-unknown-unknown --locked -- -D warnings
+      - run: apps/sql-wasm/build.sh
+      - run: node --test --test-reporter=spec apps/sql-wasm/tests/node.test.mjs
+      - run: npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/tsc" typescript@5.9.3
+      - run: node backends/protocol/typescript/check-fixtures.mjs "$RUNNER_TEMP/tsc/node_modules/.bin/tsc"
+
   audit:
     name: Dependencies (cargo-deny)
     runs-on: ubuntu-latest
