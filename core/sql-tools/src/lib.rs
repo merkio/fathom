@@ -3,6 +3,7 @@
 
 pub mod changes;
 pub mod complete;
+mod dialect_info;
 pub mod highlight;
 pub mod lexer;
 pub mod session;
@@ -11,6 +12,7 @@ pub use complete::{
     Completion, CompletionRequest, Diagnostic, DiagnosticKind, Engine, Options, SignatureHelp,
     Suggestion, SuggestionKind, SuggestionSource,
 };
+pub use dialect_info::{DialectInfo, FunctionInfo};
 pub use highlight::{Span, SyntaxClass, highlight};
 pub use lexer::{KeywordSet, Token, TokenKind, tokenize};
 pub use session::{SessionEffect, session_effect};

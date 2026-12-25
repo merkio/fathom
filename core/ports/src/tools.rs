@@ -63,6 +63,8 @@ pub struct ToolInvocation {
     pub args: Vec<String>,
     /// Set in the program's environment; scrubbed from anything it prints.
     pub secrets: Vec<(String, SecretString)>,
+    /// Also set in its environment; not secret.
+    pub env: Vec<(String, String)>,
     /// Variables it must not inherit.
     pub unset: Vec<String>,
 }
@@ -73,6 +75,7 @@ impl ToolInvocation {
             command,
             args,
             secrets: Vec::new(),
+            env: Vec::new(),
             unset: Vec::new(),
         }
     }

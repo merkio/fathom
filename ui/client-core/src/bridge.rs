@@ -28,6 +28,51 @@ pub struct TabId(pub u64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct JobId(pub u64);
 
+/// What a job does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum JobKind {
+    Export,
+    Backup,
+    Restore,
+}
+
+/// Where a job is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum JobStatus {
+    /// Waiting for a free slot.
+    Queued,
+    Running {
+        /// An export that runs in a tab's session, and ends if that session does.
+        holds_session: bool,
+    },
+    Exported(ExportOutcome),
+    BackedUp(BackupOutcome),
+    Restored(RestoreOutcome),
+}
+
+/// One job as the backend knows it. On a server jobs outlive the page that started them, so a
+/// new connection is told about them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JobInfo {
+    pub job: JobId,
+    pub kind: JobKind,
+    pub connection: ConnectionId,
+    /// The database it works on, when known.
+    pub database: Option<String>,
+    pub destination: String,
+    /// The file of an export, the database of a backup or restore.
+    pub label: String,
+    pub status: JobStatus,
+    /// Progress so far.
+    #[serde(with = "domain::wire::text")]
+    pub rows: u64,
+    #[serde(with = "domain::wire::text")]
+    pub bytes: u64,
+    #[serde(with = "domain::wire::optional_text")]
+    pub total: Option<u64>,
+    pub phase: Option<RestorePhase>,
+}
+
 /// One AI request, from the click on "Ask" to its finished reply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct AiId(pub u64);
@@ -207,6 +252,8 @@ pub enum Command {
     },
     /// Cancels a job of any kind.
     CancelExport(JobId),
+    /// The running and recently finished jobs.
+    LoadJobs,
     /// What can be backed up of one database, for the dialog.
     LoadBackupOptions {
         connection: ConnectionId,
@@ -312,7 +359,9 @@ impl Command {
 pub struct ExportDone {
     /// Where the file ended up (a path, an `s3://` URL, ...), for display.
     pub location: String,
+    #[serde(with = "domain::wire::text")]
     pub rows: u64,
+    #[serde(with = "domain::wire::text")]
     pub bytes: u64,
     /// More rows existed than the configured cap allowed.
     pub truncated: bool,
@@ -346,8 +395,13 @@ pub enum RestoreOutcome {
 }
 
 /// Backend to UI.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Event {
+    /// Jobs the front end may not know of: sent to a new connection, to others when one starts
+    /// a job, and as the answer to `LoadJobs`.
+    Jobs(Vec<JobInfo>),
+    /// What was wrong with connections declared in `fathom.toml`.
+    ConnectionProblems(Vec<String>),
     Connections(Result<Vec<ConnectionProfile>, String>),
     Saved(Result<ConnectionProfile, String>),
     Deleted(Result<ConnectionId, String>),
@@ -453,7 +507,9 @@ pub enum Event {
     },
     ExportProgress {
         job: JobId,
+        #[serde(with = "domain::wire::text")]
         rows: u64,
+        #[serde(with = "domain::wire::text")]
         bytes: u64,
     },
     ExportFinished {
@@ -473,8 +529,10 @@ pub enum Event {
         job: JobId,
         /// For a restore: whether it still checks the file or restores it.
         phase: Option<RestorePhase>,
+        #[serde(with = "domain::wire::text")]
         bytes: u64,
         /// The size of the data file, when it is known.
+        #[serde(with = "domain::wire::optional_text")]
         total: Option<u64>,
     },
     BackupFinished {

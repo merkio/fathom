@@ -24,7 +24,7 @@ pub use backup::{
     NoHooks, RestoreCheck, RestoreDone, RestoreFailed, RestoreHooks, RestoreMode, RestorePhase,
     RestoreRequest,
 };
-pub use bundle::{ExportOptions, Ports, UseCases};
+pub use bundle::{ExportOptions, HostInfo, HostRules, Ports, UseCases};
 pub use connections::{
     CloseSession, DeleteConnection, ListConnections, OpenSession, SaveConnection,
     SetDefaultDatabase, TestConnection,
@@ -40,6 +40,9 @@ pub use inline::{
 };
 pub use saved_queries::{SaveDraft, SavedQueries};
 pub use scripts::{MAX_SCRIPT_BYTES, Scripts, script_path};
-pub use storage_connections::{ConnectionDraft, FieldSpec, StorageConnections, form_for};
+pub use storage_connections::{
+    ConnectionDraft, FieldSpec, FormField, StorageConnections, StorageKindForm, form_for,
+    form_under,
+};
 pub use tabs::{SavedTab, TabsStore};
 pub use ui_prefs::{ThemePreference, UiPrefs, UiPrefsStore};

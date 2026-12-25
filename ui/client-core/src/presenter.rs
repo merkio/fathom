@@ -8,7 +8,9 @@ use std::time::Duration;
 use web_time::Instant;
 
 use application::ports::HistoryEntry;
-use application::usecases::{AiSettings, InlineSettings, ThemePreference, UiPrefs};
+use application::usecases::{
+    AiSettings, FormField, HostInfo, InlineSettings, ThemePreference, UiPrefs, form_under,
+};
 use domain::{
     ConnectionId, ConnectionProfile, DatabaseInfo, DatabaseModel, Dialect, DriverKind, ModelId,
     ProviderId, QueryResult, SchemaTree,
@@ -31,10 +33,11 @@ mod palette;
 mod saved;
 mod saved_tabs;
 mod scripts;
+pub use crate::bridge::JobKind;
 pub use backup::{BackupDialog, RestoreDialog};
 pub use completion::{CompletionState, SCHEMA_LOADING};
 pub use databases::{DatabaseNode, DatabaseState};
-pub use export::{ExportJob, ExportUi, JobKind, JobState, StorageForm, TableRef, TestState};
+pub use export::{ExportJob, ExportUi, JobState, StorageForm, TableRef, TestState};
 pub use grid::{GridState, NULL_TEXT, ReviewKind, ReviewLine};
 pub use instances::{DatabaseRow, InstanceTab, InstancesState};
 pub use palette::{PaletteAction, PaletteItem, PaletteState};
@@ -118,11 +121,20 @@ pub enum RightPanel {
     Ai,
 }
 
+/// Said where a password or key is typed and it will not survive a restart.
+pub const SECRETS_IN_MEMORY: &str =
+    "Passwords and keys are kept in memory only: they must be typed again after a restart.";
+
 /// At most this many result rows are ever shared with an AI provider, and only on request.
 const MAX_SHARED_ROWS: usize = 5;
 
 pub struct Presenter {
     pub connections: Vec<ConnectionProfile>,
+    /// What was wrong with the connections declared in `fathom.toml`.
+    pub connection_problems: Vec<String>,
+    /// What the backend's machine allows (empty until a shell says, with the desktop's
+    /// defaults).
+    pub host: Option<HostInfo>,
     pub connecting: HashSet<ConnectionId>,
     pub open: Vec<OpenConnection>,
     pub tabs: Vec<QueryTab>,
@@ -252,6 +264,8 @@ impl Presenter {
         outbox.push(Command::LoadSavedQueries);
         Self {
             connections: Vec::new(),
+            connection_problems: Vec::new(),
+            host: None,
             connecting: HashSet::new(),
             open: Vec::new(),
             tabs: Vec::new(),
@@ -271,7 +285,9 @@ impl Presenter {
             backup_history: None,
             reconnected: None,
             jobs_open: false,
-            next_job: 1,
+            // Random, so that jobs of different front ends of one server do not share ids;
+            // below 2^53, which JavaScript holds exactly.
+            next_job: (ConnectionId::new().0.as_u128() as u64) >> 16,
             completion_generation: 0,
             picked_tables: Vec::new(),
             scripts: None,
@@ -307,6 +323,30 @@ impl Presenter {
             next_tab: 1,
             outbox,
         }
+    }
+
+    /// What the backend's machine allows, from the shell (in process) or its `Welcome`.
+    pub fn set_host(&mut self, host: HostInfo) {
+        self.host = Some(host);
+    }
+
+    /// The inputs of the form of a storage kind, as the backend accepts them.
+    pub fn storage_fields(&self, kind: &str) -> Vec<FormField> {
+        self.host
+            .iter()
+            .flat_map(|h| &h.storage_kinds)
+            .find(|k| k.kind == kind)
+            .cloned()
+            .unwrap_or_else(|| form_under(Default::default(), kind))
+            .fields
+    }
+
+    /// What to say beside a password or key field.
+    pub fn secrets_note(&self) -> Option<&'static str> {
+        self.host
+            .as_ref()
+            .filter(|h| !h.secrets_persist)
+            .map(|_| SECRETS_IN_MEMORY)
     }
 
     pub fn driver_kinds(&self) -> Vec<DriverKind> {

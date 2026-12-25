@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use domain::SecretRef;
 
 use crate::error::UseCaseError;
+use crate::policy::Policy;
 use crate::ports::{
     FileStorage, FileStorageConfig, FileStorageFactory, SecretStore, SettingsRepository,
 };
@@ -133,6 +134,56 @@ pub fn form_for(kind: &str) -> (&'static str, Vec<FieldSpec>) {
     }
 }
 
+/// One input of the form of a storage kind, with owned data so it can be sent to a front end.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FormField {
+    pub key: String,
+    pub label: String,
+    pub secret: bool,
+    pub required: bool,
+    pub hint: String,
+    /// The only values allowed (empty: free text). `""` stands for "not set".
+    pub choices: Vec<String>,
+}
+
+/// A storage kind a front end may add, and its form.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StorageKindForm {
+    pub kind: String,
+    pub label: String,
+    pub fields: Vec<FormField>,
+}
+
+/// The form of a storage kind as the policy leaves it.
+pub fn form_under(policy: Policy, kind: &str) -> StorageKindForm {
+    let (label, fields) = form_for(kind);
+    let fields = fields
+        .iter()
+        .filter(|f| policy.offers_storage_field(f.key))
+        .map(|f| {
+            let required = f.required || policy.requires_storage_field(f.key);
+            FormField {
+                key: f.key.to_owned(),
+                label: f.label.to_owned(),
+                secret: f.secret,
+                required,
+                // The hints of these say what happens without them, which is not allowed.
+                hint: if policy.requires_storage_field(f.key) {
+                    String::new()
+                } else {
+                    f.hint.to_owned()
+                },
+                choices: f.choices.iter().map(|c| (*c).to_owned()).collect(),
+            }
+        })
+        .collect();
+    StorageKindForm {
+        kind: kind.to_owned(),
+        label: label.to_owned(),
+        fields,
+    }
+}
+
 /// What the form submits.
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct ConnectionDraft {
@@ -181,6 +232,7 @@ pub struct StorageConnections {
     /// Destinations from the configuration file, read-only.
     file: DestinationRegistry,
     state: RwLock<State>,
+    policy: Policy,
 }
 
 fn secret_ref(name: &str, secret: &str) -> SecretRef {
@@ -205,7 +257,22 @@ impl StorageConnections {
                 stored: Vec::new(),
                 built: DestinationRegistry::new(),
             }),
+            policy: Policy::Desktop,
         }
+    }
+
+    /// Applies the rules of the machine to what front ends add and have added.
+    pub fn with_policy(mut self, policy: Policy) -> Self {
+        self.policy = policy;
+        self
+    }
+
+    /// The kinds a front end may add, each with its form.
+    pub fn forms(&self) -> Vec<StorageKindForm> {
+        self.kinds()
+            .iter()
+            .map(|kind| form_under(self.policy, kind))
+            .collect()
     }
 
     /// The adapter kinds the user may add (built in and enabled).
@@ -214,6 +281,7 @@ impl StorageConnections {
             .iter()
             .map(|f| f.kind().to_owned())
             .filter(|k| self.enabled.contains(k))
+            .filter(|k| self.policy.front_end_storage_kind(k).is_ok())
             .collect()
     }
 
@@ -256,6 +324,9 @@ impl StorageConnections {
         s: &Stored,
         typed: &BTreeMap<String, SecretString>,
     ) -> Result<Arc<dyn FileStorage>, StorageConnectionError> {
+        self.policy
+            .front_end_storage_kind(&s.kind)
+            .map_err(UseCaseError::Blocked)?;
         let mut secrets = BTreeMap::new();
         for name in &s.secrets {
             let value = match typed.get(name).filter(|v| !v.expose_secret().is_empty()) {
@@ -266,6 +337,9 @@ impl StorageConnections {
                 secrets.insert(name.clone(), v);
             }
         }
+        self.policy
+            .front_end_storage(&s.kind, &s.settings, |name| secrets.contains_key(name))
+            .map_err(UseCaseError::Blocked)?;
         let config = FileStorageConfig {
             name: s.name.clone(),
             kind: s.kind.clone(),
@@ -312,8 +386,16 @@ impl StorageConnections {
         })
     }
 
+    /// Says why before anything else is checked or read.
+    fn refuse_fields(&self, draft: &ConnectionDraft) -> Result<(), StorageConnectionError> {
+        self.policy
+            .front_end_storage(&draft.kind, &draft.settings, |_| true)
+            .map_err(UseCaseError::Blocked)
+    }
+
     /// Checks the draft can be written to, without saving anything.
     pub async fn test_draft(&self, draft: &ConnectionDraft) -> Result<(), StorageConnectionError> {
+        self.refuse_fields(draft)?;
         let stored = self.validate(draft)?;
         let typed = self.typed_with_existing(draft).await?;
         let destination = self.build(&stored, &typed).await?;
@@ -343,6 +425,7 @@ impl StorageConnections {
     }
 
     pub async fn save(&self, draft: ConnectionDraft) -> Result<(), StorageConnectionError> {
+        self.refuse_fields(&draft)?;
         let stored = self.validate(&draft)?;
         let renamed = draft
             .original_name
@@ -460,6 +543,13 @@ impl StorageConnections {
         let mut p = self.file.problems().to_vec();
         if let Ok(state) = self.state.read() {
             p.extend(state.built.problems().iter().cloned());
+            if self.policy.is_hosted() && self.file.list().is_empty() && state.stored.is_empty() {
+                p.push(
+                    "This server has no default folder to export to. Add an S3 connection, or \
+                     declare an `s3`, `nfs` or `smb` destination in fathom.toml."
+                        .into(),
+                );
+            }
         }
         p
     }

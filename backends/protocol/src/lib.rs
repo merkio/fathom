@@ -10,13 +10,15 @@
 //! localhost by default.
 
 use application::secret_wire;
+use application::usecases::HostInfo;
 use client_core::{Command, Event};
-use domain::{DatabaseModel, Dialect, DriverKind, Function, LimitStyle, ProviderId};
+use domain::ProviderId;
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+pub use sql_tools::{DialectInfo, FunctionInfo};
 
 /// Bumped on any incompatible change to a message. Client and server must match exactly.
-pub const VERSION: u32 = 6;
+pub const VERSION: u32 = 7;
 
 /// What the front end sends.
 #[derive(Debug, Serialize, Deserialize)]
@@ -40,6 +42,84 @@ pub enum ServerFrame {
         reason: String,
     },
     Event(Box<Event>),
+    /// A piece of a frame too large to send in one go. Join the `part`s up to the one marked
+    /// `last` and decode that as a frame. Only one frame is in pieces at a time; other whole
+    /// frames (progress, streaming text) may arrive in between.
+    Chunk {
+        part: String,
+        last: bool,
+    },
+}
+
+/// Frames longer than this (in bytes) are sent in pieces of about this size, so that a large
+/// result does not hold up everything behind it.
+pub const CHUNK_BYTES: usize = 256 * 1024;
+
+/// The most a frame in pieces may add up to.
+const MAX_JOINED_BYTES: usize = 1024 * 1024 * 1024;
+
+/// Whether an event may arrive before a large one that was sent earlier: it changes nothing a
+/// later frame depends on.
+pub fn may_overtake(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::ExportProgress { .. }
+            | Event::JobProgress { .. }
+            | Event::AiText { .. }
+            | Event::InlineText { .. }
+    )
+}
+
+/// The text of an event's frame, as one message or as [`ServerFrame::Chunk`] messages.
+pub fn encode_event(event: Event) -> Result<Vec<String>, CodecError> {
+    let text = encode(&ServerFrame::Event(Box::new(event)))?;
+    if text.len() <= CHUNK_BYTES {
+        return Ok(vec![text]);
+    }
+    let mut pieces = Vec::new();
+    let mut rest = text.as_str();
+    while !rest.is_empty() {
+        let mut end = rest.len().min(CHUNK_BYTES);
+        while !rest.is_char_boundary(end) {
+            end -= 1;
+        }
+        let (part, after) = rest.split_at(end);
+        rest = after;
+        pieces.push(encode(&ServerFrame::Chunk {
+            part: part.to_owned(),
+            last: rest.is_empty(),
+        })?);
+    }
+    Ok(pieces)
+}
+
+/// Joins the pieces on the receiving side.
+#[derive(Debug, Default)]
+pub struct Joiner(String);
+
+impl Joiner {
+    /// The next frame, or `None` while it is still in pieces.
+    pub fn push(&mut self, text: &str) -> Result<Option<ServerFrame>, CodecError> {
+        match decode(text)? {
+            ServerFrame::Chunk { part, last } => {
+                if self.0.len() + part.len() > MAX_JOINED_BYTES {
+                    self.0 = String::new();
+                    return Err(CodecError::Malformed("a frame is too large".into()));
+                }
+                self.0.push_str(&part);
+                if !last {
+                    return Ok(None);
+                }
+                match decode(&std::mem::take(&mut self.0))? {
+                    ServerFrame::Chunk { .. } => {
+                        Err(CodecError::Malformed("a piece inside a piece".into()))
+                    }
+                    frame => Ok(Some(frame)),
+                }
+            }
+            frame => Ok(Some(frame)),
+        }
+    }
 }
 
 /// What a front end needs to construct its presenter.
@@ -49,86 +129,8 @@ pub struct Welcome {
     pub dialects: Vec<DialectInfo>,
     /// Each LLM provider, and whether it needs an API key.
     pub llm_providers: Vec<(ProviderId, bool)>,
-}
-
-/// A database dialect with owned data, so it can cross the wire.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DialectInfo {
-    pub kind: DriverKind,
-    pub name: String,
-    pub identifier_quote: char,
-    pub quote_mixed_case: bool,
-    pub limit_style: LimitStyle,
-    pub databases: DatabaseModel,
-    pub keywords: Vec<String>,
-    pub functions: Vec<FunctionInfo>,
-}
-
-/// A built-in function with its signature, with owned data.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FunctionInfo {
-    pub name: String,
-    pub params: Vec<String>,
-    pub returns: String,
-}
-
-impl DialectInfo {
-    pub fn new(kind: DriverKind, dialect: &Dialect) -> Self {
-        Self {
-            kind,
-            name: dialect.name.to_owned(),
-            identifier_quote: dialect.identifier_quote,
-            quote_mixed_case: dialect.quote_mixed_case,
-            limit_style: dialect.limit_style,
-            databases: dialect.databases,
-            keywords: dialect.keywords.iter().map(|k| (*k).to_owned()).collect(),
-            functions: dialect
-                .functions
-                .iter()
-                .map(|f| FunctionInfo {
-                    name: f.name.to_owned(),
-                    params: f.params.iter().map(|p| (*p).to_owned()).collect(),
-                    returns: f.returns.to_owned(),
-                })
-                .collect(),
-        }
-    }
-
-    /// The dialect for the front end. `Dialect` holds `&'static` data, so each distinct dialect
-    /// is leaked once and reused afterwards: memory is bounded by the number of distinct
-    /// dialects the backend ever announces (a handful), not by the number of connections.
-    pub fn into_dialect(self) -> (DriverKind, Dialect) {
-        use std::sync::{Mutex, PoisonError};
-        static KNOWN: Mutex<Vec<(DialectInfo, Dialect)>> = Mutex::new(Vec::new());
-
-        let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((_, dialect)) = known.iter().find(|(info, _)| *info == self) {
-            return (self.kind, *dialect);
-        }
-        fn leak(s: &str) -> &'static str {
-            Box::leak(s.to_owned().into_boxed_str())
-        }
-        fn leak_all(items: &[String]) -> &'static [&'static str] {
-            let items: Vec<&'static str> = items.iter().map(|s| leak(s)).collect();
-            Box::leak(items.into_boxed_slice())
-        }
-        let functions: Vec<Function> = self
-            .functions
-            .iter()
-            .map(|f| Function::new(leak(&f.name), leak_all(&f.params), leak(&f.returns)))
-            .collect();
-        let dialect = Dialect {
-            name: Box::leak(self.name.clone().into_boxed_str()),
-            identifier_quote: self.identifier_quote,
-            quote_mixed_case: self.quote_mixed_case,
-            limit_style: self.limit_style,
-            databases: self.databases,
-            keywords: leak_all(&self.keywords),
-            functions: Box::leak(functions.into_boxed_slice()),
-        };
-        known.push((self.clone(), dialect));
-        (self.kind, dialect)
-    }
+    /// What the server allows, so that a front end offers only what works.
+    pub host: HostInfo,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -146,13 +148,14 @@ pub fn decode<T: DeserializeOwned>(text: &str) -> Result<T, CodecError> {
     serde_json::from_str(text).map_err(|e| CodecError::Malformed(e.to_string()))
 }
 
-/// Largest frame either side accepts. Query results are paged by the row limit, so this bounds a
-/// misbehaving peer, not normal use.
+/// Largest WebSocket message either side accepts. The server sends larger frames in pieces (see
+/// [`ServerFrame::Chunk`]); this bounds a misbehaving peer, not normal use.
 pub const MAX_FRAME_BYTES: usize = 64 * 1024 * 1024;
 
 #[cfg(test)]
 mod tests {
     use client_core::{SessionId, TabId};
+    use domain::{Dialect, DriverKind, Function};
     use secrecy::ExposeSecret;
 
     use super::*;
@@ -289,6 +292,7 @@ mod tests {
             version: VERSION,
             dialects: vec![info.clone()],
             llm_providers: vec![(ProviderId::new("ollama"), false)],
+            host: HostInfo::default(),
         };
         let back: Welcome = decode(&encode(&welcome).expect("encode")).expect("decode");
         assert_eq!(back, welcome);
@@ -351,5 +355,44 @@ mod tests {
             let back: ServerFrame = decode(&text).expect("decode");
             assert_eq!(encode(&back).expect("encode"), text);
         }
+    }
+}
+#[cfg(test)]
+mod chunk_tests {
+    use super::*;
+
+    #[test]
+    fn a_large_frame_goes_in_pieces_that_join_up_again() {
+        // Multi-byte characters and quotes right across the cuts.
+        let text = "é\u{1F600}\"\\".repeat(CHUNK_BYTES / 3);
+        let event = Event::Notice(Ok(text.clone()));
+        let pieces = encode_event(event).expect("encode");
+        assert!(pieces.len() > 3, "{}", pieces.len());
+        let mut joiner = Joiner::default();
+        let (last, first) = pieces.split_last().expect("pieces");
+        for piece in first {
+            assert!(piece.len() < 3 * CHUNK_BYTES);
+            assert!(joiner.push(piece).expect("piece").is_none());
+        }
+        // Another frame in between does not disturb them.
+        let between = encode(&ServerFrame::Rejected { reason: "x".into() }).expect("encode");
+        assert!(matches!(
+            joiner.push(&between),
+            Ok(Some(ServerFrame::Rejected { .. }))
+        ));
+        let Ok(Some(ServerFrame::Event(event))) = joiner.push(last) else {
+            panic!("no frame");
+        };
+        assert!(matches!(*event, Event::Notice(Ok(back)) if back == text));
+    }
+
+    #[test]
+    fn a_small_frame_is_one_message() {
+        let pieces = encode_event(Event::Notice(Ok("hi".into()))).expect("encode");
+        assert_eq!(pieces.len(), 1);
+        assert!(matches!(
+            Joiner::default().push(&pieces[0]),
+            Ok(Some(ServerFrame::Event(_)))
+        ));
     }
 }

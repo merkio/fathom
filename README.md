@@ -211,7 +211,8 @@ operating system; Fathom writes to the mount folder. You can also declare destin
 5. Open **Storage connections** (command palette, `Ctrl+K`) and press **Test connection**.
 
 A mistake in one destination never stops the app: that destination is skipped and the dialog
-explains why. Without a file, exports go to a "Local exports" folder in your documents directory.
+explains why. Without a file, exports go to a "Local exports" folder in your documents directory
+(not on a server, see [What a server does not allow](#what-a-server-does-not-allow)).
 
 | Kind | Needs | Notes |
 |---|---|---|
@@ -366,6 +367,7 @@ Clean Architecture in a Cargo workspace; dependencies point inward and a test en
 core/domain        entities, value objects (no I/O)
 core/ports         traits integrations implement, registries
 core/sql-tools     pure SQL lexer, completion, signatures, diagnostics, edit statements (also wasm)
+apps/sql-wasm      sql-tools for JavaScript editors
 core/application   use cases, prompt building
 integrations/      db-*, llm-*, export-*, storage-sqlite, secrets-* (each implements ports; never each other)
 db-*          database adapters (postgres, mysql/mariadb, sqlite)   -> implement DatabaseDriver
@@ -399,11 +401,75 @@ FATHOM_WEB_DIR=apps/web/dist cargo run -p server
 ```
 
 Open the printed address; the page reads the token from `#token=` and connects back to the server.
+(A Vue web UI that replaces this build is being written; see `PROGRESS.md`.)
 
 It listens on localhost only and refuses other addresses unless `FATHOM_SERVER_ALLOW_REMOTE=1`
 (the connection is plain text and carries database passwords: put TLS in front). Every front end
 must present the access token (`FATHOM_SERVER_TOKEN`, random by default), and browsers must come
-from the server's own origin.
+from the server's own origin. Wrong tokens from one address are answered ever more slowly (behind
+a reverse proxy, that is the proxy's address). Until its token is accepted a connection may send
+one message of at most 16 KiB, and only 64 such connections (16 from one address) may wait at
+once. `GET /healthz` answers `ok` without a token, for
+containers. Files are served with a strict Content-Security-Policy, `nosniff`, no framing,
+compression, and caching by name (hashed assets for good, pages never).
+
+### What a server does not allow
+
+A server's files, programs and credentials are not for its front ends. Whatever a front end
+sends, also a hand-written message:
+
+- **Storage:** only `s3` connections can be added, edited or tested, with their own access keys
+  (not the server's AWS credential chain) and no AWS `profile`. `nfs` and `smb` work only when
+  declared in `fathom.toml`. Local folders never, also when declared or saved earlier, and there
+  is no default "Local exports" folder.
+- **No SQLite:** it is not offered, and saved SQLite connections are refused.
+- **No files or sockets:** `sslrootcert`, `sslcert`, `sslkey` and other options that name files,
+  and hosts that are paths, are refused. Declared connections may use them.
+- **No ambient passwords:** a connection without a password does not pick up the server's
+  `PGPASSWORD` or password files.
+- **Nothing of the server user's own for the backup tools:** `pg_dump`, `pg_restore` and `psql`
+  get no certificate, key, CA, password or service file and no Kerberos ticket that the
+  connection does not name (`sslmode=verify-full` checks against the system's roots;
+  `verify-ca` needs a CA named in a declared connection). The MySQL and MariaDB clients get no
+  login file, ticket or Oracle Cloud key.
+- `[backup.tools]` is read from the file only.
+
+The desktop app has none of these limits. A server **can** be told to connect to any host and
+port the server reaches (that is what a database client does), so give the token only to people
+who may do that.
+
+### Declared connections
+
+`[[connection]]` tables in `fathom.toml` declare connections for the server and the desktop app,
+with passwords as a value, `{ env = ... }` or `{ file = ... }`. They have the same id on every
+start, cannot be edited in the app, and their passwords are never stored, logged or sent to a
+front end. See [`fathom.example.toml`](fathom.example.toml). Without an OS keychain (the usual
+case on a server), passwords and keys typed in a front end are kept in memory only, and the front
+end says so.
+
+### Jobs on a server
+
+Exports, backups and restores belong to the server: reloading or closing the page does not stop
+them, and the next connection is shown the running and recently finished ones (the last 50, until
+the server restarts) and can cancel them. The exception is an export that must run in a tab's own
+session (see [Exporting](#exporting)): it ends with that session and says so. Closing a
+connection in the app still cancels its jobs once no page has it open. Stopping the server
+cancels all jobs.
+
+### For front-end developers
+
+- The messages are JSON over `GET /ws`. Their TypeScript types are generated from the Rust types
+  into [`backends/protocol/typescript/protocol.ts`](backends/protocol/typescript/protocol.ts),
+  with an example of every message in `backends/protocol/fixtures/`. Regenerate with
+  `FATHOM_UPDATE=1 cargo test -p protocol`; a test fails when they are out of date.
+- 64-bit integers that are data (cells, counts, sizes) and decimals are **strings**; bytes are
+  base64; `NaN` and infinities are strings.
+- A frame over 256 KiB arrives as `Chunk` pieces; progress and streaming text may come between
+  them, and the server reads commands while it sends.
+- `apps/sql-wasm` is completion, signature help, diagnostics, highlighting and statement
+  classification as WebAssembly, with UTF-16 offsets. Build it with `apps/sql-wasm/build.sh`
+  (needs the `wasm32-unknown-unknown` target and `wasm-bindgen` 0.2.130) and test it with
+  `node --test apps/sql-wasm/tests/node.test.mjs`.
 
 ## Quality gates (CI)
 
@@ -416,6 +482,7 @@ Every push to any branch and every pull request runs the `CI` workflow; the badg
 | Tests | `cargo test --workspace`, including the architecture test that enforces the layer rules |
 | Coverage | `cargo llvm-cov` over the unit **and** database integration tests; uploaded to Codecov. egui drawing code and `main()` are excluded (not testable without a display) |
 | Integration | One job per integration, started with testcontainers: the shared driver contract (and, for PostgreSQL and MySQL/MariaDB, whole exports from a session with state) against PostgreSQL 18 and 16, MySQL 8.4 and 9, MariaDB 11, ClickHouse latest and 25.8, S3 (moto) and S3 (SeaweedFS). On pull requests only the integrations whose crate changed run (changes to `core/`, `testing/` or the build files run all) |
+| sql-wasm | The WebAssembly module built with the pinned `wasm-bindgen` and tested in Node (size and time per call), and the protocol fixtures type-checked against the generated TypeScript |
 | Dependencies | `cargo-deny`: security advisories, licences, banned and unknown sources (also weekly) |
 | Build (macOS, Windows) | Informational until proven green |
 

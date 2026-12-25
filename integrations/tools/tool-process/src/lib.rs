@@ -38,6 +38,7 @@ fn command(invocation: &ToolInvocation) -> Command {
     for name in &invocation.unset {
         command.env_remove(name);
     }
+    command.envs(invocation.env.iter().map(|(k, v)| (k, v)));
     for (name, value) in &invocation.secrets {
         command.env(name, value.expose_secret());
     }

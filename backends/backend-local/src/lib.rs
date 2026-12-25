@@ -1,12 +1,17 @@
 //! Background runtime: receives `Command`s, runs use cases on a tokio runtime and answers with
 //! `Event`s. The UI thread only ever does non-blocking channel operations.
+//!
+//! A [`Host`] is the use cases with what belongs to the machine: the jobs and their slots. Each
+//! front end attached to it has its own sessions, tabs and AI requests, which end with it; jobs
+//! go on. The desktop app has a host of its own with one front end ([`Backend::spawn`]).
 
 use std::collections::HashMap;
+use std::ops::Deref;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, PoisonError};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use application::error::UseCaseError;
 use application::error_text::describe;
@@ -15,16 +20,18 @@ use application::redact::redact;
 use application::usecases::{AssistRequest, InlineRequest, UseCases};
 use domain::{ConnectionId, Dialect, QueryRequest, SchemaTree};
 use futures::StreamExt;
-use tokio::sync::{Mutex, Semaphore, mpsc, oneshot};
+use tokio::sync::{Mutex, Semaphore, mpsc, oneshot, watch};
 
 use client_core::{AiAsk, AiId, Command, Event, Gateway, Notify, SessionId, TabId};
 
 mod backups;
 mod exports;
+mod jobs_log;
 mod scripts;
 mod sessions;
 
 use exports::Jobs;
+use jobs_log::{Board, ClientId};
 use sessions::{Ran, SessionState, Tabs};
 
 const HISTORY_LIMIT: usize = 200;
@@ -32,8 +39,12 @@ const HISTORY_LIMIT: usize = 200;
 const RUNNING_EXPORTS: usize = 4;
 /// How long quitting waits for jobs to stop and clean up.
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(5);
+/// How long a running statement of a session has to end before the session is let go.
+const SESSION_WAIT: Duration = Duration::from_secs(10);
 
 struct OpenSession {
+    /// The front end it belongs to.
+    client: ClientId,
     connection: ConnectionId,
     /// The database it was opened in (`None`: whichever the server chose).
     database: Option<String>,
@@ -48,40 +59,219 @@ struct OpenSession {
     schema: std::sync::Mutex<Option<Arc<SchemaTree>>>,
 }
 
-struct Shared {
+/// What all front ends of a host share.
+struct HostState {
     use_cases: Arc<UseCases>,
     sessions: Mutex<HashMap<SessionId, Arc<OpenSession>>>,
-    /// Running AI requests, each with the channel that stops it.
-    ai_stops: Mutex<HashMap<AiId, oneshot::Sender<()>>>,
     next_session: AtomicU64,
+    next_client: AtomicU64,
     /// Export jobs that have not ended.
     jobs: Jobs,
     export_slots: Semaphore,
-    /// The statements the tabs sent.
-    tabs: Tabs,
     /// Databases being restored into, and the sessions closed for it.
     restoring: backups::Restoring,
-    events: Sender<Event>,
-    notify: Box<dyn Fn() + Send + Sync>,
+    board: Board,
+}
+
+impl HostState {
+    fn new(use_cases: Arc<UseCases>) -> Arc<Self> {
+        Arc::new(Self {
+            use_cases,
+            sessions: Mutex::new(HashMap::new()),
+            next_session: AtomicU64::new(1),
+            next_client: AtomicU64::new(1),
+            jobs: Jobs::default(),
+            export_slots: Semaphore::new(RUNNING_EXPORTS),
+            restoring: backups::Restoring::default(),
+            board: Board::default(),
+        })
+    }
+
+    /// Attaches a front end and gives it the channel its events arrive on.
+    fn attach(self: &Arc<Self>, notify: Notify) -> (Arc<Shared>, Receiver<Event>) {
+        let (events, event_rx) = channel();
+        let client = ClientId(self.next_client.fetch_add(1, Ordering::Relaxed));
+        self.board.attach(client, events, notify);
+        let shared = Arc::new(Shared {
+            host: self.clone(),
+            client,
+            ai_stops: Mutex::new(HashMap::new()),
+            tabs: Tabs::default(),
+            gone: watch::Sender::new(false),
+        });
+        (shared, event_rx)
+    }
+
+    /// Stops all jobs and waits (bounded) until they have removed what they left.
+    async fn stop_jobs(&self) {
+        self.jobs.cancel_all();
+        let _ = tokio::time::timeout(SHUTDOWN_WAIT, self.jobs.wait()).await;
+    }
+}
+
+/// One attached front end.
+struct Shared {
+    host: Arc<HostState>,
+    client: ClientId,
+    /// Running AI requests, each with the channel that stops it.
+    ai_stops: Mutex<HashMap<AiId, oneshot::Sender<()>>>,
+    /// The statements the tabs sent.
+    tabs: Tabs,
+    /// Set when the front end has gone.
+    gone: watch::Sender<bool>,
+}
+
+impl Deref for Shared {
+    type Target = HostState;
+
+    fn deref(&self) -> &HostState {
+        &self.host
+    }
 }
 
 impl Shared {
     fn emit(&self, event: Event) {
-        // The UI may already be gone during shutdown; nothing to do then.
-        let _ = self.events.send(event);
-        (self.notify)();
+        match event {
+            Event::ExportStarted { .. }
+            | Event::ExportProgress { .. }
+            | Event::ExportFinished { .. }
+            | Event::JobRunning { .. }
+            | Event::JobProgress { .. }
+            | Event::BackupFinished { .. }
+            | Event::RestoreFinished { .. } => self.board.publish(event),
+            event => self.reply(event),
+        }
+    }
+
+    /// To this front end only, also for a job event that is about a refused command.
+    fn reply(&self, event: Event) {
+        self.board.send_to(self.client, event);
+    }
+
+    fn is_gone(&self) -> bool {
+        *self.gone.borrow()
     }
 
     async fn session(&self, id: SessionId) -> Result<Arc<OpenSession>, String> {
-        if let Some(database) = self.restoring.session(id) {
+        if let Some(database) = self.restoring.session(id, self.client) {
             return Err(backups::being_restored(&database));
         }
         self.sessions
             .lock()
             .await
             .get(&id)
+            .filter(|open| open.client == self.client)
             .cloned()
             .ok_or_else(|| "session is closed".to_owned())
+    }
+
+    /// The front end has gone: its requests stop and its sessions close. Jobs go on, except
+    /// exports that run in one of those sessions.
+    async fn detach(self: &Arc<Self>) {
+        // First, so that a connection still being opened is not kept.
+        self.gone.send_replace(true);
+        self.board.detach(self.client);
+        for (_, stop) in self.ai_stops.lock().await.drain() {
+            let _ = stop.send(());
+        }
+        self.tabs.cancel_all();
+        self.jobs.abandon(self.client);
+        self.restoring.forget_client(self.client);
+        let mine: Vec<Arc<OpenSession>> = {
+            let mut sessions = self.sessions.lock().await;
+            let ids: Vec<SessionId> = sessions
+                .iter()
+                .filter(|(_, open)| open.client == self.client)
+                .map(|(id, _)| *id)
+                .collect();
+            ids.iter().filter_map(|id| sessions.remove(id)).collect()
+        };
+        for open in mine {
+            close_busy(self, open).await;
+        }
+    }
+}
+
+/// Closes a session that may still be running something: it is asked to stop, and closed once
+/// its last user has let go.
+async fn close_busy(sh: &HostState, mut open: Arc<OpenSession>) {
+    let deadline = Instant::now() + SESSION_WAIT;
+    let _ = open.session.cancel().await;
+    loop {
+        match Arc::try_unwrap(open) {
+            Ok(open) => {
+                sh.use_cases.close_session.execute(open.session).await;
+                return;
+            }
+            Err(shared) if Instant::now() < deadline => {
+                open = shared;
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            // Its connection closes when the last user lets go.
+            Err(_) => return,
+        }
+    }
+}
+
+/// Runs the commands of one front end until it drops its end of the channel.
+async fn serve(shared: Arc<Shared>, mut commands: mpsc::UnboundedReceiver<Command>) {
+    while let Some(command) = commands.recv().await {
+        // Noted in arrival order: a cancel must find the statement it means.
+        match &command {
+            Command::Execute { tab, .. } => shared.tabs.sent(*tab),
+            Command::Cancel { tab, .. } => shared.tabs.cancel(*tab),
+            _ => {}
+        }
+        if command.is_ordered() {
+            // Quick writes run in arrival order, so a later read or write
+            // always sees (or follows) an earlier one.
+            handle(shared.clone(), command).await;
+        } else {
+            tokio::spawn(handle(shared.clone(), command));
+        }
+    }
+}
+
+/// The use cases served to any number of front ends on a tokio runtime. Jobs outlive the front
+/// ends; [`Host::shutdown`] stops them.
+#[derive(Clone)]
+pub struct Host {
+    state: Arc<HostState>,
+    runtime: tokio::runtime::Handle,
+}
+
+impl Host {
+    pub fn new(use_cases: Arc<UseCases>, runtime: tokio::runtime::Handle) -> Self {
+        Self {
+            state: HostState::new(use_cases),
+            runtime,
+        }
+    }
+
+    pub fn use_cases(&self) -> &Arc<UseCases> {
+        &self.state.use_cases
+    }
+
+    /// A gateway for one front end. Dropping it closes that front end's sessions.
+    pub fn connect(&self, notify: Notify) -> LocalGateway {
+        let (shared, events) = self.state.attach(notify);
+        let (commands, command_rx) = mpsc::unbounded_channel();
+        self.runtime.spawn(async move {
+            serve(shared.clone(), command_rx).await;
+            shared.detach().await;
+        });
+        LocalGateway {
+            backend: Backend {
+                commands: Some(commands),
+                thread: None,
+            },
+            events,
+        }
+    }
+
+    /// Cancels the jobs and waits, a few seconds at most, until they have cleaned up.
+    pub async fn shutdown(&self) {
+        self.state.stop_jobs().await;
     }
 }
 
@@ -99,20 +289,8 @@ impl Backend {
         use_cases: Arc<UseCases>,
         notify: impl Fn() + Send + Sync + 'static,
     ) -> (Self, Receiver<Event>) {
-        let (events, event_rx) = channel();
-        let (commands, mut command_rx) = mpsc::unbounded_channel::<Command>();
-        let shared = Arc::new(Shared {
-            use_cases,
-            sessions: Mutex::new(HashMap::new()),
-            ai_stops: Mutex::new(HashMap::new()),
-            next_session: AtomicU64::new(1),
-            jobs: Jobs::default(),
-            export_slots: Semaphore::new(RUNNING_EXPORTS),
-            tabs: Tabs::default(),
-            restoring: backups::Restoring::default(),
-            events,
-            notify: Box::new(notify),
-        });
+        let (shared, event_rx) = HostState::new(use_cases).attach(Arc::new(notify));
+        let (commands, command_rx) = mpsc::unbounded_channel::<Command>();
 
         let thread = std::thread::Builder::new()
             .name("fathom-runtime".into())
@@ -125,24 +303,9 @@ impl Backend {
                     return;
                 };
                 runtime.block_on(async move {
-                    while let Some(command) = command_rx.recv().await {
-                        // Noted in arrival order: a cancel must find the statement it means.
-                        match &command {
-                            Command::Execute { tab, .. } => shared.tabs.sent(*tab),
-                            Command::Cancel { tab, .. } => shared.tabs.cancel(*tab),
-                            _ => {}
-                        }
-                        if command.is_ordered() {
-                            // Quick writes run in arrival order, so a later read or write
-                            // always sees (or follows) an earlier one.
-                            handle(shared.clone(), command).await;
-                        } else {
-                            tokio::spawn(handle(shared.clone(), command));
-                        }
-                    }
+                    serve(shared.clone(), command_rx).await;
                     // The front end is gone: stop the jobs so they can remove what they left.
-                    shared.jobs.cancel_all();
-                    let _ = tokio::time::timeout(SHUTDOWN_WAIT, shared.jobs.wait()).await;
+                    shared.stop_jobs().await;
                 });
                 // A statement that cannot be interrupted must not hold up quitting.
                 runtime.shutdown_timeout(Duration::from_secs(1));
@@ -189,6 +352,10 @@ async fn handle(sh: Arc<Shared>, command: Command) {
         Command::LoadConnections => {
             let result = uc.list_connections.execute().await.map_err(text);
             sh.emit(Event::Connections(result));
+            let problems = uc.connection_problems();
+            if !problems.is_empty() {
+                sh.emit(Event::ConnectionProblems(problems));
+            }
         }
         Command::SaveConnection { profile, password } => {
             let result = uc
@@ -199,7 +366,15 @@ async fn handle(sh: Arc<Shared>, command: Command) {
             sh.emit(Event::Saved(result));
         }
         Command::DeleteConnection(id) => {
-            sh.jobs.cancel_deleted(id);
+            let declared = uc
+                .list_connections
+                .execute()
+                .await
+                .is_ok_and(|all| all.iter().any(|p| p.id == id && p.declared()));
+            // A declared connection is not deleted, so nothing of it stops.
+            if !declared {
+                sh.jobs.cancel_deleted(id);
+            }
             let result = uc
                 .delete_connection
                 .execute(id)
@@ -272,10 +447,14 @@ async fn handle(sh: Arc<Shared>, command: Command) {
             }
         }
         Command::Disconnect(id) => {
-            sh.restoring.forget(id);
+            sh.restoring.forget(id, sh.client);
             let (removed, closed) = {
                 let mut sessions = sh.sessions.lock().await;
-                let removed = sessions.remove(&id);
+                let removed = sessions
+                    .get(&id)
+                    .is_some_and(|open| open.client == sh.client)
+                    .then(|| sessions.remove(&id))
+                    .flatten();
                 let closed = removed.as_ref().map(|r| r.connection).filter(|c| {
                     // The connection is closed with its last session.
                     !sessions.values().any(|other| other.connection == *c)
@@ -517,10 +696,8 @@ async fn handle(sh: Arc<Shared>, command: Command) {
             name,
             format,
             table,
-        } => exports::start(
-            &sh,
-            job,
-            exports::Request {
+        } => {
+            let request = exports::Request {
                 session,
                 tab,
                 confirmed,
@@ -532,9 +709,11 @@ async fn handle(sh: Arc<Shared>, command: Command) {
                 name,
                 format,
                 table,
-            },
-        ),
+            };
+            exports::start(&sh, job, request).await;
+        }
         Command::CancelExport(job) => exports::cancel(&sh, job),
+        Command::LoadJobs => sh.reply(Event::Jobs(sh.board.jobs())),
         Command::LoadBackupOptions {
             connection,
             database,
@@ -665,13 +844,27 @@ async fn open_session(
     connection: domain::ConnectionId,
     database: Option<String>,
 ) -> Result<SessionId, String> {
+    const GONE: &str = "the front end has gone";
     if let Some(database) = sh.restoring.database(connection, database.as_deref()) {
         return Err(backups::being_restored(&database));
     }
-    match new_session(sh, connection, database).await {
+    let mut gone = sh.gone.subscribe();
+    let opened = tokio::select! {
+        opened = new_session(sh, sh.client, connection, database) => opened,
+        // Dropping the attempt closes what it had opened.
+        _ = gone.wait_for(|gone| *gone) => return Err(GONE.into()),
+    };
+    match opened {
         Ok(open) => {
             let id = SessionId(sh.next_session.fetch_add(1, Ordering::Relaxed));
-            sh.sessions.lock().await.insert(id, Arc::new(open));
+            let mut sessions = sh.sessions.lock().await;
+            // Looked at under the lock: `detach` sets this before it takes the sessions.
+            if sh.is_gone() {
+                drop(sessions);
+                sh.use_cases.close_session.execute(open.session).await;
+                return Err(GONE.into());
+            }
+            sessions.insert(id, Arc::new(open));
             tracing::info!(connection = %connection.0, session = id.0, "connected");
             Ok(id)
         }
@@ -684,13 +877,15 @@ async fn open_session(
 }
 
 async fn new_session(
-    sh: &Shared,
+    sh: &HostState,
+    client: ClientId,
     connection: domain::ConnectionId,
     database: Option<String>,
 ) -> Result<OpenSession, UseCaseError> {
     let uc = &sh.use_cases;
     let (profile, session) = uc.open_session.execute_in(connection, database).await?;
     Ok(OpenSession {
+        client,
         connection,
         database: profile.database.clone(),
         session,

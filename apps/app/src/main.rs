@@ -6,7 +6,7 @@
 use anyhow::anyhow;
 
 fn main() -> anyhow::Result<()> {
-    let wired = wiring::build()?;
+    let wired = wiring::build(application::policy::Policy::Desktop)?;
     let keymap = client_core::Keymap::with_overrides(&wired.config.keys);
     for problem in keymap.problems() {
         tracing::warn!(problem = %problem, "keyboard shortcut configuration");
@@ -17,6 +17,7 @@ fn main() -> anyhow::Result<()> {
         let mut presenter =
             client_core::Presenter::new(use_cases.dialects(), use_cases.llm_providers());
         presenter.set_keymap(keymap);
+        presenter.set_host(use_cases.host_info());
         let gateway = backend_local::LocalGateway::spawn(use_cases, notify);
         client_core::Client::new(presenter, Box::new(gateway))
     })

@@ -15,6 +15,7 @@ workspace = true
 [dependencies]
 wiring = { path = "../wiring" }
 server-http = { path = "../../backends/server-http" }
+application = { path = "../../core/application" }
 anyhow = "1"
 secrecy = "0.10"
 tracing = "0.1"
@@ -24,8 +25,17 @@ uuid = { version = "1", features = ["v4"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 
 [dev-dependencies]
-application = { path = "../../core/application" }
 client-core = { path = "../../ui/client-core" }
 backend-remote = { path = "../../backends/backend-remote" }
 test-support = { path = "../../testing/test-support" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "net"] }
+# Raw messages, as a hand-written client would send them, against the real binary.
+tokio-tungstenite = "0.29"
+futures = "0.3"
+serde_json = "1"
+tempfile = "3"
+# To leave data behind as an older version or the desktop app would have.
+storage-sqlite = { path = "../../integrations/storage/storage-sqlite" }
+ports = { path = "../../core/ports" }
+domain = { path = "../../core/domain" }
+protocol = { path = "../../backends/protocol" }

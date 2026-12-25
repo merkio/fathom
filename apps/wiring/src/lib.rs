@@ -8,9 +8,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Context;
+use application::declared::DeclaredConnections;
+use application::policy::Policy;
 use application::ports::{FileStorageFactory, SecretStore, SystemClock, ToolRunner, Tools};
 use application::registry::{BackupRegistry, DriverRegistry, LlmRegistry};
-use application::usecases::{ExecuteOptions, ExportOptions, Ports, StorageConnections, UseCases};
+use application::usecases::{
+    ExecuteOptions, ExportOptions, HostRules, Ports, StorageConnections, UseCases,
+};
 #[cfg(any(feature = "llm-anthropic", feature = "llm-openai"))]
 use domain::SecretRef;
 use secrets_memory::MemorySecretStore;
@@ -192,13 +196,46 @@ pub fn load_config(data: &std::path::Path) -> config::Config {
         }
         Err(message) => {
             tracing::warn!(file = %path.display(), error = %message, "configuration ignored");
+            let problem = format!("{}: {message}", path.display());
             config::Config {
                 enabled: config::default_enabled(),
-                problems: vec![format!("{}: {message}", path.display())],
+                connection_problems: vec![problem.clone()],
+                problems: vec![problem],
                 ..config::Config::default()
             }
         }
     }
+}
+
+/// The declared connections this machine may open; the others are explained.
+fn declared_connections(
+    policy: Policy,
+    config: &mut config::Config,
+    drivers: &DriverRegistry,
+) -> DeclaredConnections {
+    let mut problems = std::mem::take(&mut config.connection_problems);
+    let mut connections = std::mem::take(&mut config.connections);
+    connections.retain(|c| {
+        let kind = &c.profile.driver_kind;
+        let allowed = if drivers.get(kind).is_none() {
+            Err(format!(
+                "there is no `{}` driver (use {})",
+                kind.as_str(),
+                drivers
+                    .kinds()
+                    .iter()
+                    .map(|k| k.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))
+        } else {
+            policy.driver(kind)
+        };
+        allowed
+            .map_err(|why| problems.push(format!("`{}`: {why}", c.profile.name)))
+            .is_ok()
+    });
+    DeclaredConnections::new(connections, problems)
 }
 
 /// Everything a shell needs to start.
@@ -208,8 +245,9 @@ pub struct Wired {
     pub data_dir: PathBuf,
 }
 
-/// Opens the data directory, logging, the stores and every registered adapter.
-pub fn build() -> anyhow::Result<Wired> {
+/// Opens the data directory, logging, the stores and every registered adapter. `policy` says
+/// whether this is the user's own machine or a server that front ends reach.
+pub fn build(policy: Policy) -> anyhow::Result<Wired> {
     let data = data_dir()?;
     logging::init(&data);
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "starting");
@@ -226,18 +264,29 @@ pub fn build() -> anyhow::Result<Wired> {
     #[cfg(feature = "db-clickhouse")]
     drivers.register(Arc::new(db_clickhouse::ClickHouseDriver::new()));
 
-    let config = load_config(&data);
+    let mut config = load_config(&data);
+    let declared = declared_connections(policy, &mut config, &drivers);
+    for problem in declared.problems() {
+        tracing::warn!(problem = %problem, "declared connection");
+    }
     let secrets = secret_store();
     let llm = llm_providers(secrets.clone())?;
 
-    let storage = Arc::new(StorageConnections::new(
-        store.clone(),
-        secrets.clone(),
-        export_factories(),
-        config.enabled.clone(),
-        config::build_registry(&config, &export_factories(), &export_dir(&data)),
-    ));
-    let use_cases = UseCases::new(
+    let storage = Arc::new(
+        StorageConnections::new(
+            store.clone(),
+            secrets.clone(),
+            export_factories(),
+            config.enabled.clone(),
+            config::build_registry_under(policy, &config, &export_factories(), &export_dir(&data)),
+        )
+        .with_policy(policy),
+    );
+    let use_cases = UseCases::hosted_on(
+        HostRules {
+            policy,
+            declared: Arc::new(declared),
+        },
         Ports {
             connections: store.clone(),
             history: store.clone(),

@@ -72,7 +72,7 @@ impl RemoteConnection {
                             "The server refused the connection: {reason}"
                         ));
                     }
-                    Ok(ServerFrame::Event(_)) | Err(_) => {
+                    Ok(ServerFrame::Event(_) | ServerFrame::Chunk { .. }) | Err(_) => {
                         return Progress::Failed("The server sent something unexpected.".into());
                     }
                 },
@@ -91,6 +91,7 @@ impl RemoteConnection {
         RemoteGateway {
             sender: RefCell::new(self.sender),
             receiver: self.receiver,
+            joiner: RefCell::default(),
             lost: Cell::new(false),
         }
     }
@@ -107,6 +108,8 @@ fn send(sender: &mut WsSender, frame: &ClientFrame) {
 pub struct RemoteGateway {
     sender: RefCell<WsSender>,
     receiver: WsReceiver,
+    /// The pieces of a large frame.
+    joiner: RefCell<protocol::Joiner>,
     lost: Cell<bool>,
 }
 
@@ -131,11 +134,15 @@ impl Gateway for RemoteGateway {
     fn try_recv(&self) -> Option<Event> {
         loop {
             match self.receiver.try_recv()? {
-                WsEvent::Message(WsMessage::Text(text)) => match protocol::decode(&text) {
-                    Ok(ServerFrame::Event(event)) => return Some(*event),
-                    Ok(ServerFrame::Rejected { reason }) => return Some(self.lose(&reason)),
-                    Ok(ServerFrame::Welcome(_)) | Err(_) => {}
-                },
+                WsEvent::Message(WsMessage::Text(text)) => {
+                    match self.joiner.borrow_mut().push(&text) {
+                        Ok(Some(ServerFrame::Event(event))) => return Some(*event),
+                        Ok(Some(ServerFrame::Rejected { reason })) => {
+                            return Some(self.lose(&reason));
+                        }
+                        Ok(_) | Err(_) => {}
+                    }
+                }
                 WsEvent::Error(e) if !self.lost.get() => return Some(self.lose(&e)),
                 WsEvent::Closed if !self.lost.get() => return Some(self.lose("closed")),
                 _ => {}

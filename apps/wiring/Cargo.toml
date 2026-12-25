@@ -45,6 +45,8 @@ anyhow = "1"
 directories = "6"
 futures = "0.3"
 secrecy = "0.10"
+# Declared connections get ids derived from their names (version 5).
+uuid = { version = "1", features = ["v5"] }
 toml = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

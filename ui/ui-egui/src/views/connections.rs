@@ -22,6 +22,7 @@ pub fn show_form(ctx: &egui::Context, p: &mut Presenter) {
         cancel = true;
     }
 
+    let secrets_note = p.secrets_note();
     if let Some(form) = p.form.as_mut() {
         let editing = form.is_editing();
         egui::Window::new("connection_form_window")
@@ -60,7 +61,7 @@ pub fn show_form(ctx: &egui::Context, p: &mut Presenter) {
                 if form.show_advanced {
                     advanced_tab(ui, form, &pal);
                 } else {
-                    connection_tab(ui, form, &kinds, editing, &pal);
+                    connection_tab(ui, form, &kinds, editing, secrets_note, &pal);
                 }
                 ui.add_space(8.0);
                 ui.separator();
@@ -105,6 +106,7 @@ fn connection_tab(
     form: &mut client_core::form::ConnectionForm,
     kinds: &[String],
     editing: bool,
+    secrets_note: Option<&str>,
     pal: &theme::Palette,
 ) {
     field(ui, "Database engine", pal);
@@ -151,9 +153,11 @@ fn connection_tab(
             .desired_width(f32::INFINITY),
     );
     ui.label(
-        egui::RichText::new("Saved in the system keychain, never in the settings file.")
-            .size(11.0)
-            .color(pal.text_muted),
+        egui::RichText::new(
+            secrets_note.unwrap_or("Saved in the system keychain, never in the settings file."),
+        )
+        .size(11.0)
+        .color(pal.text_muted),
     );
     ui.add_space(4.0);
     ui.checkbox(

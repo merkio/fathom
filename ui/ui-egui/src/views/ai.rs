@@ -118,6 +118,9 @@ fn selection(ui: &mut egui::Ui, p: &mut Presenter) {
                 clear = ui.button("Remove").clicked();
             }
         });
+        if let Some(note) = p.secrets_note() {
+            ui.label(egui::RichText::new(note).size(11.0).weak());
+        }
         if save {
             p.ai_save_key();
         }

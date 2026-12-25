@@ -8,8 +8,54 @@
 # (or whatever FATHOM_DATA_DIR says). Fathom runs without this file: exports then go to a
 # "Local exports" folder in your documents directory.
 #
-# Everything here is about STORAGE DESTINATIONS (where "Export..." can write files, and where SQL
-# scripts can be saved and opened). Database connections and LLM providers are set up inside the app.
+# It declares DATABASE CONNECTIONS, STORAGE DESTINATIONS (where "Export..." can write files, and
+# where SQL scripts can be saved and opened), backup tools and keyboard shortcuts. Connections and
+# destinations can also be set up inside the app; LLM providers only there.
+
+# ------------------------------------------------------------------------------------------
+# Database connections
+# ------------------------------------------------------------------------------------------
+# Connections declared here are there on every start, in the desktop app and on a server. They
+# cannot be edited or deleted in the app. Their passwords are kept in memory only: they are never
+# stored, logged or sent to a front end.
+#
+#   name       required; also gives the connection its id, so that tabs, history and saved
+#              queries find it again. To rename a connection and keep them, set `id` to a UUID
+#              before (any UUID; it then stays with the connection).
+#   driver     required: postgres, mysql (also MariaDB), clickhouse or sqlite (not on a server)
+#   host       required (not for sqlite, whose file is `database`)
+#   port, user, database   optional; user may be { env = ... } or { file = ... } like any value
+#   password   optional: a literal, { env = "VAR" } or { file = "/path" }
+#   read_only  true blocks everything but plain reads, and restores
+#   options    the same as the connection dialog's Advanced box. Certificate files named here are
+#              allowed on a server, where a front end may not name any file.
+#
+# A mistake (also a misspelt setting) leaves that connection out and is explained in the app.
+#
+# [[connection]]
+# name = "Reporting"
+# driver = "postgres"
+# host = "db.internal"
+# port = 5432
+# user = "report"
+# password = { env = "REPORTING_DB_PASSWORD" }
+# database = "reports"
+# read_only = true
+# options = { sslmode = "verify-full", sslrootcert = "/etc/ssl/reporting-ca.pem" }
+#
+# [[connection]]
+# name = "Shop"
+# driver = "mysql"
+# host = "mysql.internal"
+# user = "shop"
+# password = { file = "/run/secrets/shop_db_password" }
+
+# ------------------------------------------------------------------------------------------
+# On a server (fathom-server)
+# ------------------------------------------------------------------------------------------
+# A server does not write to local folders (not even declared ones, and there is no default
+# "Local exports" folder), takes only `s3` connections from a front end (with their own keys),
+# uses `smb` and `nfs` only when declared here, and does not open SQLite.
 
 [export]
 # Which kinds of destination may be used. A destination whose kind is not listed here is

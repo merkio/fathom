@@ -26,3 +26,13 @@ expect_used = "deny"
 # Smaller binaries for distribution; thin LTO keeps build times reasonable.
 lto = "thin"
 strip = true
+
+# `sql-wasm` is downloaded by every page of the web UI, so it is built for size.
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+# `wasm-bindgen` needs the section that names the features; it drops the names itself.
+strip = "debuginfo"

@@ -21,8 +21,12 @@ use test_support::{
 const TOKEN: &str = "remote-test-token";
 
 async fn start() -> SocketAddr {
+    start_with(FakeDriver::new("fake")).await
+}
+
+async fn start_with(driver: FakeDriver) -> SocketAddr {
     let mut drivers = DriverRegistry::new();
-    drivers.register(Arc::new(FakeDriver::new("fake")));
+    drivers.register(Arc::new(driver));
     let use_cases = UseCases::new(
         Ports {
             connections: Arc::new(InMemoryConnections::default()),
@@ -145,4 +149,57 @@ async fn a_server_that_is_not_there_fails_instead_of_hanging() {
         .await
         .expect("join");
     assert!(matches!(progress, Progress::Failed(_)), "{progress:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_large_result_arrives_whole_although_it_is_sent_in_pieces() {
+    let cell = "é\u{1F600}\"".repeat(200);
+    let result = domain::QueryResult {
+        columns: vec![domain::ResultColumn {
+            name: "t".into(),
+            data_type: domain::DataType::new("text"),
+        }],
+        rows: (0..1000)
+            .map(|i| vec![domain::Value::Text(format!("{i} {cell}"))])
+            .collect(),
+        ..domain::QueryResult::empty()
+    };
+    let addr = start_with(FakeDriver::new("fake").with_result(result.clone())).await;
+    tokio::task::spawn_blocking(move || {
+        let gateway = gateway(addr);
+        let profile = domain::ConnectionProfile::new("f", domain::DriverKind::new("fake"), "h");
+        let id = profile.id;
+        gateway.send(Command::SaveConnection {
+            profile,
+            password: None,
+        });
+        assert!(matches!(next(&gateway), Event::Saved(Ok(_))));
+        gateway.send(Command::Connect(id));
+        let Event::Connected {
+            result: Ok(session),
+            ..
+        } = next(&gateway)
+        else {
+            panic!("connect");
+        };
+        gateway.send(Command::Execute {
+            tab: client_core::TabId(1),
+            session,
+            connection: id,
+            text: "select 1".into(),
+        });
+        // A command sent while the result is on its way is read and answered.
+        gateway.send(Command::LoadSavedQueries);
+        let (mut rows, mut saved) = (None, false);
+        while rows.is_none() || !saved {
+            match next(&gateway) {
+                Event::QueryFinished { result: Ok(r), .. } => rows = Some(r.rows),
+                Event::SavedQueries(_) => saved = true,
+                other => panic!("{other:?}"),
+            }
+        }
+        assert_eq!(rows, Some(result.rows));
+    })
+    .await
+    .expect("join");
 }

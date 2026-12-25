@@ -8,7 +8,11 @@ impl Presenter {
     }
 
     pub fn edit_connection(&mut self, id: ConnectionId) {
-        if let Some(p) = self.connections.iter().find(|p| p.id == id) {
+        if let Some(p) = self
+            .connections
+            .iter()
+            .find(|p| p.id == id && !p.declared())
+        {
             self.form = Some(ConnectionForm::from_profile(p));
         }
     }
@@ -64,6 +68,9 @@ impl Presenter {
     }
 
     pub fn delete_connection(&mut self, id: ConnectionId) {
+        if self.connections.iter().any(|p| p.id == id && p.declared()) {
+            return;
+        }
         self.outbox.push(Command::DeleteConnection(id));
     }
 

@@ -1135,6 +1135,15 @@ fn export_backend(
     driver: Arc<dyn application::ports::DatabaseDriver>,
     max_rows: Option<u32>,
 ) -> (Backend, Receiver<Event>, MemoryDestination) {
+    let (use_cases, files) = export_use_cases(driver, max_rows);
+    let (backend, events) = Backend::spawn(use_cases, || {});
+    (backend, events, files)
+}
+
+fn export_use_cases(
+    driver: Arc<dyn application::ports::DatabaseDriver>,
+    max_rows: Option<u32>,
+) -> (Arc<UseCases>, MemoryDestination) {
     let mut drivers = DriverRegistry::new();
     drivers.register(driver);
     let files = MemoryDestination::default();
@@ -1161,8 +1170,7 @@ fn export_backend(
         vec!["memory".into()],
         destinations,
     )));
-    let (backend, events) = Backend::spawn(Arc::new(use_cases), || {});
-    (backend, events, files)
+    (Arc::new(use_cases), files)
 }
 
 fn export_env(row_count: i64, max_rows: u32) -> ExportEnv {
@@ -2307,4 +2315,311 @@ fn the_backend_refuses_to_run_a_write_again_whatever_the_front_end_sends() {
         ["DELETE FROM t RETURNING *"],
         "only once"
     );
+}
+
+// ---- a host with front ends that come and go ----------------------------------------------------
+
+use backend_local::{Host, LocalGateway};
+use client_core::{Gateway, JobInfo, JobStatus};
+
+/// The next event `wanted` accepts.
+async fn hear(gateway: &LocalGateway, mut wanted: impl FnMut(&Event) -> bool) -> Event {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while tokio::time::Instant::now() < deadline {
+        match gateway.try_recv() {
+            Some(event) if wanted(&event) => return event,
+            Some(_) => {}
+            None => tokio::time::sleep(Duration::from_millis(5)).await,
+        }
+    }
+    panic!("the event did not arrive");
+}
+
+async fn eventually(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !done() {
+        assert!(tokio::time::Instant::now() < deadline, "never: {what}");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+struct HostEnv {
+    host: Host,
+    driver: GeneratedDriver,
+    gate: Gate,
+    files: MemoryDestination,
+    connection: domain::ConnectionId,
+}
+
+async fn host_env() -> HostEnv {
+    let gate = Gate::default();
+    let driver = GeneratedDriver::new(5000, 8).gated(gate.clone());
+    let (use_cases, files) = export_use_cases(Arc::new(driver.clone()), None);
+    let profile = ConnectionProfile::new("g", DriverKind::new("generated"), "localhost");
+    let connection = profile.id;
+    use_cases
+        .save_connection
+        .execute(profile, None)
+        .await
+        .expect("save");
+    HostEnv {
+        host: Host::new(use_cases, tokio::runtime::Handle::current()),
+        driver,
+        gate,
+        files,
+        connection,
+    }
+}
+
+impl HostEnv {
+    /// A new front end with one session.
+    async fn front_end(&self) -> (LocalGateway, SessionId) {
+        let gateway = self.host.connect(Arc::new(|| {}));
+        gateway.send(Command::Connect(self.connection));
+        let Event::Connected {
+            result: Ok(session),
+            ..
+        } = hear(&gateway, |e| matches!(e, Event::Connected { .. })).await
+        else {
+            panic!("connect")
+        };
+        (gateway, session)
+    }
+
+    fn export(&self, job: u64, session: SessionId, tab: Option<TabId>, sql: &str) -> Command {
+        Command::StartExport {
+            job: JobId(job),
+            session,
+            tab,
+            confirmed: false,
+            connection: self.connection,
+            database: None,
+            source: match tab {
+                Some(_) => ExportSource::Query(sql.into()),
+                None => ExportSource::Table {
+                    schema: "s".into(),
+                    table: "big".into(),
+                },
+            },
+            destination: "Memory".into(),
+            folder: String::new(),
+            name: format!("{job}.csv"),
+            format: ExportFormat::Csv,
+            table: None,
+        }
+    }
+}
+
+async fn job_list(gateway: &LocalGateway) -> Vec<JobInfo> {
+    let Event::Jobs(jobs) = hear(gateway, |e| matches!(e, Event::Jobs(_))).await else {
+        unreachable!()
+    };
+    jobs
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_export_goes_on_after_its_front_end_and_the_next_one_sees_it() {
+    let e = host_env().await;
+    let (first, session) = e.front_end().await;
+    first.send(e.export(41, session, None, ""));
+    hear(&first, |ev| matches!(ev, Event::ExportProgress { .. })).await;
+    drop(first);
+    eventually("the tab's session closes, the job's stays", || {
+        e.driver.open_sessions() == 1
+    })
+    .await;
+
+    let second = e.host.connect(Arc::new(|| {}));
+    // Told without asking, with the progress so far.
+    let jobs = job_list(&second).await;
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].job, JobId(41));
+    assert_eq!(
+        jobs[0].status,
+        JobStatus::Running {
+            holds_session: false
+        }
+    );
+    assert!(jobs[0].rows > 0, "{jobs:?}");
+    e.gate.open();
+    let Event::ExportFinished { outcome, .. } =
+        hear(&second, |ev| matches!(ev, Event::ExportFinished { .. })).await
+    else {
+        unreachable!()
+    };
+    assert!(
+        matches!(&outcome, ExportOutcome::Done(d) if d.rows == 5000),
+        "{outcome:?}"
+    );
+    assert!(e.files.text("41.csv").is_some());
+    eventually("the job's session closes", || e.driver.open_sessions() == 0).await;
+    // A later one still finds how it ended.
+    let third = e.host.connect(Arc::new(|| {}));
+    assert!(matches!(
+        job_list(&third).await[0].status,
+        JobStatus::Exported(ExportOutcome::Done(_))
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_front_end_can_cancel_a_job_but_not_take_its_id_or_session() {
+    let e = host_env().await;
+    let (first, session) = e.front_end().await;
+    first.send(e.export(1, session, None, ""));
+    hear(&first, |ev| matches!(ev, Event::ExportProgress { .. })).await;
+    let (second, own) = e.front_end().await;
+
+    second.send(e.export(1, own, None, ""));
+    let refused = hear(&second, |ev| matches!(ev, Event::ExportFinished { .. })).await;
+    assert!(
+        matches!(&refused, Event::ExportFinished { outcome: ExportOutcome::Failed(why), .. } if why.contains("id")),
+        "{refused:?}"
+    );
+    // Sessions belong to their front end.
+    second.send(Command::Execute {
+        tab: TabId(9),
+        session,
+        connection: e.connection,
+        text: "select 1".into(),
+    });
+    assert!(matches!(
+        hear(&second, |ev| matches!(ev, Event::QueryFinished { .. })).await,
+        Event::QueryFinished { result: Err(_), .. }
+    ));
+    second.send(Command::Disconnect(session));
+
+    second.send(Command::CancelExport(JobId(1)));
+    for gateway in [&first, &second] {
+        let ended = hear(gateway, |ev| matches!(ev, Event::ExportFinished { .. })).await;
+        assert!(matches!(
+            ended,
+            Event::ExportFinished {
+                outcome: ExportOutcome::Cancelled,
+                ..
+            }
+        ));
+    }
+    assert!(e.files.text("1.csv").is_none());
+    eventually("only the two tabs' sessions are left", || {
+        e.driver.open_sessions() == 2
+    })
+    .await;
+    drop((first, second));
+    eventually("nothing is left", || e.driver.open_sessions() == 0).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_export_in_a_tabs_session_ends_with_its_front_end_and_says_so() {
+    let e = host_env().await;
+    let (first, session) = e.front_end().await;
+    for sql in ["SET search_path = x", "SELECT * FROM big"] {
+        first.send(Command::Execute {
+            tab: TabId(1),
+            session,
+            connection: e.connection,
+            text: sql.into(),
+        });
+        hear(&first, |ev| matches!(ev, Event::QueryFinished { .. })).await;
+    }
+    first.send(e.export(5, session, Some(TabId(1)), "SELECT * FROM big"));
+    let started = hear(&first, |ev| matches!(ev, Event::ExportStarted { .. })).await;
+    assert!(matches!(
+        started,
+        Event::ExportStarted {
+            holds_session: true,
+            ..
+        }
+    ));
+    hear(&first, |ev| matches!(ev, Event::ExportProgress { .. })).await;
+    drop(first);
+
+    let second = e.host.connect(Arc::new(|| {}));
+    let mut jobs = job_list(&second).await;
+    let mut status = jobs.remove(0).status;
+    while matches!(status, JobStatus::Running { .. }) {
+        let ended = hear(&second, |ev| matches!(ev, Event::ExportFinished { .. })).await;
+        if let Event::ExportFinished { outcome, .. } = ended {
+            status = JobStatus::Exported(outcome);
+        }
+    }
+    assert!(
+        matches!(&status, JobStatus::Exported(ExportOutcome::Failed(why)) if why.contains("tab's session")),
+        "{status:?}"
+    );
+    assert!(e.files.text("5.csv").is_none());
+    assert_eq!(e.files.1.load(std::sync::atomic::Ordering::SeqCst), 0);
+    eventually("the session closes", || e.driver.open_sessions() == 0).await;
+}
+
+/// Connects only when let through, and counts the attempts.
+struct SlowDriver {
+    inner: GeneratedDriver,
+    attempts: Arc<std::sync::atomic::AtomicUsize>,
+    through: Arc<tokio::sync::Semaphore>,
+}
+
+#[async_trait::async_trait]
+impl application::ports::DatabaseDriver for SlowDriver {
+    fn kind(&self) -> DriverKind {
+        self.inner.kind()
+    }
+    fn dialect(&self) -> domain::Dialect {
+        self.inner.dialect()
+    }
+    async fn connect(
+        &self,
+        profile: &ConnectionProfile,
+        secret: Option<SecretString>,
+    ) -> Result<Box<dyn application::ports::DbSession>, application::ports::DbError> {
+        self.attempts
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let _permit = self.through.acquire().await;
+        self.inner.connect(profile, secret).await
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_front_end_that_leaves_while_connecting_leaves_no_session() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let inner = GeneratedDriver::new(1, 1);
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let through = Arc::new(tokio::sync::Semaphore::new(0));
+    let driver = SlowDriver {
+        inner: inner.clone(),
+        attempts: attempts.clone(),
+        through: through.clone(),
+    };
+    let (use_cases, _) = export_use_cases(Arc::new(driver), None);
+    let profile = ConnectionProfile::new("g", DriverKind::new("generated"), "localhost");
+    let id = profile.id;
+    use_cases
+        .save_connection
+        .execute(profile, None)
+        .await
+        .expect("save");
+    let host = Host::new(use_cases, tokio::runtime::Handle::current());
+    let gateway = host.connect(Arc::new(|| {}));
+    gateway.send(Command::Connect(id));
+    eventually("connecting", || attempts.load(Ordering::SeqCst) == 1).await;
+    drop(gateway);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    through.add_permits(10);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(inner.open_sessions(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_export_asked_for_just_before_its_front_end_leaves_still_runs() {
+    let e = host_env().await;
+    e.gate.open();
+    for job in 1..=20 {
+        let (first, session) = e.front_end().await;
+        first.send(e.export(job, session, None, ""));
+        drop(first);
+    }
+    eventually("every file is written", || {
+        (1..=20).all(|job| e.files.text(&format!("{job}.csv")).is_some())
+    })
+    .await;
+    eventually("no session is left", || e.driver.open_sessions() == 0).await;
 }

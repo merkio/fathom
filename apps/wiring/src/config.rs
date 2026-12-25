@@ -1,5 +1,6 @@
 //! The optional configuration file (`fathom.toml` in the data directory, or the path in
-//! `FATHOM_CONFIG`): which export adapters are enabled and which destinations exist.
+//! `FATHOM_CONFIG`): declared connections, which export adapters are enabled and which
+//! destinations exist.
 //!
 //! Credentials never have to be written in the file: any value can be `{ env = "NAME" }` (read
 //! from an environment variable) or `{ file = "/path" }` (read from a file, for example a
@@ -11,9 +12,13 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use application::declared::DeclaredConnection;
+use application::policy::Policy;
 use application::ports::{FileStorageConfig, FileStorageFactory, ToolCommand, Tools};
 use application::registry::DestinationRegistry;
+use domain::{ConnectionId, ConnectionProfile, DriverKind};
 use secrecy::SecretString;
+use uuid::Uuid;
 
 /// The tools `[backup.tools]` may set.
 const BACKUP_TOOLS: &[&str] = &[
@@ -35,6 +40,25 @@ const SECRET_KEYS: &[&str] = &[
     "token",
 ];
 
+/// What a `[[connection]]` may say. Anything else is a mistake, and the connection is left out:
+/// a misspelt `read_only` must not leave it writable.
+const CONNECTION_KEYS: &[&str] = &[
+    "id",
+    "name",
+    "driver",
+    "host",
+    "port",
+    "user",
+    "password",
+    "database",
+    "read_only",
+    "options",
+];
+
+/// Ids of declared connections are derived from their names within this namespace, so that
+/// tabs, history and saved queries find them again after a restart.
+const CONNECTION_NAMESPACE: Uuid = Uuid::from_u128(0x6f1a_2b7c_93d4_4e0a_9c55_1d8e_77aa_3b21);
+
 /// Settings that are folder paths (a leading `~` means the home directory).
 const PATH_KEYS: &[&str] = &["path", "mount_path"];
 
@@ -46,6 +70,10 @@ pub struct Config {
     pub destinations: Vec<FileStorageConfig>,
     /// The `[keys]` table: action id → key combinations (an empty list unbinds the action).
     pub keys: std::collections::BTreeMap<String, Vec<String>>,
+    /// The `[[connection]]` tables.
+    pub connections: Vec<DeclaredConnection>,
+    /// Things wrong with connections (those are left out).
+    pub connection_problems: Vec<String>,
     /// The `[backup.tools]` table. Only this file can set them: a tool is a program that runs.
     pub tools: Tools,
     /// Things wrong with individual entries (those entries are skipped).
@@ -150,6 +178,140 @@ fn parse_destination(
     })
 }
 
+fn parse_connection(
+    entry: &toml::Table,
+    env: EnvLookup<'_>,
+    read_file: &dyn Fn(&str) -> Option<String>,
+) -> Result<DeclaredConnection, String> {
+    let text = |key: &str| -> Result<Option<String>, String> {
+        match entry.get(key) {
+            None => Ok(None),
+            Some(v) => resolve_value(key, v, env, read_file).map(Some),
+        }
+    };
+    let name = entry
+        .get("name")
+        .and_then(toml::Value::as_str)
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .ok_or("a connection has no `name`")?;
+    let named = |e: String| format!("`{name}`: {e}");
+    if let Some(unknown) = entry
+        .keys()
+        .find(|k| !CONNECTION_KEYS.contains(&k.as_str()))
+    {
+        return Err(named(format!(
+            "`{unknown}` is not a setting of a connection (use {})",
+            CONNECTION_KEYS.join(", ")
+        )));
+    }
+    let driver = text("driver")
+        .map_err(named)?
+        .map(|d| d.trim().to_lowercase())
+        .filter(|d| !d.is_empty())
+        .ok_or_else(|| named("`driver` is missing".into()))?;
+    let host = match text("host").map_err(named)? {
+        Some(host) if !host.trim().is_empty() => host.trim().to_owned(),
+        // A SQLite database is a file: there is no host to name.
+        _ if driver == "sqlite" => "localhost".into(),
+        _ => return Err(named("`host` is missing".into())),
+    };
+    let mut profile = ConnectionProfile::new(name, DriverKind::new(driver), host);
+    profile.id = ConnectionId(match entry.get("id") {
+        None => Uuid::new_v5(&CONNECTION_NAMESPACE, name.as_bytes()),
+        Some(id) => id
+            .as_str()
+            .and_then(|id| Uuid::parse_str(id).ok())
+            .ok_or_else(|| named("`id` must be a UUID".into()))?,
+    });
+    profile.port = match text("port").map_err(named)? {
+        None => None,
+        Some(port) => Some(
+            port.trim()
+                .parse()
+                .map_err(|_| named("`port` must be a number from 0 to 65535".into()))?,
+        ),
+    };
+    profile.username = text("user").map_err(named)?.unwrap_or_default();
+    profile.database = text("database").map_err(named)?.filter(|d| !d.is_empty());
+    if let Some(options) = entry.get("options") {
+        let table = options.as_table().ok_or_else(|| {
+            named("`options` must be a table such as { sslmode = \"require\" }".into())
+        })?;
+        for (key, value) in table {
+            if matches!(key.as_str(), "read_only" | "declared") {
+                return Err(named(format!("`{key}` does not belong in `options`")));
+            }
+            let value = scalar_text(value)
+                .ok_or_else(|| named(format!("`options.{key}` must be a single value")))?;
+            profile.options.insert(key.clone(), value);
+        }
+    }
+    if let Some(read_only) = entry.get("read_only") {
+        profile.set_read_only(
+            read_only
+                .as_bool()
+                .ok_or_else(|| named("`read_only` must be true or false".into()))?,
+        );
+    }
+    Ok(DeclaredConnection {
+        password: text("password").map_err(named)?.map(SecretString::from),
+        profile,
+    })
+}
+
+fn parse_connections(
+    root: &toml::Table,
+    env: EnvLookup<'_>,
+    read_file: &dyn Fn(&str) -> Option<String>,
+    config: &mut Config,
+) {
+    let Some(entries) = root.get("connection") else {
+        return;
+    };
+    let not_tables = "write each connection as a `[[connection]]` table";
+    let Some(entries) = entries.as_array() else {
+        config.connection_problems.push(not_tables.into());
+        return;
+    };
+    for entry in entries {
+        let Some(table) = entry.as_table() else {
+            config.connection_problems.push(not_tables.into());
+            continue;
+        };
+        match parse_connection(table, env, read_file) {
+            Ok(c) => {
+                if config
+                    .connections
+                    .iter()
+                    .any(|other| other.profile.name == c.profile.name)
+                {
+                    config
+                        .connection_problems
+                        .push(format!("two connections are named `{}`", c.profile.name));
+                } else {
+                    config.connections.push(c);
+                }
+            }
+            Err(e) => config.connection_problems.push(e),
+        }
+    }
+}
+
+/// Where a syntax error is and what it is, without the line it is on: that line may hold a
+/// password.
+fn syntax_error(text: &str, e: &toml::de::Error) -> String {
+    let line = e
+        .span()
+        .and_then(|span| text.get(..span.start))
+        .map(|before| before.matches('\n').count() + 1);
+    let at = line.map_or_else(String::new, |line| format!(" at line {line}"));
+    format!(
+        "the configuration file is not valid TOML{at}: {}",
+        e.message()
+    )
+}
+
 /// Reads the configuration text. `Err` only for a syntax error in the file itself.
 pub fn parse(
     text: &str,
@@ -159,7 +321,7 @@ pub fn parse(
 ) -> Result<Config, String> {
     let root: toml::Table = text
         .parse()
-        .map_err(|e: toml::de::Error| format!("the configuration file is not valid TOML: {e}"))?;
+        .map_err(|e: toml::de::Error| syntax_error(text, &e))?;
     let mut config = Config {
         enabled: default_enabled(),
         ..Config::default()
@@ -214,6 +376,7 @@ pub fn parse(
             }
         }
     }
+    parse_connections(&root, env, read_file, &mut config);
     if let Some(tools) = root.get("backup").and_then(|b| b.get("tools")) {
         parse_tools(tools, home, &mut config);
     }
@@ -298,6 +461,17 @@ pub fn build_registry(
     factories: &[Box<dyn FileStorageFactory>],
     default_local: &Path,
 ) -> DestinationRegistry {
+    build_registry_under(Policy::Desktop, config, factories, default_local)
+}
+
+/// [`build_registry`] under the rules of the machine: what they refuse is explained, and there
+/// is no default local folder where local folders are refused.
+pub fn build_registry_under(
+    policy: Policy,
+    config: &Config,
+    factories: &[Box<dyn FileStorageFactory>],
+    default_local: &Path,
+) -> DestinationRegistry {
     let mut registry = DestinationRegistry::new();
     for problem in &config.problems {
         registry.report_problem(problem.clone());
@@ -308,6 +482,10 @@ pub fn build_registry(
                 "`{}` uses the `{}` adapter, which is not enabled. Add it to `enabled` under [export].",
                 d.name, d.kind
             ));
+            continue;
+        }
+        if let Err(why) = policy.declared_storage(&d.kind) {
+            registry.report_problem(format!("`{}`: {why}", d.name));
             continue;
         }
         let Some(factory) = factories.iter().find(|f| f.kind() == d.kind) else {
@@ -323,6 +501,7 @@ pub fn build_registry(
         }
     }
     if registry.list().is_empty()
+        && policy.declared_storage("local").is_ok()
         && let Some(factory) = factories.iter().find(|f| f.kind() == "local")
     {
         let mut settings = BTreeMap::new();
@@ -641,5 +820,161 @@ path = "/tmp/mine"
             Box::new(export_local::FolderFactory::nfs()),
             Box::new(export_s3::S3Factory),
         ]
+    }
+
+    // ---- declared connections ----------------------------------------------------------------
+
+    #[test]
+    fn a_declared_connection_reads_every_setting_and_keeps_its_id() {
+        let text = r#"
+[[connection]]
+name = "Reporting"
+driver = "Postgres"
+host = "db.internal"
+port = 5433
+user = { env = "DB_USER" }
+password = { env = "DB_PASSWORD" }
+database = "reports"
+read_only = true
+options = { sslmode = "verify-full", sslrootcert = "/etc/ca.pem" }
+"#;
+        let vars = &[("DB_USER", "report"), ("DB_PASSWORD", "s3cr3t")];
+        let c = parse_with(text, vars);
+        assert!(
+            c.connection_problems.is_empty(),
+            "{:?}",
+            c.connection_problems
+        );
+        let DeclaredConnection { profile, password } = &c.connections[0];
+        assert_eq!(profile.driver_kind.as_str(), "postgres");
+        assert_eq!(
+            (profile.host.as_str(), profile.port),
+            ("db.internal", Some(5433))
+        );
+        assert_eq!(profile.username, "report");
+        assert_eq!(profile.database.as_deref(), Some("reports"));
+        assert!(profile.read_only());
+        assert_eq!(profile.options["sslrootcert"], "/etc/ca.pem");
+        assert_eq!(password.as_ref().unwrap().expose_secret(), "s3cr3t");
+        assert!(!format!("{c:?}").contains("s3cr3t"));
+        // The same after a restart; another name, another id; or one given.
+        assert_eq!(parse_with(text, vars).connections[0].profile.id, profile.id);
+        let other = parse_with(&text.replace("Reporting", "Other"), vars);
+        assert_ne!(other.connections[0].profile.id, profile.id);
+        let given = text.replace(
+            "[[connection]]",
+            "[[connection]]\nid = \"11111111-2222-4333-8444-555555555555\"",
+        );
+        assert_eq!(
+            parse_with(&given, vars).connections[0]
+                .profile
+                .id
+                .0
+                .to_string(),
+            "11111111-2222-4333-8444-555555555555"
+        );
+    }
+
+    #[test]
+    fn mistakes_in_a_connection_are_explained_and_leave_it_out() {
+        let good = "[[connection]]\nname = \"ok\"\ndriver = \"postgres\"\nhost = \"h\"\n";
+        for (bad, why) in [
+            ("driver = \"postgres\"\nhost = \"h\"", "no `name`"),
+            ("name = \"x\"\nhost = \"h\"", "`driver` is missing"),
+            ("name = \"x\"\ndriver = \"mysql\"", "`host` is missing"),
+            // A typo must not leave the connection writable.
+            (
+                "name = \"x\"\ndriver = \"mysql\"\nhost = \"h\"\nreadonly = true",
+                "`readonly`",
+            ),
+            (
+                "name = \"x\"\ndriver = \"mysql\"\nhost = \"h\"\nread_only = \"yes\"",
+                "true or false",
+            ),
+            (
+                "name = \"x\"\ndriver = \"mysql\"\nhost = \"h\"\nport = 70000",
+                "`port`",
+            ),
+            (
+                "name = \"x\"\ndriver = \"mysql\"\nhost = \"h\"\npassword = { env = \"NOPE\" }",
+                "NOPE",
+            ),
+            (
+                "name = \"x\"\ndriver = \"mysql\"\nhost = \"h\"\nid = \"7\"",
+                "UUID",
+            ),
+            (
+                "name = \"x\"\ndriver = \"mysql\"\nhost = \"h\"\noptions = { read_only = true }",
+                "options",
+            ),
+            (
+                "name = \"ok\"\ndriver = \"mysql\"\nhost = \"h\"",
+                "two connections",
+            ),
+        ] {
+            let c = parse_with(&format!("{good}[[connection]]\n{bad}\n"), &[]);
+            assert_eq!(c.connections.len(), 1, "{bad}");
+            assert_eq!(c.connection_problems.len(), 1, "{bad}");
+            assert!(
+                c.connection_problems[0].contains(why),
+                "{why}: {:?}",
+                c.connection_problems
+            );
+        }
+        let table = parse_with("[connection]\nname = \"x\"", &[]);
+        assert!(table.connection_problems[0].contains("[[connection]]"));
+    }
+
+    #[test]
+    fn a_syntax_error_does_not_quote_the_line_that_may_hold_a_password() {
+        let text = "[[connection]]\npassword = \"hunter2\" x\n";
+        let message = parse(text, &env(&[]), &no_files, None).unwrap_err();
+        assert!(message.contains("line 2"), "{message}");
+        assert!(!message.contains("hunter2"), "{message}");
+    }
+
+    #[test]
+    fn a_hosted_server_registers_no_local_folder() {
+        let text = "[[export.destination]]\nname = \"Mine\"\nkind = \"local\"\npath = \"/tmp/x\"\n";
+        let registry = build_registry_under(
+            Policy::Hosted,
+            &parse_with(text, &[]),
+            &factories(),
+            Path::new("/d"),
+        );
+        assert!(registry.list().is_empty(), "not even the default folder");
+        assert!(registry.problems()[0].contains("Mine"));
+    }
+
+    #[test]
+    fn the_commented_example_connections_are_valid_when_uncommented() {
+        let example = include_str!("../../../fathom.example.toml");
+        let mut lines = Vec::new();
+        let mut in_block = false;
+        for line in example.lines() {
+            if line.starts_with("# [[connection]]") {
+                in_block = true;
+            }
+            match line.strip_prefix("# ").filter(|_| in_block) {
+                Some(rest) => lines.push(rest.to_owned()),
+                None => {
+                    in_block = false;
+                    lines.push(line.to_owned());
+                }
+            }
+        }
+        let config = parse(
+            &lines.join("\n"),
+            &env(&[("REPORTING_DB_PASSWORD", "x")]),
+            &|_| Some("from a file".into()),
+            None,
+        )
+        .expect("valid");
+        assert!(
+            config.connection_problems.is_empty(),
+            "{:?}",
+            config.connection_problems
+        );
+        assert_eq!(config.connections.len(), 2);
     }
 }

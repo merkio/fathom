@@ -116,6 +116,8 @@ impl FileStorage for Memory {
 /// A server whose databases are byte strings.
 #[derive(Default)]
 struct Server {
+    /// What each request for the tables said about using the user's own files.
+    isolated: Mutex<Vec<bool>>,
     databases: Mutex<BTreeMap<String, Vec<u8>>>,
     /// Everything that changed the server, in order.
     changes: Mutex<Vec<String>>,
@@ -150,7 +152,8 @@ impl BackupEngine for Fake {
             version: "2".into(),
         })
     }
-    async fn tables(&self, _: &ServerAccess, _: &str) -> Result<Vec<TableName>, BackupError> {
+    async fn tables(&self, access: &ServerAccess, _: &str) -> Result<Vec<TableName>, BackupError> {
+        self.0.isolated.lock().unwrap().push(access.isolated);
         Ok(vec![TableName::new("s", "t")])
     }
     async fn is_empty(
@@ -436,6 +439,11 @@ fn a_backup_lies_in_its_own_folder_with_a_manifest_that_names_no_host_or_user() 
     assert_ne!(first, second, "two in the same second");
     assert!(first.starts_with("nightly/prod_eu/shop/20"), "{first}");
     let manifest = w.manifest(&first);
+    // In the file the size stays a number, as every version of Fathom reads it.
+    let file: serde_json::Value =
+        serde_json::from_slice(&w.storage.files.lock().unwrap()[&format!("{first}/manifest.json")])
+            .unwrap();
+    assert_eq!(file["size"].as_u64(), Some(manifest.size));
     assert_eq!(manifest.database, "shop");
     assert_eq!(manifest.engine, "fake");
     assert_eq!(manifest.data_file, "dump.gz");
@@ -752,4 +760,41 @@ fn deleting_removes_the_manifest_first_and_forgets_the_history_entry() {
     let history = w.history.0.lock().unwrap();
     assert_eq!(history.len(), 1);
     assert_eq!(history[0].path, other);
+}
+
+#[test]
+fn on_a_server_the_engines_are_told_to_use_nothing_of_the_users_own() {
+    use application::policy::Policy;
+    use application::usecases::{ExecuteOptions, HostRules, Ports, UseCases};
+    use test_support::{InMemoryHistory, InMemorySavedQueries, InMemorySettings};
+
+    for (policy, isolated) in [(Policy::Hosted, true), (Policy::Desktop, false)] {
+        let server = Arc::new(Server::default());
+        let mut engines = BackupRegistry::new();
+        engines.register(Arc::new(Fake(server.clone())));
+        let connections = Arc::new(InMemoryConnections::default());
+        let profile = ConnectionProfile::new("p", DriverKind::new("fake"), "db.local");
+        let id = profile.id;
+        block_on(connections.save(profile)).unwrap();
+        let use_cases = UseCases::hosted_on(
+            HostRules {
+                policy,
+                ..HostRules::default()
+            },
+            Ports {
+                connections,
+                history: Arc::new(InMemoryHistory::default()),
+                secrets: Arc::new(InMemorySecrets::default()),
+                clock: Arc::new(SystemClock),
+                drivers: Arc::default(),
+                providers: Arc::default(),
+                settings: Arc::new(InMemorySettings::default()),
+                saved_queries: Arc::new(InMemorySavedQueries::default()),
+            },
+            ExecuteOptions::default(),
+        )
+        .with_backups(engines, Arc::new(History::default()));
+        block_on(use_cases.backups.options(id, "shop")).unwrap();
+        assert_eq!(*server.isolated.lock().unwrap(), [isolated], "{policy:?}");
+    }
 }

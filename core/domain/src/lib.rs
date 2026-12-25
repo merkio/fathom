@@ -9,6 +9,7 @@ pub mod llm;
 pub mod query;
 pub mod saved_query;
 pub mod schema;
+pub mod wire;
 
 pub use backup::{BackupCapabilities, BackupContent, DumpFormat, Manifest, TableName};
 pub use changes::{ApplyOutcome, RowChange, TableChanges};

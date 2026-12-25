@@ -116,7 +116,8 @@ pub struct Manifest {
     pub dump_format: String,
     /// The data file, in the manifest's folder.
     pub data_file: String,
-    /// Bytes of the data file.
+    /// Bytes of the data file. Text in messages, a number in `manifest.json`.
+    #[serde(with = "crate::wire::text_or_number")]
     pub size: u64,
     /// Of the data file, lower-case hex.
     pub sha256: String,

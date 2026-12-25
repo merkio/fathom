@@ -13,6 +13,7 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
+application = { path = "../../core/application" }
 wiring = { path = "../wiring" }
 ui-egui = { path = "../../ui/ui-egui" }
 client-core = { path = "../../ui/client-core" }

@@ -434,7 +434,7 @@ impl Presenter {
                 && self
                     .connections
                     .iter()
-                    .any(|p| p.id == t.connection && p.database != t.database)
+                    .any(|p| p.id == t.connection && !p.declared() && p.database != t.database)
         })
     }
 

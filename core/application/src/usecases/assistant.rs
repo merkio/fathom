@@ -58,7 +58,9 @@ pub struct PromptPreview {
     pub system: String,
     pub messages: Vec<ChatMessage>,
     pub includes_sample_rows: bool,
+    #[serde(with = "domain::wire::text")]
     pub schema_tables_sent: usize,
+    #[serde(with = "domain::wire::text")]
     pub schema_tables_total: usize,
 }
 

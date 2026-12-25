@@ -68,6 +68,10 @@ pub trait ByteSource: Send {
 pub struct ServerAccess {
     pub profile: ConnectionProfile,
     pub password: Option<SecretString>,
+    /// Use only what `profile` and `password` say: a tool takes no certificate, key, CA,
+    /// password, service or login file, and no ticket, of the user it runs as. Set on a server,
+    /// where the profile may name a host of a front end's choosing.
+    pub isolated: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

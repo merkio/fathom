@@ -6,7 +6,7 @@ use domain::{ConnectionProfile, DriverKind};
 use secrecy::SecretString;
 
 /// Options edited through their own controls rather than the free-form box.
-const RESERVED_OPTIONS: &[&str] = &["read_only", "inline_ai"];
+const RESERVED_OPTIONS: &[&str] = &["read_only", "inline_ai", "declared"];
 
 fn format_options(p: &ConnectionProfile) -> String {
     p.options
