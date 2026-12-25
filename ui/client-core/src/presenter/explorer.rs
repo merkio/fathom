@@ -1,6 +1,8 @@
 //! The explorer as a tree: which instances, databases, schemas and tables are listed, what is
 //! open, and what activating or expanding a row does.
 
+use std::borrow::Cow;
+
 use domain::{
     ConnectionId, ConnectionProfile, DatabaseModel, Schema, SchemaTree, Table, TableKind,
 };
@@ -26,6 +28,7 @@ pub enum ExplorerKey {
     Schema(SessionId, String),
     Group(SessionId, String, GroupKind),
     Table(SessionId, String, String),
+    Column(SessionId, String, String, String),
     /// A note under another row ("Loading...", an error, "Open").
     Note(Box<ExplorerKey>),
 }
@@ -46,11 +49,18 @@ pub enum ExplorerKind {
     Group {
         count: usize,
     },
-    /// Its columns are asked for when wanted: [`Presenter::table_columns`].
+    /// It unfolds to its columns, which are listed only while it is open: a server may have
+    /// thousands of tables.
     Table {
         view: bool,
         /// Last opened from here.
         selected: bool,
+        /// Ticked to be exported with others.
+        picked: bool,
+    },
+    /// The item's detail is the type, with "not null" where so.
+    Column {
+        primary: bool,
     },
     Loading,
     /// A remark, or an error.
@@ -73,6 +83,33 @@ pub struct ExplorerItem {
     pub children: Vec<ExplorerItem>,
 }
 
+/// One column of a table, as an unfolded table lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColumnRow {
+    pub name: String,
+    pub data_type: String,
+    /// Part of the primary key.
+    pub primary: bool,
+    pub nullable: bool,
+}
+
+impl ColumnRow {
+    /// The type, saying when the column refuses NULL.
+    pub fn detail(&self) -> String {
+        if self.nullable {
+            self.data_type.clone()
+        } else {
+            format!("{} not null", self.data_type)
+        }
+    }
+
+    /// The column in words, for a tooltip or assistive technology.
+    pub fn spoken(&self) -> String {
+        let key = if self.primary { ", primary key" } else { "" };
+        format!("{}, {}{key}", self.name, self.detail())
+    }
+}
+
 /// One entry of a row's menu.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExplorerCommand {
@@ -86,22 +123,39 @@ pub enum ExplorerCommand {
     RefreshDatabase(ConnectionId, String),
     CloseDatabase(ConnectionId, String),
     OpenTable(SessionId, String, String),
+    ExportTable(SessionId, String, String),
+    PickTable(SessionId, String, String),
+    Backup(ConnectionId, Option<String>),
+    Restore(ConnectionId, Option<String>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuEntry {
-    pub label: &'static str,
+    pub label: Cow<'static, str>,
     /// `None`: a remark, not something to do.
     pub command: Option<ExplorerCommand>,
     pub enabled: bool,
 }
 
-fn entry(label: &'static str, command: ExplorerCommand) -> MenuEntry {
+fn entry(label: impl Into<Cow<'static, str>>, command: ExplorerCommand) -> MenuEntry {
     MenuEntry {
-        label,
+        label: label.into(),
         command: Some(command),
         enabled: true,
     }
+}
+
+fn column_rows(table: &Table) -> Vec<ColumnRow> {
+    table
+        .columns
+        .iter()
+        .map(|c| ColumnRow {
+            name: c.name.clone(),
+            data_type: c.data_type.0.clone(),
+            primary: table.primary_key.contains(&c.name),
+            nullable: c.nullable,
+        })
+        .collect()
 }
 
 /// Whether a table is listed under the "Find an object" text (lower case).
@@ -405,44 +459,69 @@ impl Presenter {
     }
 
     fn table_item(&self, session: SessionId, schema: &str, table: &Table) -> ExplorerItem {
-        let selected = self.explorer_selected.as_ref()
-            == Some(&(session, schema.to_owned(), table.name.clone()));
+        let selected = self
+            .explorer_selected
+            .as_ref()
+            .is_some_and(|(s, sc, t)| *s == session && sc == schema && *t == table.name);
+        let key = ExplorerKey::Table(session, schema.to_owned(), table.name.clone());
+        let expandable = !table.columns.is_empty();
+        let expanded = expandable && self.is_expanded(&key, false);
+        let children = if expanded {
+            column_rows(table)
+                .into_iter()
+                .map(|c| ExplorerItem {
+                    key: ExplorerKey::Column(
+                        session,
+                        schema.to_owned(),
+                        table.name.clone(),
+                        c.name.clone(),
+                    ),
+                    detail: Some(c.detail()),
+                    kind: ExplorerKind::Column { primary: c.primary },
+                    label: c.name,
+                    expandable: false,
+                    expanded: false,
+                    children: Vec::new(),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         ExplorerItem {
-            key: ExplorerKey::Table(session, schema.to_owned(), table.name.clone()),
+            key,
             label: table.name.clone(),
             detail: None,
             kind: ExplorerKind::Table {
                 view: table.kind == TableKind::View,
                 selected,
+                picked: self.is_picked(session, schema, &table.name),
             },
-            expandable: false,
-            expanded: false,
-            children: Vec::new(),
+            expandable,
+            expanded,
+            children,
         }
     }
 
-    /// One line per column of a table, for its tooltip.
-    pub fn table_columns(&self, session: SessionId, schema: &str, table: &str) -> Vec<String> {
+    fn table(&self, session: SessionId, schema: &str, table: &str) -> Option<&Table> {
         let tree = self.open.iter().find(|o| o.session == session);
         let Some(Load::Ready(tree)) = tree.map(|o| &o.schema) else {
-            return Vec::new();
+            return None;
         };
-        let Some((_, table)) = tree.tables().find(|(s, t)| *s == schema && t.name == table) else {
-            return Vec::new();
-        };
-        table
-            .columns
-            .iter()
-            .map(|col| {
-                let pk = if table.primary_key.contains(&col.name) {
-                    "  PK"
-                } else {
-                    ""
-                };
-                let null = if col.nullable { "" } else { "  NOT NULL" };
-                format!("{}  {}{pk}{null}", col.name, col.data_type.0)
-            })
-            .collect()
+        tree.tables()
+            .find(|(s, t)| *s == schema && t.name == table)
+            .map(|(_, t)| t)
+    }
+
+    /// The columns of a table, for its unfolded row and its tooltip.
+    pub fn table_columns(&self, session: SessionId, schema: &str, table: &str) -> Vec<ColumnRow> {
+        self.table(session, schema, table)
+            .map_or_else(Vec::new, column_rows)
+    }
+
+    /// Whether a table is unfolded to its columns.
+    pub fn is_table_expanded(&self, session: SessionId, schema: &str, table: &str) -> bool {
+        let key = ExplorerKey::Table(session, schema.to_owned(), table.to_owned());
+        self.is_expanded(&key, false)
     }
 
     /// The user folded or unfolded a row.
@@ -500,9 +579,21 @@ impl Presenter {
                         ..entry("Connect", ExplorerCommand::Connect(id))
                     }],
                 };
+                if self.features.backup {
+                    if let Some(o) = self.open.iter().find(|o| o.connection == id) {
+                        entries.push(entry(
+                            "Back up...",
+                            ExplorerCommand::Backup(o.connection, None),
+                        ));
+                    }
+                    entries.push(entry(
+                        "Restore a backup...",
+                        ExplorerCommand::Restore(id, None),
+                    ));
+                }
                 if profile.declared() {
                     entries.push(MenuEntry {
-                        label: DECLARED,
+                        label: DECLARED.into(),
                         command: None,
                         enabled: false,
                     });
@@ -514,13 +605,15 @@ impl Presenter {
             }
             ExplorerKey::Database(connection, database) => {
                 let (connection, db) = (*connection, database.clone());
-                let accessible = self
-                    .explorer_databases(connection)
-                    .is_some_and(|nodes| nodes.iter().any(|n| n.name == db && n.accessible));
-                if !accessible {
+                let Some(system) = self.explorer_databases(connection).and_then(|nodes| {
+                    nodes
+                        .iter()
+                        .find(|n| n.name == db && n.accessible)
+                        .map(|n| n.system)
+                }) else {
                     return Vec::new();
-                }
-                vec![
+                };
+                let mut entries = vec![
                     entry(
                         "New query here",
                         ExplorerCommand::NewQueryIn(connection, db.clone()),
@@ -531,14 +624,52 @@ impl Presenter {
                     ),
                     MenuEntry {
                         enabled: self.can_close_database(connection, &db),
-                        ..entry("Close", ExplorerCommand::CloseDatabase(connection, db))
+                        ..entry(
+                            "Close",
+                            ExplorerCommand::CloseDatabase(connection, db.clone()),
+                        )
                     },
-                ]
+                ];
+                if self.features.backup {
+                    entries.push(entry(
+                        "Back up...",
+                        ExplorerCommand::Backup(connection, Some(db.clone())),
+                    ));
+                    if !system {
+                        entries.push(entry(
+                            "Restore into...",
+                            ExplorerCommand::Restore(connection, Some(db)),
+                        ));
+                    }
+                }
+                entries
             }
-            ExplorerKey::Table(session, schema, table) => vec![entry(
-                "Open in the editor",
-                ExplorerCommand::OpenTable(*session, schema.clone(), table.clone()),
-            )],
+            ExplorerKey::Table(session, schema, table) => {
+                let what = || (*session, schema.clone(), table.clone());
+                let (s, sc, t) = what();
+                let mut entries = vec![entry(
+                    "Open in the editor",
+                    ExplorerCommand::OpenTable(s, sc, t),
+                )];
+                if self.features.export {
+                    let n = self.export_table_count(*session, schema, table);
+                    let label: Cow<'static, str> = if n > 1 {
+                        format!("Export {n} tables...").into()
+                    } else {
+                        "Export...".into()
+                    };
+                    let (s, sc, t) = what();
+                    entries.push(entry(label, ExplorerCommand::ExportTable(s, sc, t)));
+                    let pick = if self.is_picked(*session, schema, table) {
+                        "Remove from the export selection"
+                    } else {
+                        "Select for export"
+                    };
+                    let (s, sc, t) = what();
+                    entries.push(entry(pick, ExplorerCommand::PickTable(s, sc, t)));
+                }
+                entries
+            }
             _ => Vec::new(),
         }
     }
@@ -564,6 +695,18 @@ impl Presenter {
             }
             ExplorerCommand::OpenTable(session, schema, table) => {
                 self.open_table(session, &schema, &table);
+            }
+            ExplorerCommand::ExportTable(session, schema, table) => {
+                self.export_tables(session, &schema, &table);
+            }
+            ExplorerCommand::PickTable(session, schema, table) => {
+                self.toggle_picked_table(session, &schema, &table);
+            }
+            ExplorerCommand::Backup(connection, db) => {
+                self.open_backup_dialog(Some(connection), db.as_deref());
+            }
+            ExplorerCommand::Restore(connection, db) => {
+                self.open_restore_dialog(Some(connection), db.as_deref());
             }
         }
     }

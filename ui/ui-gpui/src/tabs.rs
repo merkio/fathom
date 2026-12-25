@@ -311,6 +311,30 @@ impl Tabs {
                             )
                     })
                     .child(
+                        Button::new("save-to-storage")
+                            .ghost()
+                            .small()
+                            .icon(icon("cloud-upload"))
+                            .accessibility_label("Save to storage")
+                            .tooltip("Write this SQL as a .sql file to a storage")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.model
+                                    .update(cx, |m, cx| m.act(cx, |p| p.open_save_script()));
+                            })),
+                    )
+                    .child(
+                        Button::new("open-from-storage")
+                            .ghost()
+                            .small()
+                            .icon(icon("cloud-download"))
+                            .accessibility_label("Open from storage")
+                            .tooltip("Open a .sql file in a new tab, without running it")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.model
+                                    .update(cx, |m, cx| m.act(cx, |p| p.open_script_browser()));
+                            })),
+                    )
+                    .child(
                         Button::new("save-query")
                             .outline()
                             .small()

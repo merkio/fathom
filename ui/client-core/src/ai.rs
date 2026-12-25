@@ -1,6 +1,7 @@
 //! State of the AI side panel: provider and model choice, the current reply, chat history and
 //! the privacy preview. Pure data and logic; the presenter feeds it events and reads it back.
 
+use application::llm::StatementKind;
 use application::ports::ModelInfo;
 use application::usecases::{AiSettings, AssistReply, PromptPreview};
 use domain::{ChatMessage, ModelId, ProviderId};
@@ -35,9 +36,57 @@ impl AiMode {
         }
     }
 
+    /// What the mode does, in a sentence.
+    pub fn about(self) -> &'static str {
+        match self {
+            AiMode::Generate => {
+                "Describe the query you want. SQL already in the editor is sent as context."
+            }
+            AiMode::Explain => "Explains the SQL in the editor.",
+            AiMode::Optimize => "Suggests a faster or clearer version of the SQL in the editor.",
+            AiMode::Fix => "Fixes the last query of this tab if it failed.",
+            AiMode::Chat => "Ask anything about this database.",
+        }
+    }
+
     /// Whether the user types text for this mode (the others work on the editor's SQL).
     pub fn takes_input(self) -> bool {
         matches!(self, AiMode::Generate | AiMode::Chat)
+    }
+}
+
+/// Said where result rows may be shared with the next request.
+pub const SHARE_ROWS: &str = "Also share up to 5 result rows with this request";
+/// Said once they will be.
+pub const ROWS_WILL_BE_SENT: &str = "Rows from the current result will be sent to the provider.";
+/// What a request holds when no rows are shared.
+pub const WHAT_IS_SENT: &str =
+    "Sent: the dialect, your schema (names and types only) and your text.";
+
+/// The word for what a statement of a reply does.
+pub fn statement_label(kind: StatementKind) -> &'static str {
+    match kind {
+        StatementKind::Read => "READ",
+        StatementKind::Write => "WRITE",
+        StatementKind::Ddl => "DDL",
+        StatementKind::Admin => "ADMIN",
+        StatementKind::Unknown => "UNPARSEABLE",
+    }
+}
+
+/// The line about a finished draft, where there is room for one.
+pub fn draft_summary(reply: &AssistReply) -> String {
+    let first = reply
+        .explanation
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("");
+    match (&reply.sql, &reply.warning) {
+        (_, Some(w)) => format!("Draft ready \u{00B7} {w}"),
+        (Some(_), None) if first.is_empty() => "Draft ready.".to_owned(),
+        (Some(_), None) => format!("Draft ready \u{00B7} {first}"),
+        (None, None) if first.is_empty() => reply.text.clone(),
+        (None, None) => first.to_owned(),
     }
 }
 

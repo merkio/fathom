@@ -77,6 +77,7 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
     delete_connection_dialog(ui.ctx(), p);
     results::cell_viewer(ui.ctx(), p);
     storage::show(ui.ctx(), p);
+    delete_storage_dialog(ui.ctx(), p);
     export::show(ui.ctx(), p);
     scripts::show(ui.ctx(), p);
     backup::show(ui.ctx(), p);
@@ -142,6 +143,33 @@ fn delete_connection_dialog(ctx: &egui::Context, p: &mut Presenter) {
         p.confirm_delete_connection();
     } else if keep || escape {
         p.cancel_delete_connection();
+    }
+}
+
+/// Asks before a storage connection is deleted.
+fn delete_storage_dialog(ctx: &egui::Context, p: &mut Presenter) {
+    let Some(question) = p.delete_storage_question() else {
+        return;
+    };
+    let escape = escaped(ctx, p, Dialog::DeleteStorage);
+    let (mut delete, mut keep) = (false, false);
+    egui::Window::new("Delete storage connection?")
+        .collapsible(false)
+        .resizable(false)
+        .order(egui::Order::Foreground)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(ctx, |ui| {
+            ui.label(question);
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                delete = ui.button("Delete storage connection").clicked();
+                keep = ui.button("Keep it").clicked();
+            });
+        });
+    if delete {
+        p.confirm_delete_storage();
+    } else if keep || escape {
+        p.cancel_delete_storage();
     }
 }
 
@@ -317,6 +345,10 @@ mod dialog_tests {
             .unwrap_or_else(|| panic!("no `{label}` on the screen"))
             .1
             .center();
+        press(ctx, p, at);
+    }
+
+    fn press(ctx: &egui::Context, p: &mut Presenter, at: Pos2) {
         let button = |pressed| Event::PointerButton {
             pos: at,
             button: PointerButton::Primary,
@@ -375,5 +407,186 @@ mod dialog_tests {
         click(&ctx, &mut p, "Copy");
         click(&ctx, &mut p, "Done");
         assert!(p.viewer.is_none());
+    }
+
+    #[test]
+    fn deleting_a_storage_connection_is_asked_about_and_only_yes_deletes() {
+        let ctx = context();
+        let mut p = Presenter::new(Vec::new(), Vec::new());
+        p.handle(client_core::Event::Destinations {
+            items: vec![application::registry::DestinationInfo {
+                name: "Archive".into(),
+                kind: "s3".into(),
+                location: "s3://archive".into(),
+                editable: true,
+                settings: Default::default(),
+            }],
+            problems: Vec::new(),
+            kinds: vec!["s3".into()],
+        });
+        p.take_commands();
+        p.open_storage_dialog();
+
+        click(&ctx, &mut p, "Delete");
+        assert!(p.take_commands().is_empty(), "asked first");
+        assert!(shown(
+            &draw(&ctx, &mut p),
+            "Delete the storage connection `Archive`"
+        ));
+        click(&ctx, &mut p, "Keep it");
+        assert_eq!(p.deleting_storage, None);
+        assert!(p.take_commands().is_empty());
+
+        click(&ctx, &mut p, "Delete");
+        // Escape takes back the question, not the dialog under it.
+        frame(&ctx, &mut p, vec![escape()]);
+        assert_eq!(p.deleting_storage, None);
+        assert!(p.storage_dialog.is_some());
+        assert!(p.take_commands().is_empty());
+
+        click(&ctx, &mut p, "Delete");
+        click(&ctx, &mut p, "Delete storage connection");
+        assert!(matches!(
+            p.take_commands().as_slice(),
+            [Command::DeleteStorage(name)] if name == "Archive"
+        ));
+    }
+
+    fn escape() -> Event {
+        Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        }
+    }
+
+    fn host(secrets_persist: bool) -> application::usecases::HostInfo {
+        application::usecases::HostInfo {
+            secrets_persist,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn where_secrets_are_kept_in_memory_every_place_that_takes_one_says_so() {
+        use client_core::presenter::{RightPanel, SECRETS_IN_MEMORY};
+        let said = |drawn: &[(String, Rect)]| shown(drawn, SECRETS_IN_MEMORY);
+        for persist in [false, true] {
+            let ctx = context();
+            let mut p = Presenter::new(Vec::new(), vec![(domain::ProviderId::new("openai"), true)]);
+            p.set_host(host(persist));
+            p.new_connection_form();
+            assert_eq!(said(&draw(&ctx, &mut p)), !persist, "connection form");
+            p.cancel_form();
+
+            p.open_storage_dialog();
+            assert_eq!(said(&draw(&ctx, &mut p)), !persist, "storage dialog");
+            p.close_storage_dialog();
+
+            p.ai_select_provider(domain::ProviderId::new("openai"));
+            p.right_panel = RightPanel::Ai;
+            p.prefs.side_panel = true;
+            assert_eq!(said(&draw(&ctx, &mut p)), !persist, "AI key");
+        }
+    }
+
+    /// A connected SQLite server with one table of two columns.
+    fn with_table(p: &mut Presenter, tables: usize) {
+        use client_core::{Event as Backend, SessionId};
+        let profile = ConnectionProfile::new("Notes", DriverKind::new("sqlite"), "local");
+        let id = profile.id;
+        p.handle(Backend::Connections(Ok(vec![profile])));
+        p.connect(id);
+        p.handle(Backend::Connected {
+            connection: id,
+            result: Ok(SessionId(1)),
+        });
+        let column = |name: &str, data_type: &str, nullable| domain::Column {
+            name: name.into(),
+            data_type: domain::DataType::new(data_type),
+            nullable,
+            default: None,
+        };
+        let tables = (0..tables)
+            .map(|n| {
+                let mut table = domain::Table::new(format!("t{n:05}"), domain::TableKind::Table);
+                table.columns = vec![
+                    column("ident", "integer", false),
+                    column("body", "text", true),
+                ];
+                table.primary_key = vec!["ident".into()];
+                table
+            })
+            .collect();
+        p.handle(Backend::Schema {
+            session: SessionId(1),
+            result: Ok(domain::SchemaTree {
+                search_path: vec!["main".into()],
+                catalogs: vec![domain::Catalog {
+                    name: "main".into(),
+                    schemas: vec![domain::Schema {
+                        name: "main".into(),
+                        tables,
+                    }],
+                }],
+            }),
+        });
+        p.take_commands();
+    }
+
+    #[test]
+    fn escape_closes_the_preview_of_an_ai_request() {
+        let ctx = context();
+        let mut p = Presenter::new(Vec::new(), Vec::new());
+        p.prefs.side_panel = true;
+        p.right_panel = client_core::presenter::RightPanel::Ai;
+        p.ai.preview = Some(application::usecases::PromptPreview {
+            provider: domain::ProviderId::new("ollama"),
+            model: domain::ModelId::new("small"),
+            template: "explain/1".into(),
+            system: "You explain SQL.".into(),
+            messages: Vec::new(),
+            includes_sample_rows: false,
+            schema_tables_sent: 0,
+            schema_tables_total: 0,
+        });
+        assert!(shown(&draw(&ctx, &mut p), "You explain SQL."));
+        frame(&ctx, &mut p, vec![escape()]);
+        assert!(p.ai.preview.is_none());
+    }
+
+    #[test]
+    fn a_table_unfolds_to_its_columns_also_among_thousands() {
+        let ctx = context();
+        let mut p = Presenter::new(
+            vec![(DriverKind::new("sqlite"), domain::Dialect::ANSI)],
+            Vec::new(),
+        );
+        with_table(&mut p, 3000);
+        let drawn = draw(&ctx, &mut p);
+        assert!(shown(&drawn, "t00000"));
+        assert!(!shown(&drawn, "ident"), "folded");
+        assert!(
+            drawn.iter().filter(|(t, _)| t.starts_with("t0")).count() < 100,
+            "only the rows in view are drawn"
+        );
+
+        // The arrow unfolds; it does not open the table in the editor.
+        let text = p.selected_tab().map(|t| t.text.clone());
+        let arrow = drawn
+            .iter()
+            .filter(|(t, _)| t == "\u{23F5}")
+            .map(|(_, r)| r.center())
+            .max_by(|a, b| a.x.total_cmp(&b.x).then(b.y.total_cmp(&a.y)))
+            .expect("an arrow");
+        press(&ctx, &mut p, arrow);
+        assert!(p.is_table_expanded(client_core::SessionId(1), "main", "t00000"));
+        let drawn = draw(&ctx, &mut p);
+        for text in ["ident", "integer not null", "PK", "body", "text"] {
+            assert!(shown(&drawn, text), "{text}");
+        }
+        assert_eq!(p.selected_tab().map(|t| t.text.clone()), text);
     }
 }

@@ -233,6 +233,7 @@ impl Render for Sidebar {
                             .text_size(px(12.))
                             .child(
                                 Checkbox::new("all-databases")
+                                    .small()
                                     .checked(all)
                                     .label("All databases")
                                     .on_change(cx.listener(|this, _, _, cx| {
@@ -286,5 +287,21 @@ impl Render for Sidebar {
                 }
             })
             .child(self.saved_queries(cx))
+            .child(
+                div().flex_shrink_0().child(
+                    Button::new("storage-connections")
+                        .ghost()
+                        .small()
+                        .w_full()
+                        .justify_start()
+                        .accessibility_label("Storage connections...")
+                        .child(div().w_full().child("Storage connections..."))
+                        .tooltip("Where exports, scripts and backups can be written")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.model
+                                .update(cx, |m, cx| m.act(cx, |p| p.open_storage_dialog()));
+                        })),
+                ),
+            )
     }
 }

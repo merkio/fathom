@@ -44,6 +44,14 @@ impl Model {
         &mut self.client.presenter
     }
 
+    /// For what a view drives while drawing (the debounce of inline suggestions): what it
+    /// asks for is sent, and no view is told, as nothing they show changed by it.
+    pub(crate) fn quietly<R>(&mut self, f: impl FnOnce(&mut Presenter) -> R) -> R {
+        let out = f(&mut self.client.presenter);
+        self.client.flush();
+        out
+    }
+
     /// Does something the user asked for.
     pub fn act<R>(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Presenter) -> R) -> R {
         let out = f(&mut self.client.presenter);

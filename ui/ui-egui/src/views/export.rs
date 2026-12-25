@@ -1,21 +1,10 @@
 use application::export::ExportFormat;
-use application::usecases::{Rerun, RestorePhase};
+use application::usecases::Rerun;
 use eframe::egui::{self, Frame, Margin, RichText, Stroke};
 
 use crate::theme;
 use client_core::JobId;
-use client_core::presenter::{ExportJob, JobKind, JobState, Presenter};
-
-/// A readable name for an adapter kind.
-pub fn kind_label(kind: &str) -> String {
-    match kind {
-        "local" => "Local folder".into(),
-        "s3" => "Amazon S3".into(),
-        "smb" => "SMB".into(),
-        "nfs" => "NFS".into(),
-        other => other.to_uppercase(),
-    }
-}
+use client_core::presenter::{ExportJob, HOLDS_SESSION, JobState, Presenter, Tone, kind_label};
 
 const FORMATS: &[(ExportFormat, &str)] = &[
     (ExportFormat::Csv, "CSV"),
@@ -23,66 +12,6 @@ const FORMATS: &[(ExportFormat, &str)] = &[
     (ExportFormat::Sql, "SQL"),
     (ExportFormat::Parquet, "Parquet"),
 ];
-
-/// "1.2 MB", for progress.
-pub fn size_label(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
-    if bytes < 1000 {
-        return format!("{bytes} B");
-    }
-    let mut value = bytes as f64 / 1000.0;
-    let mut unit = 0;
-    while value >= 999.95 && unit + 1 < UNITS.len() {
-        value /= 1000.0;
-        unit += 1;
-    }
-    format!("{value:.1} {}", UNITS[unit])
-}
-
-/// Where a job stands, and in which colour.
-fn job_status(job: &ExportJob, pal: &theme::Palette) -> (String, egui::Color32) {
-    let progress = match job.kind {
-        JobKind::Export => format!("{} rows, {}", job.rows, size_label(job.bytes)),
-        JobKind::Backup => format!("{} written", size_label(job.bytes)),
-        JobKind::Restore => {
-            let doing = match job.phase {
-                Some(RestorePhase::Restoring) => "Restoring",
-                _ => "Checking the file",
-            };
-            let total = job
-                .total
-                .map_or_else(String::new, |t| format!(" of {}", size_label(t)));
-            format!("{doing}: {}{total}", size_label(job.bytes))
-        }
-    };
-    match &job.state {
-        JobState::Queued => ("Waiting for a free slot".to_owned(), pal.text_muted),
-        JobState::Running => (progress, pal.text_muted),
-        JobState::Cancelling => ("Cancelling...".to_owned(), pal.text_muted),
-        JobState::Done(done) => {
-            let text = match job.kind {
-                JobKind::Export => {
-                    let more = if done.truncated {
-                        " (row limit reached)"
-                    } else {
-                        ""
-                    };
-                    format!("Done: {progress}{more} - {}", done.location)
-                }
-                JobKind::Backup => {
-                    format!("Backed up: {} - {}", size_label(done.bytes), done.location)
-                }
-                JobKind::Restore => format!("Restored into {}", done.location),
-            };
-            (text, pal.success)
-        }
-        JobState::Cancelled => match job.kind {
-            JobKind::Restore => ("Cancelled".to_owned(), pal.text_muted),
-            _ => ("Cancelled; no file was written".to_owned(), pal.text_muted),
-        },
-        JobState::Failed(message) => (message.clone(), pal.danger),
-    }
-}
 
 /// One job: its file, how far it is, and Cancel while it runs. Returns the job to cancel.
 pub fn job_row(ui: &mut egui::Ui, job: &ExportJob) -> Option<JobId> {
@@ -92,11 +21,7 @@ pub fn job_row(ui: &mut egui::Ui, job: &ExportJob) -> Option<JobId> {
         if matches!(job.state, JobState::Running | JobState::Cancelling) {
             ui.spinner();
         }
-        let title = match job.kind {
-            JobKind::Export => job.file.clone(),
-            JobKind::Backup => format!("Backup of {}", job.file),
-            JobKind::Restore => format!("Restore into {}", job.file),
-        };
+        let title = job.title();
         ui.label(RichText::new(title).strong());
         ui.label(RichText::new(&job.destination).color(pal.text_muted));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -112,19 +37,18 @@ pub fn job_row(ui: &mut egui::Ui, job: &ExportJob) -> Option<JobId> {
             }
         });
     });
-    let (text, color) = job_status(job, &pal);
+    let (text, tone) = job.status();
+    let color = match tone {
+        Tone::Muted => pal.text_muted,
+        Tone::Success => pal.success,
+        Tone::Danger => pal.danger,
+    };
     ui.label(RichText::new(text).size(11.0).color(color));
     if let Some(note) = &job.note {
         ui.label(RichText::new(note).size(11.0).color(pal.warning));
     }
     if job.holds_session && job.state.is_active() {
-        ui.label(
-            RichText::new(
-                "Runs in the tab's session: other queries of that session wait until it is done.",
-            )
-            .size(11.0)
-            .color(pal.warning),
-        );
+        ui.label(RichText::new(HOLDS_SESSION).size(11.0).color(pal.warning));
     }
     cancel
 }
@@ -159,6 +83,9 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
     let running = !watched.is_empty();
     let tables = p.export_table_files();
     let error = p.export.error.clone();
+    let title = p.export_title();
+    let button = p.export_button();
+    let unconfirmed = p.export_unconfirmed();
     let mut cancel_job = None;
     let mut cancel_jobs = false;
     let current = p
@@ -192,12 +119,7 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
                 .inner_margin(Margin::same(20)),
         )
         .show(ctx, |ui| {
-            let title = match tables.len() {
-                0 => "Export results".to_owned(),
-                1 => "Export table".to_owned(),
-                n => format!("Export {n} tables"),
-            };
-            ui.label(RichText::new(title).size(20.0).strong());
+            ui.label(RichText::new(&title).size(20.0).strong());
             ui.label(RichText::new("Take your data wherever you work.").color(pal.text_muted));
             ui.add_space(8.0);
             if running {
@@ -445,21 +367,10 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let label = match tables.len() {
-                        0 if selected_only => format!("Export {ticked} rows"),
-                        0 => "Export".to_owned(),
-                        1 => "Export table".to_owned(),
-                        n => format!("Export {n} tables"),
-                    };
-                    let unconfirmed = tables.is_empty()
-                        && matches!(rerun, Rerun::NeedsConfirmation(_))
-                        && !selected_only
-                        && !on_screen
-                        && !confirm_rerun;
                     export = ui
                         .add_enabled(
                             current.is_some() && !unconfirmed,
-                            theme::primary_button(label),
+                            theme::primary_button(&button),
                         )
                         .clicked();
                     cancel = ui.button("Cancel").clicked();

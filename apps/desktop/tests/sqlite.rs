@@ -7,11 +7,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use application::export::Encoders;
 use application::ports::SystemClock;
-use application::registry::{DriverRegistry, LlmRegistry};
-use application::usecases::{ExecuteOptions, Ports, UseCases};
+use application::registry::{BackupRegistry, DestinationRegistry, DriverRegistry, LlmRegistry};
+use application::usecases::{ExecuteOptions, Ports, StorageConnections, UseCases};
 use client_core::{Keymap, Presenter};
-use domain::{ConnectionProfile, DriverKind};
+use domain::{ConnectionProfile, DriverKind, QueryRequest};
 use gpui_kit::test::{ElementSnapshot, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext};
 use ui_gpui::{Setup, Workbench};
@@ -23,19 +24,36 @@ fn use_cases(data: &Path) -> Arc<UseCases> {
     );
     let mut drivers = DriverRegistry::new();
     drivers.register(Arc::new(db_sqlite::SqliteDriver::new()));
-    Arc::new(UseCases::new(
+    let secrets = Arc::new(secrets_memory::MemorySecretStore::new());
+    // As `wiring` registers them: a folder to export and back up to, Parquet, SQLite's backup.
+    let storage = Arc::new(StorageConnections::new(
+        store.clone(),
+        secrets.clone(),
+        vec![Box::new(export_local::FolderFactory::local())],
+        vec!["local".into()],
+        DestinationRegistry::new(),
+    ));
+    let mut encoders = Encoders::new();
+    encoders.register(Arc::new(export_parquet::ParquetEncoder));
+    let mut backups = BackupRegistry::new();
+    backups.register(Arc::new(db_sqlite::SqliteBackup::new()));
+    let use_cases = UseCases::new(
         Ports {
             connections: store.clone(),
             history: store.clone(),
-            secrets: Arc::new(secrets_memory::MemorySecretStore::new()),
+            secrets,
             clock: Arc::new(SystemClock),
             drivers: Arc::new(drivers),
             providers: Arc::new(LlmRegistry::new()),
             settings: store.clone(),
-            saved_queries: store,
+            saved_queries: store.clone(),
         },
         ExecuteOptions::default(),
-    ))
+    )
+    .with_encoders(encoders)
+    .with_backups(backups, store)
+    .with_destinations(storage);
+    Arc::new(use_cases)
 }
 
 struct App {
@@ -132,6 +150,14 @@ impl App {
         self.draw(cx);
     }
 
+    /// Clicks the button with this id, where its label is also a button behind the dialog.
+    fn press(&self, cx: &mut TestAppContext, id: &'static str) {
+        self.draw(cx);
+        cx.update_window(self.window, |_, window, cx| window.click(id, cx))
+            .expect("window");
+        self.draw(cx);
+    }
+
     fn key(&self, cx: &mut TestAppContext, key: &str) {
         cx.update_window(self.window, |_, window, cx| window.press(key, cx))
             .expect("window");
@@ -221,5 +247,123 @@ fn a_database_is_created_queried_edited_and_found_again(cx: &mut TestAppContext)
     app.wait_for(cx, "Theme: light (click to change)");
     app.key(cx, "ctrl-enter");
     app.wait_for(cx, "changed");
+    app.close(cx);
+}
+
+/// Every row of a table as a database file holds it, read with the driver itself.
+fn rows_of(file: &Path, sql: &str) -> Vec<Vec<domain::Value>> {
+    use application::ports::DatabaseDriver as _;
+    let mut profile = ConnectionProfile::new("check", DriverKind::new("sqlite"), "local");
+    profile.database = Some(file.display().to_string());
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    runtime.block_on(async {
+        let session = db_sqlite::SqliteDriver::new()
+            .connect(&profile, None)
+            .await
+            .expect("opens");
+        let result = session
+            .execute(QueryRequest::sql(sql))
+            .await
+            .expect("reads");
+        session.close().await;
+        result.rows
+    })
+}
+
+#[gpui_kit::test]
+fn a_table_is_exported_backed_up_to_a_folder_and_restored_into_a_new_file(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().expect("data directory");
+    let original = dir.path().join("notes.db");
+    let restored = dir.path().join("restored.db");
+    let vault = dir.path().join("vault");
+    std::fs::create_dir(&vault).expect("vault");
+    let mut profile = ConnectionProfile::new("Notes", DriverKind::new("sqlite"), "local");
+    profile.database = Some(original.display().to_string());
+    profile.options.insert("create".into(), "true".into());
+    futures::executor::block_on(use_cases(dir.path()).save_connection.execute(profile, None))
+        .expect("saved connection");
+
+    let app = start(cx, dir.path());
+    app.click(cx, "Notes, sqlite \u{00B7} Disconnected");
+    app.wait_for(cx, "Connected to `Notes`");
+    app.run(cx, "create table notes (id integer primary key, body text)");
+    app.wait_for_start(cx, "0 row(s) affected in ");
+    app.run(
+        cx,
+        "insert into notes (body) values ('first'), ('zwei, \"quoted\"'), (null)",
+    );
+    app.wait_for(cx, "Tables, 1");
+    app.run(cx, "select * from notes");
+    app.wait_for(cx, "first");
+
+    // A storage connection to a folder, made in the app.
+    app.click(cx, "Storage connections...");
+    app.click(cx, "+ Add Local folder");
+    app.type_text(cx, "Vault");
+    app.click(cx, "Folder");
+    app.type_text(cx, &vault.display().to_string());
+    app.press(cx, "save-storage");
+    app.wait_for(cx, "Test connection");
+    app.wait_for(cx, "Saved in this app");
+    app.press(cx, "close-storage");
+
+    // Export the result as CSV.
+    app.click(cx, "Export...");
+    app.click(cx, "File name");
+    app.type_text(cx, "notes");
+    app.press(cx, "start-export");
+    app.wait_for_start(cx, "Exported 3 row(s) to ");
+    let csv = std::fs::read_to_string(vault.join("notes.csv")).expect("exported");
+    assert_eq!(
+        csv.lines().collect::<Vec<_>>(),
+        ["id,body", "1,first", "2,\"zwei, \"\"quoted\"\"\"", "3,"]
+    );
+
+    // Back the database up.
+    app.click(cx, "Actions for Notes");
+    app.click(cx, "Back up...");
+    let asked = Instant::now();
+    while !app.presenter(cx, |p| {
+        p.backup_dialog
+            .as_ref()
+            .is_some_and(|d| matches!(d.options, client_core::presenter::Load::Ready(_)))
+    }) {
+        assert!(asked.elapsed() < Duration::from_secs(20), "no options");
+        std::thread::sleep(Duration::from_millis(10));
+        app.draw(cx);
+    }
+    app.press(cx, "start-backup");
+    app.wait_until(cx, "backed up", |l| l.contains(": Backed up: "));
+    app.press(cx, "close-jobs");
+
+    // Restore it into a new file.
+    app.click(cx, "Actions for Notes");
+    app.click(cx, "Restore a backup...");
+    app.wait_until(cx, "the backup", |l| l.contains("Schema and data"));
+    let entry = app
+        .labels(cx)
+        .into_iter()
+        .find(|l| l.contains("Schema and data"))
+        .expect("listed");
+    app.click(cx, &entry);
+    app.click(cx, "Full path of the database file");
+    app.type_text(cx, &restored.display().to_string());
+    app.press(cx, "review-restore");
+    app.wait_for(cx, "The restore was checked and nothing has changed yet.");
+    assert!(!restored.exists(), "a review changes nothing");
+    app.press(cx, "start-restore");
+    app.wait_until(cx, "restored", |l| l.starts_with("Restored into "));
+
+    // The same tables and the same rows.
+    for sql in [
+        "select sql from sqlite_master order by name",
+        "select * from notes order by id",
+    ] {
+        assert_eq!(rows_of(&restored, sql), rows_of(&original, sql), "{sql}");
+    }
+    assert_eq!(rows_of(&restored, "select * from notes").len(), 3);
     app.close(cx);
 }

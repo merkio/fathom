@@ -1,9 +1,10 @@
 //! Words the front ends show, worked out in one place: where the selected tab is, what the
 //! results grid holds and what a confirmation asks.
 
-use domain::ConnectionProfile;
+use application::usecases::{Rerun, RestorePhase};
+use domain::{ConnectionProfile, Manifest};
 
-use super::{Presenter, ReviewKind, TabState};
+use super::{ExportJob, JobKind, JobState, Presenter, ReviewKind, TabState};
 use crate::bridge::TabId;
 use crate::keymap::Action;
 
@@ -261,7 +262,45 @@ impl Presenter {
         ))
     }
 
-    /// "Copy": the ticked rows, saying so in the status bar.
+    /// The question before a storage connection is deleted.
+    pub fn delete_storage_question(&self) -> Option<String> {
+        let name = self.deleting_storage.as_ref()?;
+        Some(format!(
+            "Delete the storage connection `{name}` and its saved keys? The files stored there \
+             are not touched."
+        ))
+    }
+
+    /// "Export results", "Export table" or "Export 3 tables".
+    pub fn export_title(&self) -> String {
+        match self.export.tables.len() {
+            0 => "Export results".to_owned(),
+            1 => "Export table".to_owned(),
+            n => format!("Export {n} tables"),
+        }
+    }
+
+    /// The export dialog's main button.
+    pub fn export_button(&self) -> String {
+        match self.export.tables.len() {
+            0 if self.export.selected_only => {
+                format!("Export {} rows", self.selected_row_count())
+            }
+            0 => "Export".to_owned(),
+            _ => self.export_title(),
+        }
+    }
+
+    /// The statement would be run again and the user has not agreed to that yet.
+    pub fn export_unconfirmed(&self) -> bool {
+        self.export.tables.is_empty()
+            && matches!(self.export.rerun, Rerun::NeedsConfirmation(_))
+            && !self.export.selected_only
+            && !self.export.on_screen
+            && !self.export.confirm_rerun
+    }
+
+    /// "Copy", saying so in the status bar.
     pub fn copy_ticked(&mut self, tab: TabId) -> Option<String> {
         let text = self.copy_selected_text(tab)?;
         self.status_info("Copied the ticked rows");
@@ -273,6 +312,132 @@ impl Presenter {
         let text = self.cell_copy_text(tab, row, col)?;
         self.status_info("Copied the cell");
         Some(text)
+    }
+}
+
+/// A readable name for a storage adapter kind.
+pub fn kind_label(kind: &str) -> String {
+    match kind {
+        "local" => "Local folder".into(),
+        "s3" => "Amazon S3".into(),
+        "smb" => "SMB".into(),
+        "nfs" => "NFS".into(),
+        other => other.to_uppercase(),
+    }
+}
+
+/// "1.2 MB".
+pub fn size_label(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
+    if bytes < 1000 {
+        return format!("{bytes} B");
+    }
+    let mut value = bytes as f64 / 1000.0;
+    let mut unit = 0;
+    while value >= 999.95 && unit + 1 < UNITS.len() {
+        value /= 1000.0;
+        unit += 1;
+    }
+    format!("{value:.1} {}", UNITS[unit])
+}
+
+/// How long ago something happened.
+pub fn age_label(seconds: u64) -> String {
+    match seconds {
+        0..60 => "just now".into(),
+        60..3600 => format!("{} min ago", seconds / 60),
+        3600..86_400 => format!("{} h ago", seconds / 3600),
+        _ => format!("{} days ago", seconds / 86_400),
+    }
+}
+
+/// A backup in one line, for the list to restore from.
+pub fn manifest_label(m: &Manifest) -> String {
+    format!(
+        "{}   {}   {} {}   {}   {}",
+        m.created_at,
+        m.database,
+        m.engine,
+        m.server_version,
+        m.content.label(),
+        size_label(m.size)
+    )
+}
+
+/// How a job's state reads: as news, as success or as a failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Muted,
+    Success,
+    Danger,
+}
+
+/// Said where a backup is made.
+pub const BACKUP_NOT_ENCRYPTED: &str =
+    "Fathom does not encrypt backups: protect the storage (S3 can encrypt on the server).";
+/// Said where each database's backup will be found.
+pub const BACKUP_LAYOUT: &str =
+    "Each database goes to <folder>/<connection>/<database>/<UTC time>/.";
+/// Said before a restore is reviewed.
+pub const RESTORE_WARNING: &str =
+    "Restoring runs the SQL stored in the backup. Only restore backups you trust.";
+
+/// Said under a running export that uses the tab's session.
+pub const HOLDS_SESSION: &str =
+    "Runs in the tab's session: other queries of that session wait until it is done.";
+
+impl ExportJob {
+    pub fn title(&self) -> String {
+        match self.kind {
+            JobKind::Export => self.file.clone(),
+            JobKind::Backup => format!("Backup of {}", self.file),
+            JobKind::Restore => format!("Restore into {}", self.file),
+        }
+    }
+
+    /// Where the job stands.
+    pub fn status(&self) -> (String, Tone) {
+        let progress = match self.kind {
+            JobKind::Export => format!("{} rows, {}", self.rows, size_label(self.bytes)),
+            JobKind::Backup => format!("{} written", size_label(self.bytes)),
+            JobKind::Restore => {
+                let doing = match self.phase {
+                    Some(RestorePhase::Restoring) => "Restoring",
+                    _ => "Checking the file",
+                };
+                let total = self
+                    .total
+                    .map_or_else(String::new, |t| format!(" of {}", size_label(t)));
+                format!("{doing}: {}{total}", size_label(self.bytes))
+            }
+        };
+        match &self.state {
+            JobState::Queued => ("Waiting for a free slot".to_owned(), Tone::Muted),
+            JobState::Running => (progress, Tone::Muted),
+            JobState::Cancelling => ("Cancelling...".to_owned(), Tone::Muted),
+            JobState::Done(done) => {
+                let text = match self.kind {
+                    JobKind::Export => {
+                        let more = if done.truncated {
+                            " (row limit reached)"
+                        } else {
+                            ""
+                        };
+                        format!("Done: {progress}{more} - {}", done.location)
+                    }
+                    JobKind::Backup => {
+                        format!("Backed up: {} - {}", size_label(done.bytes), done.location)
+                    }
+                    JobKind::Restore => format!("Restored into {}", done.location),
+                };
+                (text, Tone::Success)
+            }
+            JobState::Cancelled => match self.kind {
+                JobKind::Restore => ("Cancelled".to_owned(), Tone::Muted),
+                _ => ("Cancelled; no file was written".to_owned(), Tone::Muted),
+            },
+            JobState::Failed(message) => (message.clone(), Tone::Danger),
+        }
     }
 }
 

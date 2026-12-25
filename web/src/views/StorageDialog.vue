@@ -140,7 +140,7 @@ function add(kind: string): void {
             </button>
             <template v-if="current.editable">
               <button type="button" class="btn" @click="storage.edit(current.name)">Edit</button>
-              <button type="button" class="btn danger" @click="storage.remove(current.name)">Delete</button>
+              <button type="button" class="btn danger" @click="storage.requestDelete(current.name)">Delete</button>
             </template>
           </div>
         </template>

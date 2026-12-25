@@ -56,6 +56,7 @@ impl Instances {
                         .h(px(28.))
                         .child(
                             Checkbox::new(("database-row", ix))
+                                .small()
                                 .checked(checked.contains(&row.name))
                                 .label(row.name.clone())
                                 .accessibility_label(row.name.clone())

@@ -107,6 +107,7 @@ impl TableDelegate for Grid {
             return centred()
                 .child(
                     Checkbox::new("select-all")
+                        .small()
                         .checked(all)
                         .accessibility_label("Select all rows")
                         .on_change(move |_, _, cx| {
@@ -121,6 +122,7 @@ impl TableDelegate for Grid {
             .map(|c| c.data_type.0.clone())
             .unwrap_or_default();
         said(("column", col_ix), name)
+            .px_2()
             .truncate()
             .text_color(p.text_muted)
             .tooltip(move |window, cx| {
@@ -173,6 +175,7 @@ impl TableDelegate for Grid {
             return centred()
                 .child(
                     Checkbox::new(("select-row", row))
+                        .small()
                         .checked(ticked)
                         .accessibility_label(format!("Select row {}", row + 1))
                         .on_change(move |_, _, cx| {
@@ -185,7 +188,10 @@ impl TableDelegate for Grid {
         let col = col_ix - 1;
         if grid.editing == Some((row, col)) {
             return div()
-                .w_full()
+                .size_full()
+                .flex()
+                .items_center()
+                .px_1()
                 .child(
                     Input::new(&self.draft)
                         .small()
@@ -213,6 +219,7 @@ impl TableDelegate for Grid {
         said(("cell", row * 10_000 + col), text.clone())
             .aria_label(spoken_label(&text, deleted, staged.is_some()))
             .size_full()
+            .px_2()
             .flex()
             .items_center()
             .overflow_hidden()
@@ -458,7 +465,10 @@ impl Results {
                 .selectable(false),
         ];
         columns.extend(names.into_iter().enumerate().map(|(i, name)| {
+            // No padding of the table's own: the content pads itself, so that the fill of a
+            // changed value covers the whole cell.
             Column::new(format!("c{i}"), name)
+                .p_0()
                 .width(px(COLUMN_WIDTH))
                 .min_width(px(48.))
                 .max_width(px(1200.))
@@ -675,6 +685,13 @@ impl Results {
                         )),
                     )
                     .child(
+                        tool("export-rows", "download", "Export...").on_click(Self::on_tab(
+                            &self.model,
+                            tab,
+                            |p, _| p.open_export_dialog(),
+                        )),
+                    )
+                    .child(
                         tool("refresh-rows", "refresh-cw", "Refresh").on_click(Self::on_tab(
                             &self.model,
                             tab,
@@ -829,11 +846,30 @@ impl Render for Results {
             TabState::Running => return message(base, busy("Running...", cx).into_any_element()),
             TabState::Failed(error) => {
                 let error = error.clone();
+                let ai = presenter.features.ai;
+                let fix = ai.then(|| {
+                    Button::new("fix-with-ai")
+                        .outline()
+                        .small()
+                        .label("Fix with AI")
+                        .on_click(crate::forms::telling(
+                            &self.model,
+                            Presenter::ai_fix_last_error,
+                        ))
+                });
                 return message(
                     base,
-                    said("query-error", error)
-                        .text_color(p.danger)
-                        .whitespace_normal()
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .gap_2()
+                        .child(
+                            said("query-error", error)
+                                .text_color(p.danger)
+                                .whitespace_normal(),
+                        )
+                        .children(fix)
                         .into_any_element(),
                 );
             }

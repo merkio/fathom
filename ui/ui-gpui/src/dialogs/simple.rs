@@ -13,7 +13,7 @@ use gpui_kit::{
 
 use super::{Built, field, footer, subtitle, tell};
 use crate::model::{Changed, Model};
-use crate::theme::palette;
+use crate::theme::{self, palette};
 use crate::widgets::{band, muted, said, section_label};
 
 /// A view that only draws from the model, redrawn when it changes.
@@ -119,6 +119,141 @@ pub(super) fn delete_connection(model: Entity<Model>, cx: &mut App) -> Built {
         view,
         width: px(440.),
         title: "Delete connection?".into(),
+        confirm: None,
+    }
+}
+
+pub(super) fn delete_storage(model: Entity<Model>, cx: &mut App) -> Built {
+    let view = plain(
+        model,
+        |this, cx| {
+            let question = this.model.read(cx).presenter().delete_storage_question();
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(said(
+                    "delete-storage-question",
+                    question.unwrap_or_default(),
+                ))
+                .child(
+                    footer()
+                        .child(tell(
+                            Button::new("keep-storage").outline().label("Keep it"),
+                            &this.model,
+                            cx,
+                            |p| p.cancel_delete_storage(),
+                        ))
+                        .child(tell(
+                            Button::new("confirm-delete-storage")
+                                .danger()
+                                .label("Delete storage connection"),
+                            &this.model,
+                            cx,
+                            |p| p.confirm_delete_storage(),
+                        )),
+                )
+                .into_any_element()
+        },
+        cx,
+    );
+    Built {
+        view,
+        width: px(440.),
+        title: "Delete storage connection?".into(),
+        confirm: None,
+    }
+}
+
+/// Exactly what a request would send.
+pub(super) fn preview(model: Entity<Model>, cx: &mut App) -> Built {
+    let view = plain(
+        model,
+        |this, cx| {
+            let p = palette(cx);
+            let Some(preview) = this.model.read(cx).presenter().ai.preview.clone() else {
+                return div().into_any_element();
+            };
+            let mono = {
+                use gpui_kit::component::ActiveTheme as _;
+                cx.theme().mono_font_family.clone()
+            };
+            let block = |id: gpui_kit::ElementId, title: String, text: String| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(div().font_bold().child(title))
+                    .child(
+                        said(id, text)
+                            .font_family(mono.clone())
+                            .text_size(px(theme::SMALL)),
+                    )
+            };
+            let rows = if preview.includes_sample_rows {
+                "INCLUDED (you ticked the box)"
+            } else {
+                "not included"
+            };
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(said(
+                    "preview-to",
+                    format!(
+                        "To {} ({}), template {}",
+                        preview.provider.as_str(),
+                        preview.model.as_str(),
+                        preview.template
+                    ),
+                ))
+                .child(said(
+                    "preview-what",
+                    format!(
+                        "Schema: {} of {} tables. Row data: {rows}.",
+                        preview.schema_tables_sent, preview.schema_tables_total
+                    ),
+                ))
+                .child(
+                    div()
+                        .id("preview-text")
+                        .flex_shrink_0()
+                        .max_h(px(420.))
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .p_2()
+                        .rounded(px(6.))
+                        .bg(p.surface)
+                        .child(block(
+                            "preview-system".into(),
+                            "System".to_owned(),
+                            preview.system.clone(),
+                        ))
+                        .children(preview.messages.iter().enumerate().map(|(ix, m)| {
+                            block(
+                                ("preview-message", ix).into(),
+                                format!("{:?}", m.role),
+                                m.content.clone(),
+                            )
+                        })),
+                )
+                .child(footer().child(tell(
+                    Button::new("close-preview").outline().label("Close"),
+                    &this.model,
+                    cx,
+                    |p| p.ai.preview = None,
+                )))
+                .into_any_element()
+        },
+        cx,
+    );
+    Built {
+        view,
+        width: px(680.),
+        title: "What will be sent".into(),
         confirm: None,
     }
 }
@@ -343,7 +478,14 @@ pub(super) fn shortcuts(model: Entity<Model>, cx: &mut App) -> Built {
                         .child(head("Shortcut"))
                         .child(head("Name in fathom.toml")),
                 )
-                .children(rows)
+                .child(
+                    div()
+                        .id("shortcut-rows")
+                        .flex_shrink_0()
+                        .max_h(px(400.))
+                        .overflow_y_scroll()
+                        .children(rows),
+                )
                 .when(!problems.is_empty(), |d| {
                     d.child(
                         band(p.warning_soft, p.warning)

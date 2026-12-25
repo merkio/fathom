@@ -35,6 +35,8 @@ starts (PostgreSQL falls back to the database named after the user, then `postgr
 
 - The explorer lists every database your credentials allow, empty ones included. **All databases**
   also shows system databases and ones you may not open. **Manage...** chooses which to show.
+- The arrow beside a table unfolds it to its columns: name, type, whether it may be `NULL` and
+  whether it is part of the primary key. Clicking the name opens the table in the editor.
 - Each editor tab is in one database, picked next to the connection name. **Set as default** makes
   it the one the connection starts in. A statement only ever runs in the database its tab shows.
 - PostgreSQL sees one database per session, so expanding a database (or switching a tab to it)
@@ -194,7 +196,8 @@ Local folder, SMB, NFS or S3, fill in the form, **Test connection**, **Save**. S
 Fathom's database; access keys and passwords go only to the OS keychain and are never shown again
 (leave a secret field empty when editing to keep it). SMB and NFS shares must be mounted by your
 operating system; Fathom writes to the mount folder. You can also declare destinations in
-`fathom.toml` (below); those appear in the dialog as read-only.
+`fathom.toml` (below); those appear in the dialog as read-only. Deleting a storage connection
+made in the app asks first and removes its saved keys; the files stored there are not touched.
 
 ### Declaring destinations in a file (`fathom.toml`, optional)
 
@@ -291,10 +294,11 @@ Keyring, KWallet); on machines without one the app keeps passwords **in memory o
 ### The GPUI desktop (`fathom-desktop`)
 
 A second native front end, on [GPUI](https://www.gpui.rs) (the UI framework of the Zed editor)
-with [gpui-kit](https://gpui-kit.com). It draws the same presenter as the egui app, adds a menu
-bar, remembers the window's place and size, and goes round the panes with **F6** / **Shift+F6**.
-It does not have exports, jobs, scripts, storage connections, backup and restore, the AI
-assistant, inline suggestions or a settings dialog yet ([`docs/PARITY.md`](docs/PARITY.md)).
+with [gpui-kit](https://gpui-kit.com). It draws the same presenter as the egui app and has the
+same features ([`docs/PARITY.md`](docs/PARITY.md)). It adds a menu bar, a start screen while
+nothing is open, a settings dialog, remembers the window's place and size, and goes round the
+panes with **F6** / **Shift+F6**. In its explorer the arrow beside a table (or **Right**) shows
+the columns, and **Ctrl+click** or **Shift+Space** picks tables to export together.
 
 ```sh
 cargo run --release -p desktop

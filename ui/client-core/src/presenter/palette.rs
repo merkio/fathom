@@ -39,6 +39,7 @@ pub enum PaletteAction {
     BackupHistory,
     ResetLayout,
     KeyboardShortcuts,
+    Settings,
     OpenTable {
         session: SessionId,
         schema: String,
@@ -282,6 +283,14 @@ impl Presenter {
                 None,
             ),
             item(
+                PaletteAction::Settings,
+                "Workspace",
+                "Settings",
+                "Appearance, the editor and the AI assistant",
+                None,
+                None,
+            ),
+            item(
                 PaletteAction::StorageConnections,
                 "Workspace",
                 "Storage connections",
@@ -390,6 +399,7 @@ impl Presenter {
             SaveScript | OpenScript | StorageConnections => f.storage,
             BackupDatabases | RestoreBackup | BackupHistory => f.backup,
             ToggleInlineAi => f.ai,
+            Settings => f.settings,
             _ => true,
         }
     }
@@ -444,6 +454,7 @@ impl Presenter {
             PaletteAction::BackupHistory => self.open_backup_history(),
             PaletteAction::ResetLayout => self.reset_layout(),
             PaletteAction::KeyboardShortcuts => self.shortcuts_dialog = true,
+            PaletteAction::Settings => self.settings_open = true,
             PaletteAction::NewQuery => {
                 self.new_query();
             }

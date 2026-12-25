@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 
+use application::llm::StatementKind;
 use client_core::TabId;
 use client_core::presenter::{EditorEffect, EditorKey, Presenter, kind_tag};
 use gpui_kit::base::input::{TextDecoration, TextDecorationCollection};
@@ -18,17 +19,20 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     Action, Anchor, App, Context, Entity, Focusable as _, HighlightStyle, IntoElement,
     MouseMoveEvent, Pixels, Point, Render, Role, ScrollStrategy, StatefulInteractiveElement,
-    StyledText, Subscription, TestSupportExt as _, UnderlineStyle, UniformListScrollHandle, Window,
-    anchored, deferred, div, point, px, uniform_list,
+    StyledText, Subscription, Task, TestSupportExt as _, TextRun, UnderlineStyle,
+    UniformListScrollHandle, Window, anchored, deferred, div, point, px, uniform_list,
 };
 use sql_tools::{Diagnostic, SignatureHelp, Suggestion};
 
 use crate::highlight::{Colouring, SqlHighlighter};
 use crate::model::{Changed, Model};
-use crate::theme::{Palette, palette};
+use crate::theme::{self, Palette, palette};
 use crate::widgets::muted;
 
-const POPUP_WIDTH: f32 = 480.;
+const POPUP_MIN_WIDTH: f32 = 240.;
+const POPUP_MAX_WIDTH: f32 = 520.;
+/// Rows measured for the popup's width: more are seldom near the top.
+const POPUP_SCANNED: usize = 60;
 const ROW_HEIGHT: f32 = 24.;
 const POPUP_ROWS: usize = 9;
 
@@ -45,12 +49,23 @@ struct Slot {
     _subscriptions: [Subscription; 2],
 }
 
+/// An inline suggestion where it will be drawn.
+struct GhostText {
+    text: String,
+    /// The statement it would complete is not a plain read.
+    warn: bool,
+    /// Where the text of the cursor's line starts, for the lines after the first.
+    left: Pixels,
+}
+
 pub(crate) struct EditorPane {
     model: Entity<Model>,
     slots: HashMap<TabId, Slot>,
     popup_scroll: UniformListScrollHandle,
     /// The underlined name the pointer is over.
     hovered: Option<usize>,
+    /// Wakes the pane when an inline suggestion is due to be asked for.
+    due: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -77,6 +92,7 @@ impl EditorPane {
             slots: HashMap::new(),
             popup_scroll: UniformListScrollHandle::new(),
             hovered: None,
+            due: None,
             _subscriptions: subscriptions,
         };
         this.sync(window, cx);
@@ -148,8 +164,11 @@ impl EditorPane {
                 &state,
                 window,
                 move |this, state, event: &InputEvent, _, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        this.typed(tab, state, cx);
+                    match event {
+                        InputEvent::Change => this.typed(tab, state, cx),
+                        // Losing the keyboard stops a suggestion that was on its way.
+                        InputEvent::Focus | InputEvent::Blur => cx.notify(),
+                        InputEvent::PressEnter { .. } => {}
                     }
                 },
             ),
@@ -443,6 +462,53 @@ impl EditorPane {
         }
     }
 
+    /// Drives the presenter's debounce of inline suggestions. It decides whether anything is
+    /// sent; nothing is while they are off, or while the completion popup is open.
+    fn suggest(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(slot) = self.slots.get(&tab) else {
+            return;
+        };
+        let state = slot.state.clone();
+        let focused = state.focus_handle(cx).is_focused(window);
+        let (cursor, composing) = {
+            let s = state.read(cx);
+            (s.cursor(), s.is_composing())
+        };
+        let now = cx.background_executor().now();
+        let wake = self.model.update(cx, |m, _| {
+            m.quietly(|p| {
+                let busy = composing || !p.popup(tab, cursor).is_empty();
+                p.inline_tick(now, tab, cursor, focused, busy)
+            })
+        });
+        self.due = wake.map(|wait| {
+            let timer = cx.background_executor().timer(wait);
+            cx.spawn(async move |this, cx| {
+                timer.await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+        });
+    }
+
+    /// The suggestion made for exactly where the cursor is, and where to draw it.
+    fn ghost(&self, tab: TabId, window: &Window, cx: &App) -> Option<GhostText> {
+        let state = &self.slots.get(&tab)?.state;
+        if !state.focus_handle(cx).is_focused(window) {
+            return None;
+        }
+        let s = state.read(cx);
+        let cursor = s.cursor();
+        let ghost = self.model.read(cx).presenter().inline_ghost(tab, cursor)?;
+        let text = s.value();
+        let line = text.get(..cursor)?.rfind('\n').map_or(0, |at| at + 1);
+        let left = s.range_to_bounds(&(line..line))?.left();
+        Some(GhostText {
+            text: ghost.text.clone(),
+            warn: !matches!(ghost.safety, None | Some(StatementKind::Read)),
+            left,
+        })
+    }
+
     fn over(&mut self, tab: TabId, window: &Window, cx: &mut Context<Self>) -> Option<Over> {
         let state = self.slots.get(&tab)?.state.clone();
         let focused = state.focus_handle(cx).is_focused(window);
@@ -477,7 +543,12 @@ impl EditorPane {
         })
     }
 
-    fn popup(&self, over: &Over, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+    fn popup(
+        &self,
+        over: &Over,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
         if over.popup.is_empty() && over.hint.is_none() {
             return None;
         }
@@ -503,6 +574,7 @@ impl EditorPane {
         })
         .track_scroll(&self.popup_scroll)
         .h(px(count.min(POPUP_ROWS) as f32 * ROW_HEIGHT));
+        let width = popup_width(&items, window);
         let below = point(over.caret.x, over.caret.y + over.line_height + px(2.));
         Some(deferred(
             anchored().position(below).snap_to_window().child(
@@ -512,7 +584,7 @@ impl EditorPane {
                     .aria_label("Completions")
                     .test_support()
                     .occlude()
-                    .w(px(POPUP_WIDTH))
+                    .w(width)
                     .bg(p.bg)
                     .border_1()
                     .border_color(p.border_strong)
@@ -546,6 +618,63 @@ impl EditorPane {
                     }),
             ),
         ))
+    }
+
+    /// The suggestion, muted, after the cursor. It is not part of the text until accepted.
+    fn ghost_text(
+        &self,
+        ghost: &GhostText,
+        over: &Over,
+        cx: &App,
+    ) -> Option<impl IntoElement + use<>> {
+        if !over.popup.is_empty() {
+            return None;
+        }
+        let p = palette(cx);
+        let color = if ghost.warn { p.warning } else { p.text_faint };
+        let mut lines = ghost.text.split('\n');
+        let first = lines.next().unwrap_or_default().to_owned();
+        let rest: Vec<String> = lines.map(str::to_owned).collect();
+        let line = move || {
+            div()
+                .h(over.line_height)
+                .flex()
+                .items_center()
+                .whitespace_nowrap()
+        };
+        let text = || {
+            div()
+                .font_family(mono(cx))
+                .text_size(px(theme::BODY))
+                .text_color(color)
+        };
+        let below = (!rest.is_empty()).then(|| {
+            deferred(
+                anchored()
+                    .position(point(ghost.left, over.caret.y + over.line_height))
+                    .child(
+                        text()
+                            .bg(p.bg)
+                            .pr_2()
+                            .children(rest.into_iter().map(|l| line().child(l))),
+                    ),
+            )
+        });
+        let label = format!("Suggestion, Tab to accept: {}", ghost.text);
+        Some(
+            div()
+                .child(deferred(
+                    anchored().position(over.caret).child(
+                        text()
+                            .id("ghost-text")
+                            .role(Role::Status)
+                            .aria_label(label)
+                            .child(line().pl(px(1.)).child(first))
+                            .test_support(),
+                    ),
+                ))
+                .children(below),
+        )
     }
 
     fn signature(&self, over: &Over, cx: &App) -> Option<impl IntoElement + use<>> {
@@ -592,6 +721,37 @@ impl EditorPane {
                 ),
         ))
     }
+}
+
+/// As wide as the longest row needs, within limits, so that the details end at its right
+/// edge and near their names.
+fn popup_width(items: &[Suggestion], window: &mut Window) -> Pixels {
+    let font = window.text_style().font();
+    let measure = |window: &mut Window, text: &str, size: f32| {
+        let run = TextRun {
+            len: text.len(),
+            font: font.clone(),
+            color: gpui_kit::black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        window
+            .text_system()
+            .shape_line(text.to_owned().into(), px(size), &[run], None)
+            .width
+    };
+    let mut rows = px(0.);
+    for s in items.iter().take(POPUP_SCANNED) {
+        let name = measure(window, s.display(), theme::BODY).min(px(320.));
+        let detail = match &s.detail {
+            Some(d) => measure(window, d, theme::TINY) + px(16.),
+            None => px(0.),
+        };
+        rows = rows.max(name + detail);
+    }
+    // The kind in front, the gaps and the padding around.
+    (rows + px(34. + 8. + 16. + 12.)).clamp(px(POPUP_MIN_WIDTH), px(POPUP_MAX_WIDTH))
 }
 
 fn mono(cx: &App) -> gpui_kit::SharedString {
@@ -685,7 +845,7 @@ fn suggestion_row(
                 .flex_shrink_0()
                 .max_w(px(320.))
                 .truncate()
-                .text_size(px(13.))
+                .text_size(px(theme::BODY))
                 .child(StyledText::new(shown).with_highlights(matched)),
         )
         .child(
@@ -726,8 +886,14 @@ impl Render for EditorPane {
                 .child(muted("Open a connection to start writing queries", cx))
                 .into_any_element();
         };
+        self.suggest(tab, window, cx);
         let over = self.over(tab, window, cx);
-        let popup = over.as_ref().and_then(|o| self.popup(o, cx));
+        let ghost = self.ghost(tab, window, cx);
+        let ghost = over
+            .as_ref()
+            .zip(ghost)
+            .and_then(|(o, g)| self.ghost_text(&g, o, cx));
+        let popup = over.as_ref().and_then(|o| self.popup(o, window, cx));
         let signature = over.as_ref().and_then(|o| self.signature(o, cx));
         let explanation = self.explanation(tab, cx);
         let problems = self.problems(tab);
@@ -757,6 +923,7 @@ impl Render for EditorPane {
                     .aria_label("SQL editor")
                     .accessibility_id("sql-editor-text"),
             )
+            .children(ghost)
             .children(popup)
             .children(signature)
             .children(explanation)

@@ -5,8 +5,11 @@ use application::llm::StatementKind;
 use application::usecases::AssistReply;
 use eframe::egui::{self, Color32, RichText};
 
-use client_core::ai::{AiMode, AiRunState, ModelsState};
-use client_core::presenter::Presenter;
+use client_core::ai::{
+    AiMode, AiRunState, ModelsState, ROWS_WILL_BE_SENT, SHARE_ROWS, WHAT_IS_SENT, statement_label,
+};
+use client_core::inline::inline_warning;
+use client_core::presenter::{Dialog, Presenter};
 
 pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
     egui::ScrollArea::vertical()
@@ -145,23 +148,7 @@ fn modes(ui: &mut egui::Ui, p: &mut Presenter) {
 
 fn ask_form(ui: &mut egui::Ui, p: &mut Presenter) {
     let mode = p.ai.mode;
-    match mode {
-        AiMode::Generate => {
-            ui.weak("Describe the query you want. SQL already in the editor is sent as context.");
-        }
-        AiMode::Explain => {
-            ui.weak("Explains the SQL in the editor.");
-        }
-        AiMode::Optimize => {
-            ui.weak("Suggests a faster or clearer version of the SQL in the editor.");
-        }
-        AiMode::Fix => {
-            ui.weak("Fixes the last query of this tab if it failed.");
-        }
-        AiMode::Chat => {
-            ui.weak("Ask anything about this database.");
-        }
-    }
+    ui.weak(mode.about());
     if mode.takes_input() {
         ui.add(
             egui::TextEdit::multiline(&mut p.ai.input)
@@ -175,13 +162,10 @@ fn ask_form(ui: &mut egui::Ui, p: &mut Presenter) {
         );
     }
 
-    ui.checkbox(&mut p.ai.include_rows, "Also share up to 5 result rows with this request")
+    ui.checkbox(&mut p.ai.include_rows, SHARE_ROWS)
         .on_hover_text("Off by default. Rows are real data and are sent to the provider. Applies to this request only.");
     if p.ai.include_rows {
-        ui.colored_label(
-            ui.visuals().warn_fg_color,
-            "Rows from the current result will be sent to the provider.",
-        );
+        ui.colored_label(ui.visuals().warn_fg_color, ROWS_WILL_BE_SENT);
     }
 
     let streaming = p.ai.is_streaming();
@@ -196,7 +180,7 @@ fn ask_form(ui: &mut egui::Ui, p: &mut Presenter) {
             ui.spinner();
         }
     });
-    ui.weak("Sent: the dialect, your schema (names and types only) and your text.");
+    ui.weak(WHAT_IS_SENT);
     if ask {
         p.ai_ask(mode);
     }
@@ -209,13 +193,13 @@ fn ask_form(ui: &mut egui::Ui, p: &mut Presenter) {
 }
 
 fn badge(ui: &mut egui::Ui, kind: StatementKind) {
-    let (text, color) = match kind {
-        StatementKind::Read => ("READ", Color32::from_rgb(46, 160, 67)),
-        StatementKind::Write => ("WRITE", Color32::from_rgb(210, 140, 30)),
-        StatementKind::Ddl => ("DDL", Color32::from_rgb(210, 60, 60)),
-        StatementKind::Admin => ("ADMIN", Color32::from_rgb(210, 60, 60)),
-        StatementKind::Unknown => ("UNPARSEABLE", Color32::from_rgb(140, 140, 140)),
+    let color = match kind {
+        StatementKind::Read => Color32::from_rgb(46, 160, 67),
+        StatementKind::Write => Color32::from_rgb(210, 140, 30),
+        StatementKind::Ddl | StatementKind::Admin => Color32::from_rgb(210, 60, 60),
+        StatementKind::Unknown => Color32::from_rgb(140, 140, 140),
     };
+    let text = statement_label(kind);
     ui.label(
         RichText::new(text)
             .strong()
@@ -335,7 +319,8 @@ fn preview_window(ctx: &egui::Context, p: &mut Presenter) {
     let Some(preview) = p.ai.preview.clone() else {
         return;
     };
-    let mut open = true;
+    let mut open = !(p.top_dialog() == Some(Dialog::AiPreview)
+        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)));
     egui::Window::new("What will be sent")
         .open(&mut open)
         .default_width(520.0)
@@ -377,81 +362,101 @@ fn preview_window(ctx: &egui::Context, p: &mut Presenter) {
 /// Inline (ghost text) suggestions. Off by default; turning them on sends typing context to the
 /// chosen provider, so the warning is shown right where the switch is.
 fn inline_settings(ui: &mut egui::Ui, p: &mut Presenter) {
-    egui::CollapsingHeader::new("Inline suggestions").default_open(false).show(ui, |ui| {
-        let mut enabled = p.inline.settings.enabled;
-        if ui.checkbox(&mut enabled, "Suggest completions as I type (off by default)").changed() {
-            p.inline_set_enabled(enabled);
-        }
-        let provider_name = p
-            .inline
-            .settings
-            .provider
-            .as_ref()
-            .map_or("the selected provider".to_owned(), |id| id.as_str().to_owned());
-        ui.colored_label(
-            ui.visuals().warn_fg_color,
-            format!(
-                "While this is on, after each pause in typing the text around your cursor and \
-                 your schema (names and types, never row data) are sent to {provider_name}. \
-                 With a local Ollama model they stay on this machine. A small, fast model works best."
-            ),
-        );
-        ui.weak("Tab accepts a suggestion. Each connection can override this in its settings.");
+    egui::CollapsingHeader::new("Inline suggestions")
+        .default_open(false)
+        .show(ui, |ui| {
+            let mut enabled = p.inline.settings.enabled;
+            if ui
+                .checkbox(
+                    &mut enabled,
+                    "Suggest completions as I type (off by default)",
+                )
+                .changed()
+            {
+                p.inline_set_enabled(enabled);
+            }
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                inline_warning(p.inline.settings.provider.as_ref().map(|id| id.as_str())),
+            );
+            ui.weak("Tab accepts a suggestion. Each connection can override this in its settings.");
 
-        let providers: Vec<_> = p.ai.providers.iter().map(|s| s.id.clone()).collect();
-        let mut chosen_provider = None;
-        let mut chosen_model = None;
-        ui.horizontal_wrapped(|ui| {
-            let current = p.inline.settings.provider.as_ref().map_or("provider", |id| id.as_str());
-            egui::ComboBox::from_id_salt("inline_provider").selected_text(current).show_ui(ui, |ui| {
-                for id in &providers {
-                    let selected = p.inline.settings.provider.as_ref() == Some(id);
-                    if ui.selectable_label(selected, id.as_str()).clicked() {
-                        chosen_provider = Some(id.clone());
-                    }
-                }
-            });
-            let model = p.inline.settings.model.as_ref().map_or("model", |m| m.as_str());
-            egui::ComboBox::from_id_salt("inline_model").selected_text(model).show_ui(ui, |ui| {
-                let models = p
+            let providers: Vec<_> = p.ai.providers.iter().map(|s| s.id.clone()).collect();
+            let mut chosen_provider = None;
+            let mut chosen_model = None;
+            ui.horizontal_wrapped(|ui| {
+                let current = p
                     .inline
                     .settings
                     .provider
                     .as_ref()
-                    .and_then(|id| p.ai.provider(id))
-                    .map(|s| &s.models);
-                match models {
-                    Some(ModelsState::Ready(models)) => {
-                        for m in models {
-                            let selected = p.inline.settings.model.as_ref() == Some(&m.id);
-                            if ui.selectable_label(selected, &m.display_name).clicked() {
-                                chosen_model = Some(m.id.clone());
+                    .map_or("provider", |id| id.as_str());
+                egui::ComboBox::from_id_salt("inline_provider")
+                    .selected_text(current)
+                    .show_ui(ui, |ui| {
+                        for id in &providers {
+                            let selected = p.inline.settings.provider.as_ref() == Some(id);
+                            if ui.selectable_label(selected, id.as_str()).clicked() {
+                                chosen_provider = Some(id.clone());
                             }
                         }
-                    }
-                    Some(ModelsState::Failed(e)) => {
-                        ui.colored_label(ui.visuals().error_fg_color, e);
-                    }
-                    Some(ModelsState::Loading) => {
-                        ui.spinner();
-                    }
-                    _ => {
-                        ui.weak("Pick a provider first");
-                    }
-                }
+                    });
+                let model = p
+                    .inline
+                    .settings
+                    .model
+                    .as_ref()
+                    .map_or("model", |m| m.as_str());
+                egui::ComboBox::from_id_salt("inline_model")
+                    .selected_text(model)
+                    .show_ui(ui, |ui| {
+                        let models = p
+                            .inline
+                            .settings
+                            .provider
+                            .as_ref()
+                            .and_then(|id| p.ai.provider(id))
+                            .map(|s| &s.models);
+                        match models {
+                            Some(ModelsState::Ready(models)) => {
+                                for m in models {
+                                    let selected = p.inline.settings.model.as_ref() == Some(&m.id);
+                                    if ui.selectable_label(selected, &m.display_name).clicked() {
+                                        chosen_model = Some(m.id.clone());
+                                    }
+                                }
+                            }
+                            Some(ModelsState::Failed(e)) => {
+                                ui.colored_label(ui.visuals().error_fg_color, e);
+                            }
+                            Some(ModelsState::Loading) => {
+                                ui.spinner();
+                            }
+                            _ => {
+                                ui.weak("Pick a provider first");
+                            }
+                        }
+                    });
             });
+            if let Some(id) = chosen_provider {
+                p.inline_select_provider(id);
+            }
+            if let Some(id) = chosen_model {
+                p.inline_select_model(id);
+            }
+            if p.inline.settings.enabled
+                && (p.inline.settings.provider.is_none() || p.inline.settings.model.is_none())
+            {
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    "Choose a provider and model for it to work.",
+                );
+            }
+            if let Some(error) = &p.inline.error {
+                ui.colored_label(
+                    ui.visuals().error_fg_color,
+                    format!("Last inline request failed: {error}"),
+                );
+            }
         });
-        if let Some(id) = chosen_provider {
-            p.inline_select_provider(id);
-        }
-        if let Some(id) = chosen_model {
-            p.inline_select_model(id);
-        }
-        if p.inline.settings.enabled && (p.inline.settings.provider.is_none() || p.inline.settings.model.is_none()) {
-            ui.colored_label(ui.visuals().warn_fg_color, "Choose a provider and model for it to work.");
-        }
-        if let Some(error) = &p.inline.error {
-            ui.colored_label(ui.visuals().error_fg_color, format!("Last inline request failed: {error}"));
-        }
-    });
 }

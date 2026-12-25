@@ -25,6 +25,7 @@ import BackupHistoryDialog from "./BackupHistoryDialog.vue";
 import CommandPalette from "./CommandPalette.vue";
 import ConnectionDialog from "./ConnectionDialog.vue";
 import DeleteConnectionDialog from "./DeleteConnectionDialog.vue";
+import DeleteStorageDialog from "./DeleteStorageDialog.vue";
 import Explorer from "./Explorer.vue";
 import ExportDialog from "./ExportDialog.vue";
 import InstancesDialog from "./InstancesDialog.vue";
@@ -183,6 +184,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
     <ShortcutsDialog v-if="ui.dialog === 'shortcuts'" />
     <!-- Over the dialogs that send the user here. -->
     <StorageDialog v-if="storage.dialog" />
+    <DeleteStorageDialog v-if="storage.deleting !== null" />
     <CommandPalette v-if="palette.state" />
   </div>
 </template>

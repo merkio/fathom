@@ -80,17 +80,20 @@ fn a_declared_connection_offers_no_editing_and_a_saved_one_asks_before_deleting(
     let saved = profile();
     let (declared_id, saved_id) = (declared.id, saved.id);
     p.handle(Event::Connections(Ok(vec![declared, saved])));
-    let labels = |p: &Presenter, id| -> Vec<&'static str> {
+    let labels = |p: &Presenter, id| -> Vec<String> {
         p.explorer_menu(&ExplorerKey::Instance(id))
             .iter()
-            .map(|e| e.label)
+            .map(|e| e.label.to_string())
             .collect()
     };
     assert_eq!(
         labels(&p, declared_id),
-        ["Connect", "Declared in fathom.toml"]
+        ["Connect", "Restore a backup...", "Declared in fathom.toml"]
     );
-    assert_eq!(labels(&p, saved_id), ["Connect", "Edit...", "Delete"]);
+    assert_eq!(
+        labels(&p, saved_id),
+        ["Connect", "Restore a backup...", "Edit...", "Delete"]
+    );
     p.run_explorer(ExplorerCommand::Delete(saved_id));
     assert!(p.take_commands().is_empty());
     assert_eq!(p.top_dialog(), Some(Dialog::DeleteConnection));
@@ -126,6 +129,19 @@ fn a_shortcut_does_not_run_the_statement_behind_a_dialog() {
 }
 
 #[test]
+fn the_list_of_jobs_does_not_hold_back_the_run_shortcut() {
+    let (mut p, _, _, tab) = connected();
+    p.tab_mut(tab).expect("tab").text = "select 1".into();
+    p.jobs_open = true;
+    assert_eq!(p.top_dialog(), Some(Dialog::Jobs));
+    p.perform(Action::RunQuery);
+    assert!(matches!(
+        p.take_commands().as_slice(),
+        [Command::Execute { .. }]
+    ));
+}
+
+#[test]
 fn parts_a_front_end_does_not_draw_are_not_offered() {
     let mut p = presenter();
     p.features = Features {
@@ -133,6 +149,7 @@ fn parts_a_front_end_does_not_draw_are_not_offered() {
         storage: false,
         backup: false,
         ai: false,
+        settings: false,
     };
     p.open_palette();
     p.set_palette_query("a".into());

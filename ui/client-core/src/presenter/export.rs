@@ -169,7 +169,6 @@ pub struct StorageForm {
     pub test: Option<TestState>,
     pub error: Option<String>,
     pub busy: bool,
-    pub confirm_delete: bool,
 }
 
 impl StorageForm {
@@ -239,16 +238,35 @@ impl Presenter {
         }
     }
 
-    pub fn delete_storage(&mut self, name: &str) {
-        if self
-            .destinations
+    /// Whether a storage connection may be deleted: one made in the app.
+    fn deletable_storage(&self, name: &str) -> bool {
+        self.destinations
             .iter()
             .any(|d| d.name == name && d.editable)
+    }
+
+    /// "Delete" on a storage connection: asks first; nothing is deleted yet.
+    pub fn request_delete_storage(&mut self, name: &str) {
+        if self.deletable_storage(name) {
+            self.deleting_storage = Some(name.to_owned());
+        }
+    }
+
+    pub fn cancel_delete_storage(&mut self) {
+        self.deleting_storage = None;
+    }
+
+    /// The user confirmed the question.
+    pub fn confirm_delete_storage(&mut self) {
+        if let Some(name) = self.deleting_storage.take()
+            && self.deletable_storage(&name)
         {
-            self.outbox.push(Command::DeleteStorage(name.to_owned()));
+            self.outbox.push(Command::DeleteStorage(name.clone()));
             self.storage_form = None;
-            self.destination_tests.remove(name);
-            self.storage_dialog = Some(None);
+            self.destination_tests.remove(&name);
+            if self.storage_dialog.is_some() {
+                self.storage_dialog = Some(None);
+            }
         }
     }
 
@@ -843,6 +861,13 @@ impl Presenter {
         self.destinations = items;
         self.destination_problems = problems;
         self.storage_kinds = kinds;
+        if self
+            .deleting_storage
+            .as_ref()
+            .is_some_and(|d| !self.destinations.iter().any(|i| &i.name == d))
+        {
+            self.deleting_storage = None;
+        }
         if self.storage_dialog == Some(None) {
             self.storage_dialog = Some(self.destinations.first().map(|d| d.name.clone()));
         }
@@ -864,6 +889,8 @@ impl Presenter {
 
     pub fn close_storage_dialog(&mut self) {
         self.storage_dialog = None;
+        self.storage_form = None;
+        self.deleting_storage = None;
     }
 
     pub fn select_storage(&mut self, name: &str) {

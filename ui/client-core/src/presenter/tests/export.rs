@@ -446,10 +446,33 @@ fn storage_form_adds_edits_and_deletes_connections() {
     assert!(p.storage_form.is_none());
     p.edit_storage_form("Analytics archive");
     assert!(p.storage_form.as_ref().is_some_and(|f| f.stored_secrets));
-    p.delete_storage("Local exports");
+    p.request_delete_storage("Local exports");
+    assert_eq!(
+        p.deleting_storage, None,
+        "a file's connection is not offered"
+    );
     assert!(p.take_commands().is_empty());
-    p.delete_storage("Analytics archive");
-    assert!(matches!(p.take_commands()[0], Command::DeleteStorage(_)));
+
+    // Asked first: nothing is sent until the question is answered with yes.
+    p.request_delete_storage("Analytics archive");
+    assert!(
+        p.delete_storage_question()
+            .is_some_and(|q| q.contains("Analytics archive"))
+    );
+    assert_eq!(p.top_dialog(), Some(Dialog::DeleteStorage));
+    assert!(p.take_commands().is_empty());
+    p.close_dialog(Dialog::DeleteStorage);
+    assert_eq!(p.deleting_storage, None);
+    assert!(p.take_commands().is_empty());
+    p.confirm_delete_storage();
+    assert!(p.take_commands().is_empty(), "nothing was asked about");
+
+    p.request_delete_storage("Analytics archive");
+    p.confirm_delete_storage();
+    assert!(matches!(
+        p.take_commands().as_slice(),
+        [Command::DeleteStorage(name)] if name == "Analytics archive"
+    ));
     assert!(p.storage_form.is_none());
 }
 

@@ -1,17 +1,24 @@
 //! The dialogs the presenter holds open. Each is a view of its own, made when the presenter
 //! opens it and dropped when it closes it; Escape and the backdrop only ask the presenter.
 
+mod backup;
 mod connection;
+mod export;
 mod instances;
+pub(crate) mod jobs;
 mod palette;
 mod review;
+mod scripts;
+mod settings;
 mod simple;
+mod storage;
 
 use client_core::presenter::Dialog;
 use gpui_kit::component::button::Button;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyView, App, Context, Div, Entity, IntoElement, Pixels, SharedString, Window, div, px,
+    AnyView, App, Context, Div, Entity, IntoElement, Pixels, SharedString, Stateful, Window, div,
+    px,
 };
 
 use crate::model::Model;
@@ -44,7 +51,30 @@ pub(crate) fn build(
         Dialog::CellViewer => simple::viewer(m, window, cx),
         Dialog::SaveQuery => simple::save_query(m, window, cx),
         Dialog::Shortcuts => simple::shortcuts(m, cx),
+        Dialog::Settings => settings::build(m, window, cx),
+        Dialog::AiPreview => simple::preview(m, cx),
+        Dialog::Export => export::build(m, window, cx),
+        Dialog::Scripts => scripts::build(m, window, cx),
+        Dialog::Backup => backup::backup(m, window, cx),
+        Dialog::Restore => backup::restore(m, window, cx),
+        Dialog::BackupHistory => backup::history(m, cx),
+        Dialog::Jobs => jobs::build(m, cx),
+        Dialog::Storage => storage::build(m, cx),
+        Dialog::DeleteStorage => simple::delete_storage(m, cx),
     }
+}
+
+/// The part of a long dialog that scrolls, so that its buttons stay on screen.
+fn scrolling(id: &'static str, window: &Window) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_col()
+        .flex_shrink_0()
+        .gap_2()
+        // What the title, the margins and the buttons leave of the window.
+        .max_h((window.viewport_size().height - px(230.)).max(px(160.)))
+        .overflow_y_scroll()
 }
 
 /// The row of buttons at the bottom.
