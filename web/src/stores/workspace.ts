@@ -391,6 +391,11 @@ export const useWorkspace = defineStore("workspace", () => {
   function switchDatabase(id: number, database: string, confirmed = false): void {
     const t = tab(id);
     if (!t || modelOf(t.connection) === "Single") return;
+    if (!isOpen(t.connection)) {
+      // After the server was away, until the connection is open again.
+      server().info("Not connected; the tab stays in its database.");
+      return;
+    }
     if (t.state.kind === "running" || t.grid.applying) {
       server().error("Wait for the query to finish before switching databases.");
       return;

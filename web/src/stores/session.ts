@@ -44,6 +44,13 @@ export const useSession = defineStore("session", () => {
     if (token) connect(token);
     else phase.value = "token";
 
+    // The printed address pasted into an open page changes only the fragment.
+    window.addEventListener("hashchange", () => {
+      if (!window.location.hash.includes("token=")) return;
+      const given = takeToken();
+      if (given) connect(given);
+    });
+
     const workspace = useWorkspace();
     // Changed tabs are written at most every two seconds, and when the page goes away.
     setInterval(() => workspace.saveChangedTabs(Date.now()), 250);

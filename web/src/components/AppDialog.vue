@@ -32,6 +32,7 @@ function visible(value: boolean): void {
     :closable="closable"
     :close-on-escape="closable"
     :style="{ width }"
+    :pt="{ mask: { class: 'app-mask' } }"
     :aria-labelledby="titleId"
     @update:visible="visible"
   >

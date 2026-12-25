@@ -120,6 +120,18 @@ th {
   color: var(--text-muted);
 }
 
+th:first-child {
+  width: 90px;
+}
+
+th:nth-child(2) {
+  width: 120px;
+}
+
+th:last-child {
+  width: 36px;
+}
+
 th,
 td {
   padding: 5px 8px;

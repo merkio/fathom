@@ -200,7 +200,7 @@ kbd {
 
 /* ---- PrimeVue (unstyled): the parts Fathom uses ------------------------------------------- */
 
-[data-pc-name="dialog"][data-pc-section="mask"] {
+.app-mask {
   background: rgb(10 12 16 / 45%);
 }
 

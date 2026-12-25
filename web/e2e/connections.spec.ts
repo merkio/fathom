@@ -21,6 +21,14 @@ test.describe("the token", () => {
     expect((await page.context().cookies()).length).toBe(0);
   });
 
+  test("given in the address of an open token page is taken too", async ({ page, server }) => {
+    await page.goto(server.origin);
+    await expect(page.getByLabel("Access token")).toBeVisible();
+    await page.goto(server.url);
+    await expect(page.getByRole("navigation", { name: "Explorer" })).toBeVisible();
+    expect(page.url()).toBe(`${server.origin}/`);
+  });
+
   test("is taken from the address and removed from it", async ({ page, server }) => {
     await page.goto(server.url);
     await expect(page.getByRole("navigation", { name: "Explorer" })).toBeVisible();

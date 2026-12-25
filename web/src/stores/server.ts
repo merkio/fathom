@@ -35,7 +35,10 @@ export const useServer = defineStore("server", () => {
   );
 
   function send(command: Command): boolean {
-    return transport.send(command);
+    const sent = transport.send(command);
+    // Said, so that nothing the user asked for disappears silently.
+    if (!sent) status.value = { kind: "info", text: "Not connected to the server; nothing was sent." };
+    return sent;
   }
 
   function dialect(kind: DriverKind): DialectInfo {

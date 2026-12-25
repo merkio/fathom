@@ -204,7 +204,7 @@ function toggle(node: TreeNode): void {
 }
 
 function tooltip(node: TreeNode): string | undefined {
-  if (node.kind === "column") return `${node.label}  ${node.detail}`;
+  if (node.kind === "column" || node.kind === "instance") return `${node.label}  ${node.detail}`;
   if (node.kind === "table") {
     return node
       .table!.columns.map(
@@ -496,7 +496,7 @@ function icon(node: TreeNode) {
   font-size: 11px;
   overflow: hidden;
   text-overflow: ellipsis;
-  flex: 1 100 auto;
+  flex: 1 1 0;
   text-align: right;
   min-width: 0;
 }

@@ -67,7 +67,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
       <span class="spinner" aria-hidden="true" />
       {{ waiting.reason }} Reconnecting; nothing will be run again.
     </div>
-    <div class="middle" :inert="!!waiting">
+    <div class="middle">
       <div v-if="layout.prefs.explorer" class="side" :style="{ width: `${ui.sizes.explorer}px` }">
         <Explorer />
       </div>

@@ -68,6 +68,9 @@ describe("a lost connection", () => {
     expect(h.w.tabs.every((t) => t.session === null)).toBe(true);
     h.w.run(first);
     expect(h.take()).toEqual([]);
+    // Nor can a tab be moved to a database that cannot be opened.
+    h.w.switchDatabase(first, "shop");
+    expect(h.w.tab(first)).toMatchObject({ database: "app", switching: null });
   });
 
   it("reconnects and reopens what was open without running anything", () => {
