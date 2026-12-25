@@ -116,6 +116,13 @@ export class App {
     await this.page.keyboard.insertText(sql);
   }
 
+  /** Switches the tab's database and waits until it is open. */
+  async switchTo(database: string): Promise<void> {
+    await this.database.selectOption(database);
+    await expect(this.database).toHaveValue(database);
+    await expect(this.page.locator(".toolbar")).not.toContainText(/Opening|not open/);
+  }
+
   async run(sql: string): Promise<void> {
     await this.write(sql);
     await this.page.keyboard.press("ControlOrMeta+Enter");

@@ -243,8 +243,10 @@ function openMenu(r: number, c: number, anchor: HTMLElement): void {
   void nextTick(() => menu.value?.show({ currentTarget: anchor, target: scroller.value } as unknown as Event));
 }
 
+/** A menu opened on a row gives the focus back to the list the row is in. */
 function menuClosed(): void {
-  if (document.activeElement === document.body) focusGrid();
+  const focused = document.activeElement;
+  if (focused === document.body || focused?.closest('[data-pc-name="menu"]')) focusGrid();
 }
 
 function context(r: number, index: number, c: number, event: MouseEvent): void {
@@ -370,7 +372,7 @@ function short(value: Value): string {
         </div>
       </div>
     </div>
-    <Menu ref="menu" :model="items" popup aria-label="Cell actions" @hide="menuClosed" />
+    <Menu ref="menu" :model="items" popup append-to="#overlays" aria-label="Cell actions" @hide="menuClosed" />
   </div>
   <CellViewer v-if="viewing" v-bind="viewing" @close="viewing = null" />
 </template>

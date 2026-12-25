@@ -180,8 +180,10 @@ function openMenu(node: TreeNode, anchor: HTMLElement, returnTo: HTMLElement): v
   });
 }
 
+/** A menu opened on a row gives the focus back to the list the row is in. */
 function onMenuClosed(): void {
-  if (document.activeElement === document.body) tree.value?.focus();
+  const focused = document.activeElement;
+  if (focused === document.body || focused?.closest('[data-pc-name="menu"]')) tree.value?.focus();
 }
 
 const hasMenu = (node: TreeNode) =>
@@ -330,7 +332,7 @@ function icon(node: TreeNode) {
       </div>
     </div>
 
-    <Menu ref="menu" :model="items" popup :aria-label="menuLabel" @hide="onMenuClosed" />
+    <Menu ref="menu" :model="items" popup append-to="#overlays" :aria-label="menuLabel" @hide="onMenuClosed" />
     <SavedList />
   </nav>
 </template>

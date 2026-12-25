@@ -53,7 +53,7 @@ const EDITOR = [
     >
       <Icon name="layout" />Layout
     </button>
-    <Popover ref="popover" aria-label="Layout" @show="open = true" @hide="open = false">
+    <Popover ref="popover" aria-label="Layout" append-to="#overlays" @show="open = true" @hide="open = false">
       <div class="menu">
         <label v-for="[field, label] in PANELS" :key="field" class="row">
           <input type="checkbox" :checked="layout.prefs[field]" @change="layout.toggle(field)" />

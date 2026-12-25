@@ -222,5 +222,6 @@ h2 {
 
 kbd {
   margin-left: 4px;
+  opacity: 1;
 }
 </style>

@@ -319,7 +319,6 @@ const active = computed(() => {
     <p class="sr-only" aria-live="polite">
       {{ problems.map((d) => d.message).join(". ") }}
     </p>
-    <Teleport to="body">
       <div v-if="signature" class="floating signature" :style="signatureStyle" role="status">
         <span v-for="(p, i) in active" :key="i" :class="{ marked: p.on }">{{ p.text }}</span>
       </div>
@@ -346,7 +345,6 @@ const active = computed(() => {
         <p v-if="list[selected]?.doc" class="doc">{{ list[selected]!.doc }}</p>
         <p v-if="hint" class="doc" role="status">{{ hint }}</p>
       </div>
-    </Teleport>
   </div>
 </template>
 

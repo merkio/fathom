@@ -68,9 +68,12 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
       {{ waiting.reason }} Reconnecting; nothing will be run again.
     </div>
     <div class="middle" :inert="!!waiting">
-      <template v-if="layout.prefs.explorer">
-        <div class="side" :style="{ width: `${ui.sizes.explorer}px` }"><Explorer /></div>
+      <div v-if="layout.prefs.explorer" class="side" :style="{ width: `${ui.sizes.explorer}px` }">
+        <Explorer />
+      </div>
+      <main>
         <Splitter
+          v-if="layout.prefs.explorer"
           orientation="vertical"
           label="Resize the explorer"
           :value="ui.sizes.explorer"
@@ -78,31 +81,30 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
           :max="520"
           @change="ui.resize('explorer', $event)"
         />
-      </template>
-      <main>
-        <TabBar />
-        <div v-if="selected" id="query-panel" class="query" role="tabpanel" :aria-labelledby="`tab-${selected.id}`">
-          <QueryToolbar :tab="selected.id" />
-          <div class="editor"><SqlEditor :tab="selected.id" /></div>
-          <template v-if="layout.prefs.results">
-            <Splitter
-              orientation="horizontal"
-              label="Resize the results"
-              reverse
-              :value="ui.sizes.results"
-              :min="120"
-              :max="900"
-              @change="ui.resize('results', $event)"
-            />
-            <div class="results" :style="{ height: `${ui.sizes.results}px` }">
-              <ResultsPanel :tab="selected.id" />
-            </div>
-          </template>
+        <div class="content">
+          <TabBar />
+          <div v-if="selected" id="query-panel" class="query" role="tabpanel" :aria-labelledby="`tab-${selected.id}`">
+            <QueryToolbar :tab="selected.id" />
+            <div class="editor"><SqlEditor :tab="selected.id" /></div>
+            <template v-if="layout.prefs.results">
+              <Splitter
+                orientation="horizontal"
+                label="Resize the results"
+                reverse
+                :value="ui.sizes.results"
+                :min="120"
+                :max="900"
+                @change="ui.resize('results', $event)"
+              />
+              <div class="results" :style="{ height: `${ui.sizes.results}px` }">
+                <ResultsPanel :tab="selected.id" />
+              </div>
+            </template>
+          </div>
+          <p v-else class="empty muted">Open a connection to start writing queries</p>
         </div>
-        <p v-else class="empty muted">Open a connection to start writing queries</p>
-      </main>
-      <template v-if="layout.prefs.side_panel">
         <Splitter
+          v-if="layout.prefs.side_panel"
           orientation="vertical"
           label="Resize the history panel"
           reverse
@@ -111,8 +113,10 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
           :max="600"
           @change="ui.resize('side', $event)"
         />
-        <div class="side" :style="{ width: `${ui.sizes.side}px` }"><HistoryPanel /></div>
-      </template>
+      </main>
+      <div v-if="layout.prefs.side_panel" class="side" :style="{ width: `${ui.sizes.side}px` }">
+        <HistoryPanel />
+      </div>
     </div>
     <StatusBar />
     <ConnectionDialog v-if="connections.form" />
@@ -152,6 +156,12 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
 }
 
 main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+
+.content {
   flex: 1;
   min-width: 0;
   display: flex;

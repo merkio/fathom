@@ -144,7 +144,6 @@ input[type="radio"] {
 
 kbd {
   font: 11px "Inter Variable", system-ui, sans-serif;
-  opacity: 0.85;
 }
 
 .muted {
