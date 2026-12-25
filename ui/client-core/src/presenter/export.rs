@@ -546,8 +546,7 @@ impl Presenter {
         let chosen = self.export.destination.clone();
         if chosen.is_none() {
             self.status = Some(Status::Error(
-                "Choose a destination. Add one under Storage connections."
-                    .into(),
+                "Choose a destination. Add one under Storage connections.".into(),
             ));
         }
         chosen

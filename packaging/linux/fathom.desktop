@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Fathom
+GenericName=Database client
+Comment=Query, export and back up PostgreSQL, MySQL, ClickHouse and SQLite
+Exec=fathom-desktop
+Icon=fathom
+Terminal=false
+Categories=Development;Database;
+Keywords=sql;database;postgresql;mysql;mariadb;clickhouse;sqlite;
+StartupWMClass=fathom

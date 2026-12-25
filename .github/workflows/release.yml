@@ -1,14 +1,22 @@
 name: Release
 
-# Pushing a version tag (for example v0.1.0) runs the full CI, builds the desktop app for Linux,
-# macOS (Apple Silicon and Intel) and Windows, and attaches the archives plus checksums to a
-# GitHub release. The tag must match the workspace version in Cargo.toml.
+# Pushing a version tag (for example v0.1.0) runs the full CI, builds the desktop apps for Linux,
+# macOS (Apple Silicon and Intel) and Windows and the server with the web UI for Linux, and
+# attaches the archives plus checksums to a GitHub release. The tag must match the workspace
+# version in Cargo.toml.
 #
 # Without a local checkout, run this workflow by hand from the Actions tab on `main`
 # ("Run workflow", enter the tag): it then creates the tag on that commit itself.
+#
+# A pull request that changes this file or `packaging/` builds and packs everything as a dry
+# run: nothing is published, tagged or released.
 on:
   push:
     tags: ["v*"]
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - "packaging/**"
   workflow_dispatch:
     inputs:
       tag:
@@ -21,12 +29,14 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  # The pushed tag, or the one typed into "Run workflow".
-  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+  # The pushed tag, or the one typed into "Run workflow"; a dry run makes one up.
+  RELEASE_TAG: ${{ inputs.tag || (github.event_name == 'pull_request' && 'v0.0.0-dryrun') || github.ref_name }}
 
 jobs:
   ci:
     name: CI
+    # A pull request has its own CI run.
+    if: github.event_name != 'pull_request'
     uses: ./.github/workflows/ci.yml
     secrets: inherit
     # The called workflow's changes job reads pull requests; a caller must grant what it needs.
@@ -48,6 +58,7 @@ jobs:
           echo "$RELEASE_TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' || {
             echo "::error::'$RELEASE_TAG' is not a version tag like v1.2.3 or v1.2.3-rc.1"; exit 1; }
       - name: Tag must equal the workspace version
+        if: github.event_name != 'pull_request'
         run: |
           VERSION=$(cargo metadata --no-deps --format-version 1 | python3 -c \
             "import sys, json; print(next(p['version'] for p in json.load(sys.stdin)['packages'] if p['name'] == 'app'))")
@@ -58,62 +69,116 @@ jobs:
   build:
     name: Build ${{ matrix.name }}
     needs: [ci, verify-version]
+    # `ci` is skipped on a dry run, which must not skip this.
+    if: >-
+      !cancelled() && needs.verify-version.result == 'success' &&
+      (needs.ci.result == 'success' || (github.event_name == 'pull_request' && needs.ci.result == 'skipped'))
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: linux-x86_64
-            os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-            binary: fathom
-            archive: tar.gz
-          - name: macos-aarch64
-            os: macos-latest
-            target: aarch64-apple-darwin
-            binary: fathom
-            archive: tar.gz
-          - name: macos-x86_64
-            os: macos-latest
-            target: x86_64-apple-darwin
-            binary: fathom
-            archive: tar.gz
-          - name: windows-x86_64
-            os: windows-latest
-            target: x86_64-pc-windows-msvc
-            binary: fathom.exe
-            archive: zip
+          - { name: linux-x86_64, os: ubuntu-24.04, target: x86_64-unknown-linux-gnu }
+          - { name: macos-aarch64, os: macos-latest, target: aarch64-apple-darwin }
+          - { name: macos-x86_64, os: macos-latest, target: x86_64-apple-darwin }
+          - { name: windows-x86_64, os: windows-latest, target: x86_64-pc-windows-msvc }
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+      # What GPUI links against and looks for while building.
+      - if: runner.os == 'Linux'
+        run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends
+          libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
+          libfontconfig-dev libfreetype-dev
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.target }}
-      - run: cargo build --release -p app --locked --target ${{ matrix.target }}
-      - name: Package
+          key: release-${{ matrix.target }}
+      # One command at a time, so that no feature of one shell reaches the other.
+      - run: cargo build --release --locked --target ${{ matrix.target }} -p desktop
+      - run: cargo build --release --locked --target ${{ matrix.target }} -p app
+      # gpui-kit's in-process driver must never be in what is handed out (CLAUDE.md).
+      - name: No UI driver in the release binary
         shell: bash
         run: |
-          NAME="fathom-${RELEASE_TAG}-${{ matrix.name }}"
-          mkdir "$NAME"
-          cp "target/${{ matrix.target }}/release/${{ matrix.binary }}" LICENSE README.md "$NAME/"
-          if [ "${{ matrix.archive }}" = "zip" ]; then
-            7z a "$NAME.zip" "$NAME"
-            echo "ASSET=$NAME.zip" >> "$GITHUB_ENV"
-          else
-            tar czf "$NAME.tar.gz" "$NAME"
-            echo "ASSET=$NAME.tar.gz" >> "$GITHUB_ENV"
+          exe=""
+          [ "$RUNNER_OS" = Windows ] && exe=.exe
+          if grep -aq GPUI_KIT_DRIVER "target/${{ matrix.target }}/release/fathom-desktop$exe"; then
+            echo "::error::the UI driver is compiled into fathom-desktop"; exit 1
           fi
+      - name: Package the desktop apps
+        shell: bash
+        run: |
+          packaging/package.sh gpui "$RELEASE_TAG" ${{ matrix.name }} ${{ matrix.target }}
+          packaging/package.sh egui "$RELEASE_TAG" ${{ matrix.name }} ${{ matrix.target }}
       - uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.name }}
-          path: ${{ env.ASSET }}
+          name: desktop-${{ matrix.name }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          if-no-files-found: error
+
+  server:
+    name: Build the server (linux-x86_64)
+    needs: [ci, verify-version]
+    if: >-
+      !cancelled() && needs.verify-version.result == 'success' &&
+      (needs.ci.result == 'success' || (github.event_name == 'pull_request' && needs.ci.result == 'skipped'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown, x86_64-unknown-linux-gnu
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-server
+      - uses: taiki-e/install-action@v2
+        with:
+          # Exactly the version of the `wasm-bindgen` crate in apps/sql-wasm/Cargo.toml.
+          tool: wasm-bindgen@0.2.130
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.11.1"
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: cargo build --release --locked --target x86_64-unknown-linux-gnu -p server
+      - run: apps/sql-wasm/build.sh
+      - run: pnpm install --frozen-lockfile
+        working-directory: web
+      - run: pnpm build
+        working-directory: web
+      - run: packaging/package.sh server "$RELEASE_TAG" linux-x86_64 x86_64-unknown-linux-gnu
+      # The archive as someone would use it: unpacked elsewhere, started, asked for its page.
+      - name: The packed server serves the web app
+        run: |
+          mkdir "$RUNNER_TEMP/try" && tar xzf dist/*.tar.gz -C "$RUNNER_TEMP/try"
+          cd "$RUNNER_TEMP"/try/fathom-server-*
+          FATHOM_DATA_DIR="$RUNNER_TEMP/data" FATHOM_WEB_DIR=web FATHOM_SERVER_TOKEN=dry-run \
+            bin/fathom-server &
+          for _ in $(seq 50); do bin/fathom-server healthcheck && break; sleep 0.2; done
+          curl -fsS http://127.0.0.1:8787/ | grep -q '<div id="app"'
+          kill %1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: server-linux-x86_64
+          path: dist/*.tar.gz
           if-no-files-found: error
 
   publish:
     name: Publish release
-    needs: build
+    needs: [build, server]
+    if: >-
+      !cancelled() && github.event_name != 'pull_request' &&
+      needs.build.result == 'success' && needs.server.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -138,5 +203,6 @@ jobs:
             # Manual run: create the tag on the commit that was built and tested.
             WHERE="--target $GITHUB_SHA"
           fi
+          sed "s/@TAG@/$RELEASE_TAG/g" packaging/release-notes.md > notes.md
           gh release create "$RELEASE_TAG" dist/* \
-            --title "$RELEASE_TAG" --generate-notes $WHERE $PRERELEASE
+            --title "$RELEASE_TAG" --notes-file notes.md --generate-notes $WHERE $PRERELEASE
