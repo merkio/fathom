@@ -6,6 +6,7 @@ pub mod complete;
 mod dialect_info;
 pub mod highlight;
 pub mod lexer;
+pub mod safety;
 pub mod session;
 
 pub use complete::{

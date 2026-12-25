@@ -4,9 +4,12 @@ use std::ops::Range;
 
 use domain::Dialect;
 use serde::{Deserialize, Serialize};
+use sql_tools::changes::editable_source_in;
+use sql_tools::safety::SqlSafetyGuard;
 use sql_tools::{
     CompletionRequest, DialectInfo, Engine, SessionEffect, SyntaxClass, changes_databases,
-    changes_schema, changes_search_path, highlight, session_effect, use_database, uses_database,
+    changes_schema, changes_search_path, highlight, session_effect, temporary_tables, use_database,
+    uses_database,
 };
 
 use crate::utf16::Utf16Map;
@@ -54,11 +57,26 @@ pub struct SqlClassification {
     pub changes_search_path: bool,
     /// Judged from the text alone and conservatively.
     pub effect: SessionEffectKind,
+    /// Every statement is a plain read by the guard that read-only connections and query
+    /// exports use, so running the text again changes nothing.
+    pub read_only: bool,
+    /// Temporary tables the text makes (introspection does not list them).
+    pub temporary_tables: Vec<String>,
+}
+
+/// The one table a query reads, when the rows of its result can be edited.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EditableTable {
+    pub schema: String,
+    pub table: String,
+    pub primary_key: Vec<String>,
 }
 
 /// Completion for one connection.
 pub struct SqlEngine {
     engine: Engine,
+    /// The loaded schema, to decide which results can be edited.
+    schema: Option<domain::SchemaTree>,
 }
 
 fn parse<T: serde::de::DeserializeOwned>(json: &str) -> Result<T, String> {
@@ -84,6 +102,7 @@ impl SqlEngine {
         let (_, dialect): (_, Dialect) = info.into_dialect();
         Ok(Self {
             engine: Engine::new(None, dialect),
+            schema: None,
         })
     }
 
@@ -91,6 +110,7 @@ impl SqlEngine {
     pub fn load_schema(&mut self, schema: &str) -> Result<(), String> {
         let schema: Option<domain::SchemaTree> = parse(schema)?;
         self.engine.set_schema(schema.as_ref());
+        self.schema = schema;
         Ok(())
     }
 
@@ -168,6 +188,30 @@ impl SqlEngine {
         write(&spans)
     }
 
+    /// A name quoted for this database.
+    pub fn quote_identifier(&self, name: &str) -> String {
+        self.engine.dialect().quote_identifier(name)
+    }
+
+    /// The `EditableTable` the result of `sql` can be edited in, or `null`. `default_schema` is
+    /// the session's database where that decides what an unqualified name means.
+    pub fn editable_source(
+        &self,
+        sql: &str,
+        default_schema: Option<String>,
+    ) -> Result<String, String> {
+        let source = self
+            .schema
+            .as_ref()
+            .and_then(|tree| editable_source_in(sql, tree, default_schema.as_deref()))
+            .map(|s| EditableTable {
+                schema: s.schema,
+                table: s.table,
+                primary_key: s.primary_key,
+            });
+        write(&source)
+    }
+
     /// The text's `SqlClassification`.
     pub fn classify(&self, sql: &str) -> Result<String, String> {
         let dialect = self.engine.dialect();
@@ -182,6 +226,8 @@ impl SqlEngine {
                 SessionEffect::Writes => SessionEffectKind::Writes,
                 SessionEffect::Settings => SessionEffectKind::Settings,
             },
+            read_only: SqlSafetyGuard.classify(sql, dialect).is_read_only(),
+            temporary_tables: temporary_tables(sql, dialect),
         })
     }
 }

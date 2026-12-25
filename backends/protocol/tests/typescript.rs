@@ -13,6 +13,7 @@ const ROOTS: &[&str] = &[
     "Diagnostic",
     "HighlightSpan",
     "SqlClassification",
+    "EditableTable",
 ];
 
 #[test]

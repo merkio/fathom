@@ -5,13 +5,13 @@ Fathom is a desktop database client in Rust (egui) with LLM assistance. The road
 ## Architecture (non-negotiable)
 Clean Architecture in a Cargo workspace. Dependencies point inward: `ui-egui` → `client-core` → `application` → `ports` → `domain`. A front end reaches use cases only through `client-core`'s `Gateway`; `backend-local` implements it in-process; `protocol` + `server-http` serve it to remote front ends over WebSocket and `backend-remote` is the matching client (native and wasm) (token required, `Origin` checked, localhost by default). Integrations (`db-*`, `llm-*`, `export-*`, `storage-*`, `secrets-*`, `tool-*`) implement the traits in `ports` and depend on `domain` + `ports` only, never on `application`. `sql-tools` is a pure toolkit beside `domain`. Only `apps/*` wires concrete types: `apps/wiring` registers every integration (each is a Cargo feature) and each shell (`apps/app` desktop, `apps/server` web/remote host, `apps/web` browser) starts its own front end or transport. `apps/sql-wasm` is `sql-tools` for JavaScript.
 
-Directory layout (checked by the architecture test): `core/` (domain, ports, sql-tools, application), `integrations/{db,llm,export,storage,secrets,tools}/<name>`, `ui/<name>` (`client-core` plus one crate per UI framework), `backends/<name>`, `apps/<name>`, `testing/`.
+Directory layout (checked by the architecture test): `core/` (domain, ports, sql-tools, application), `integrations/{db,llm,export,storage,secrets,tools}/<name>`, `ui/<name>` (`client-core` plus one crate per UI framework), `backends/<name>`, `apps/<name>`, `testing/`. The Vue web UI is `web/` (pnpm, not a Cargo crate).
 
 - `domain`: no I/O, no async runtime, no `sqlx`/`reqwest`/`egui`.
 - `ports`: traits and plain data types that integrations implement (drivers, providers, repositories, secrets, file storage, export encoders), plus the registries. No use cases.
 - `application`: use cases and prompt building; consumes `ports`. No concrete drivers, no UI.
 - `client-core`: presenter state and behaviour, command/event messages, keymap model, the `Gateway` trait. No UI framework, no async runtime. A new front end (web, iced, ...) is a new `ui-<name>` crate that draws `client-core`'s presenter.
-- The Vue web UI (from milestone N5) is the one front end that does not use `client-core`: it speaks the `protocol` messages directly, with TypeScript types generated from Rust. Behaviour worth sharing belongs in use cases or `sql-tools`, not in a front end.
+- The Vue web UI (from milestone N5) is the one front end that does not use `client-core`: it speaks the `protocol` messages directly, with TypeScript types generated from Rust. Behaviour worth sharing belongs in use cases or `sql-tools`, not in a front end. Its stores (`web/src/stores`) port the presenter's rules: a change to a rule in `client-core` is made there too, with its test.
 - Adapters never depend on each other. `ui-egui` never imports an adapter.
 - New database = new `db-<name>` crate implementing `DatabaseDriver` + one registration line in `app`. If you need to edit `domain`, `application` or a UI crate to add a database, stop and ask.
 - Backups are a port of their own (`BackupEngine`), implemented in each `db-*` crate and registered beside the driver in `apps/wiring`. Restore rules (checksum first, typed confirmation checked against the server, read-only refusal) live in the use case, never only in a front end.
@@ -19,7 +19,7 @@ Directory layout (checked by the architecture test): `core/` (domain, ports, sql
 - New LLM provider = new `llm-<name>` crate implementing `LlmProvider` + one registration line.
 
 ## Rules
-- Run `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` before declaring work done.
+- Run `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` before declaring work done. A change to `web/`, `sql-wasm` or the protocol also needs `pnpm lint`, `pnpm typecheck`, `pnpm test` and `pnpm e2e` in `web/` (README, "Tests").
 - Errors: `thiserror` in library crates, `anyhow` only in `apps/*`. No `unwrap`/`expect` outside tests.
 - Every user-facing feature exists in every front end. It is done when `docs/PARITY.md` says so for all of them; a front end that is not built yet is marked as such there.
 - What a hosted server refuses its front ends is decided in one place, `application::policy::Policy`. A new command, setting or option that could reach the server's files, programs, environment or credentials gets a rule there and a raw-message test in `apps/server/tests/hosted.rs`.

@@ -133,3 +133,22 @@ test("time per call with 5,000 tables, 100,000 columns and a 1,000-line script",
     assert.ok(times[50] < 100, `${name} took ${times[50]} ms`);
   }
 });
+
+test("what a result may be edited in, and what may be run again", () => {
+  const tree = schema(1, 2);
+  tree.catalogs[0].schemas[0].tables[0].primary_key = ["total"];
+  const e = engine(tree);
+  assert.deepEqual(JSON.parse(e.editableSource("select * from orders", undefined)), {
+    schema: "public",
+    table: "orders",
+    primary_key: ["total"],
+  });
+  assert.equal(e.editableSource("select * from orders, orders o", undefined), "null");
+  assert.equal(e.quoteIdentifier("a`b"), "`a``b`");
+
+  const read = JSON.parse(e.classify("select count_things() from orders"));
+  assert.equal(read.read_only, true);
+  assert.equal(JSON.parse(e.classify("delete from orders returning *")).read_only, false);
+  const temporary = JSON.parse(e.classify("create temporary table scratch (x int)"));
+  assert.deepEqual(temporary.temporary_tables, ["scratch"]);
+});

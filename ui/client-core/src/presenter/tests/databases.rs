@@ -710,6 +710,27 @@ fn a_dialog_opened_before_the_list_arrived_drops_an_outdated_choice() {
 }
 
 #[test]
+fn a_dialog_opened_before_the_list_arrived_ticks_everything_when_it_does() {
+    let mut s = server(PG, Some("app"));
+    s.p.open_instances(Some(s.id));
+    assert_eq!(s.p.instances.as_ref().map(|i| i.checked.len()), Some(0));
+    s.p.handle(Event::Databases {
+        session: SessionId(1),
+        result: Ok(list(Some("app"))),
+    });
+    assert_eq!(s.p.instances.as_ref().map(|i| i.checked.len()), Some(3));
+    // Once the list is there, unticking everything stays.
+    for name in ["app", "empty", "shop"] {
+        s.p.toggle_database(name);
+    }
+    s.p.handle(Event::Databases {
+        session: SessionId(1),
+        result: Ok(list(Some("app"))),
+    });
+    assert_eq!(s.p.instances.as_ref().map(|i| i.checked.len()), Some(0));
+}
+
+#[test]
 fn an_explicitly_empty_choice_still_hides_everything() {
     let mut s = ready(PG);
     s.p.toggle_all_databases();

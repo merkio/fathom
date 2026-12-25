@@ -4,7 +4,7 @@
 pub mod context;
 pub mod prompts;
 pub mod reply;
-pub mod safety;
+pub use sql_tools::safety;
 
 pub use context::{SchemaContext, SchemaContextBuilder};
 pub use prompts::{Prompt, PromptBuilder, PromptContext};
