@@ -12,6 +12,7 @@ mod menus;
 mod model;
 mod results;
 mod sidebar;
+mod start;
 mod tabs;
 mod theme;
 mod widgets;

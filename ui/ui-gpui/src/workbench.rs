@@ -29,7 +29,7 @@ use crate::sidebar::Sidebar;
 use crate::tabs::Tabs;
 use crate::theme::{self, palette};
 use crate::widgets::{icon, muted, said, section_label};
-use crate::{SaveLayout, dialogs, keys, menus};
+use crate::{SaveLayout, dialogs, keys, menus, start};
 
 const EXPLORER_WIDTH: f32 = 260.;
 const SIDE_WIDTH: f32 = 320.;
@@ -767,9 +767,12 @@ impl Workbench {
             }))
     }
 
-    fn center(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn center(&self, window: &Window, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        // With nothing open there is nothing to edit and no result: a start screen instead.
+        if self.model.read(cx).presenter().selected.is_none() {
+            return start::screen(&self.model, cx).into_any_element();
+        }
         let results = self.model.read(cx).presenter().prefs.results;
-        let open = self.model.read(cx).presenter().selected.is_some();
         let height = self
             .layout
             .results_height
@@ -795,7 +798,7 @@ impl Workbench {
                                     .min_h_0()
                                     .child(AnyView::from(self.editor.clone()).cached(full())),
                             )
-                            .when(open, |d| d.child(self.ai_bar.clone())),
+                            .child(self.ai_bar.clone()),
                     ),
             )
             .child(
@@ -805,6 +808,7 @@ impl Workbench {
                     .size_range(px(120.)..gpui_kit::Pixels::MAX)
                     .child(AnyView::from(self.results.clone()).cached(full())),
             )
+            .into_any_element()
     }
 }
 

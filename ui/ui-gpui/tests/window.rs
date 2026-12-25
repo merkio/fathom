@@ -349,3 +349,23 @@ fn every_control_has_a_name(cx: &mut TestAppContext) {
     found.extend(unnamed(&mut h));
     assert!(found.is_empty(), "{found:#?}");
 }
+
+#[gpui_kit::test]
+fn with_nothing_open_a_start_screen_offers_the_connections(cx: &mut TestAppContext) {
+    let mut h = Harness::new(cx);
+    let profile = common::postgres("Warehouse");
+    let id = profile.id;
+    h.loaded(vec![profile]);
+    assert!(h.shows_id("start-screen"));
+    assert!(!h.shows_id("results"), "no empty results area");
+    h.press_on("Connect to Warehouse");
+    assert!(matches!(
+        h.asked().as_slice(),
+        [Command::Connect(c)] if *c == id
+    ));
+    h.click("start-add");
+    assert_eq!(h.dialog(), Some(Dialog::ConnectionForm));
+    h.key("escape");
+    h.click("start-settings");
+    assert_eq!(h.dialog(), Some(Dialog::Settings));
+}
