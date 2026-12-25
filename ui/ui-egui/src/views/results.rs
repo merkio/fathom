@@ -172,6 +172,9 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
                     .striped(false)
                     .resizable(true)
                     .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+                    // Only the room that is left: the default minimum would draw the rows over
+                    // the footer in a low panel.
+                    .min_scrolled_height(0.0)
                     .max_scroll_height(f32::INFINITY)
                     .column(Column::exact(36.0))
                     .columns(Column::initial(150.0).at_least(40.0).clip(true), last)

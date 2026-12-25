@@ -305,7 +305,10 @@ fn a_database_made_by_a_restore_joins_the_explorer_choice() {
             .collect::<Vec<_>>()
     };
     let (mut p, id) = ready();
-    assert!(restored(&mut p, id, "copy").is_empty(), "nothing was chosen");
+    assert!(
+        restored(&mut p, id, "copy").is_empty(),
+        "nothing was chosen"
+    );
 
     p.visibility.insert(id, vec!["shop".into()]);
     assert_eq!(restored(&mut p, id, "copy"), [["shop", "copy"]]);
@@ -315,7 +318,10 @@ fn a_database_made_by_a_restore_joins_the_explorer_choice() {
     assert!(!p.is_database_visible(id, "app"));
 
     p.visibility.insert(id, Vec::new());
-    assert!(restored(&mut p, id, "other").is_empty(), "hide everything stays");
+    assert!(
+        restored(&mut p, id, "other").is_empty(),
+        "hide everything stays"
+    );
 }
 
 #[test]

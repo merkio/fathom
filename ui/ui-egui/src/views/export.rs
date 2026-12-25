@@ -153,7 +153,7 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
             if p.destinations.is_empty() {
                 ui.label(
                     RichText::new(
-                        "No destinations are configured. Add them to fathom.toml (see the README).",
+                        "No destinations are configured. Add one under Storage connections.",
                     )
                     .color(pal.danger),
                 );

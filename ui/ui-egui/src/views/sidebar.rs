@@ -23,7 +23,6 @@ enum Act {
     Refresh(ConnectionId),
     NewQueryIn(ConnectionId, String),
     OpenDatabase(ConnectionId, String),
-    ExpandDatabase(ConnectionId, String),
     RefreshDatabase(ConnectionId, String),
     CloseDatabase(ConnectionId, String),
     Backup(ConnectionId, Option<String>),
@@ -134,7 +133,6 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
             p.new_query_in(c, &db);
         }
         Some(Act::OpenDatabase(c, db)) => p.open_database(c, &db),
-        Some(Act::ExpandDatabase(c, db)) => p.expand_database(c, &db),
         Some(Act::RefreshDatabase(c, db)) => p.refresh_database(c, &db),
         Some(Act::CloseDatabase(c, db)) => p.close_database(c, &db),
         Some(Act::Backup(c, db)) => p.open_backup_dialog(Some(c), db.as_deref()),
@@ -166,7 +164,7 @@ fn instance(
     let declared = c.declared();
     let title = instance_title(c);
 
-    let mut header = |ui: &mut egui::Ui| {
+    let header = |ui: &mut egui::Ui, act: &mut Option<Act>| {
         let icon_color = if open.is_some() {
             pal.success
         } else {
@@ -239,15 +237,14 @@ fn instance(
     };
 
     match open {
-        Some(o) => {
-            let state_id = ui.make_persistent_id(("instance", id.0));
-            egui::collapsing_header::CollapsingState::load_with_default_open(
-                ui.ctx(),
-                state_id,
-                true,
-            )
-            .show_header(ui, |ui| header(ui))
-            .body(|ui| {
+        Some(o) => folder(
+            ui,
+            p,
+            ExplorerKey::Instance(id),
+            true,
+            act,
+            |ui, _, act| header(ui, act),
+            |ui, act| {
                 if let Some(nodes) = p.explorer_databases(id) {
                     if nodes.is_empty() {
                         ui.label(RichText::new("No databases shown.").color(pal.text_muted));
@@ -267,10 +264,10 @@ fn instance(
                         schemas(ui, p, o.session, &shown, filter, act);
                     }
                 }
-            });
-        }
+            },
+        ),
         None => {
-            ui.horizontal(|ui| header(ui));
+            ui.horizontal(|ui| header(ui, act));
         }
     }
 }
@@ -281,6 +278,31 @@ fn loading(ui: &mut egui::Ui, what: &str) {
         ui.spinner();
         ui.label(RichText::new(what).color(pal.text_muted));
     });
+}
+
+/// A row that unfolds. Whether it is open is the presenter's to say; a click on its arrow (or,
+/// through `toggle`, on its name) is reported back to it.
+fn folder(
+    ui: &mut egui::Ui,
+    p: &Presenter,
+    key: ExplorerKey,
+    default_open: bool,
+    act: &mut Option<Act>,
+    header: impl FnOnce(&mut egui::Ui, &mut bool, &mut Option<Act>),
+    body: impl FnOnce(&mut egui::Ui, &mut Option<Act>),
+) {
+    let id = ui.make_persistent_id(&key);
+    let open = p.is_explorer_expanded(&key, default_open);
+    let mut state =
+        egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, open);
+    state.set_open(open);
+    let mut toggle = false;
+    let (arrow, _, _) = state
+        .show_header(ui, |ui| header(ui, &mut toggle, act))
+        .body(|ui| body(ui, act));
+    if toggle || arrow.clicked() {
+        *act = Some(Act::Expand(key, !open));
+    }
 }
 
 /// One database of a server. Expanding one that is not open opens it.
@@ -296,18 +318,15 @@ fn database(
     if !database_matches(node, filter) {
         return;
     }
-    let id = ui.make_persistent_id(("database", connection.0, &node.name));
     let current = p.is_current_database(connection, &node.name);
     let open_by_default = p.database_open_by_default(connection, node, filter);
-    let state = egui::collapsing_header::CollapsingState::load_with_default_open(
-        ui.ctx(),
-        id,
+    folder(
+        ui,
+        p,
+        ExplorerKey::Database(connection, node.name.clone()),
         open_by_default,
-    );
-    let was_open = state.is_open();
-    let mut name_clicked = false;
-    let (toggle, _, _) = state
-        .show_header(ui, |ui| {
+        act,
+        |ui, name_clicked, act| {
             let color = if node.accessible && !node.system {
                 pal.text
             } else {
@@ -317,7 +336,7 @@ fn database(
             if current {
                 label = label.strong();
             }
-            name_clicked = ui
+            *name_clicked = ui
                 .add(egui::Label::new(label).sense(Sense::click()))
                 .clicked();
             if !node.accessible {
@@ -356,8 +375,8 @@ fn database(
                     }
                 });
             });
-        })
-        .body(|ui| match &node.state {
+        },
+        |ui, act| match &node.state {
             DatabaseState::Closed if !node.accessible => {
                 ui.label(RichText::new("You may not open this database.").color(pal.text_muted));
             }
@@ -387,20 +406,8 @@ fn database(
                     schemas(ui, p, session, &node.schemas, filter, act);
                 }
             }
-        });
-    if name_clicked {
-        let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
-            ui.ctx(),
-            id,
-            open_by_default,
-        );
-        state.toggle(ui);
-        state.store(ui.ctx());
-    }
-    let expanded = !was_open && (name_clicked || toggle.clicked());
-    if expanded {
-        *act = Some(Act::ExpandDatabase(connection, node.name.clone()));
-    }
+        },
+    );
 }
 
 fn schemas(
@@ -417,17 +424,17 @@ fn schemas(
         if !filter.is_empty() && !schema.tables.iter().any(|t| table_matches(t, filter)) {
             continue;
         }
-        let id = ui.make_persistent_id(("schema", session.0, &schema.name));
-        let open_by_default = schema_open_by_default(multiple, filter);
-        egui::collapsing_header::CollapsingState::load_with_default_open(
-            ui.ctx(),
-            id,
-            open_by_default,
-        )
-        .show_header(ui, |ui| {
-            ui.label(RichText::new(&schema.name).color(pal.text));
-        })
-        .body(|ui| schema_groups(ui, p, session, schema, filter, act));
+        folder(
+            ui,
+            p,
+            ExplorerKey::Schema(session, schema.name.clone()),
+            schema_open_by_default(multiple, filter),
+            act,
+            |ui, _, _| {
+                ui.label(RichText::new(&schema.name).color(pal.text));
+            },
+            |ui, act| schema_groups(ui, p, session, schema, filter, act),
+        );
     }
 }
 
@@ -454,9 +461,9 @@ fn schema_groups(
         p,
         session,
         &schema.name,
-        "Tables",
+        GroupKind::Tables,
         &tables,
-        group_open_by_default(GroupKind::Tables, filter),
+        filter,
         act,
     );
     if !views.is_empty() {
@@ -465,9 +472,9 @@ fn schema_groups(
             p,
             session,
             &schema.name,
-            "Views",
+            GroupKind::Views,
             &views,
-            group_open_by_default(GroupKind::Views, filter),
+            filter,
             act,
         );
     }
@@ -479,15 +486,23 @@ fn group(
     p: &Presenter,
     session: SessionId,
     schema: &str,
-    title: &str,
+    kind: GroupKind,
     tables: &[&domain::Table],
-    open: bool,
+    filter: &str,
     act: &mut Option<Act>,
 ) {
     let pal = *theme::palette(ui);
-    let id = ui.make_persistent_id(("group", session.0, schema, title));
-    egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, open)
-        .show_header(ui, |ui| {
+    let title = match kind {
+        GroupKind::Tables => "Tables",
+        GroupKind::Views => "Views",
+    };
+    folder(
+        ui,
+        p,
+        ExplorerKey::Group(session, schema.to_owned(), kind),
+        group_open_by_default(kind, filter),
+        act,
+        |ui, _, _| {
             ui.label(RichText::new(title).color(pal.text));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
@@ -496,8 +511,8 @@ fn group(
                         .color(pal.text_muted),
                 );
             });
-        })
-        .body(|ui| {
+        },
+        |ui, act| {
             for t in tables {
                 let what = || (session, schema.to_owned(), t.name.clone());
                 match table_row(ui, p, session, schema, t) {
@@ -523,7 +538,8 @@ fn group(
                     columns(ui, p, session, schema, &t.name);
                 }
             }
-        });
+        },
+    );
 }
 
 enum TableClick {
@@ -639,6 +655,10 @@ fn table_row(
         click = Some(TableClick::Toggle(!open));
     }
     response.context_menu(|ui| {
+        if ui.button("Open in the editor").clicked() {
+            click = Some(TableClick::Open);
+            ui.close();
+        }
         let n = p.export_table_count(session, schema, &table.name);
         let label = if n > 1 {
             format!("Export {n} tables...")

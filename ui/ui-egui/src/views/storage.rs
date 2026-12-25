@@ -1,7 +1,7 @@
 use eframe::egui::{self, Frame, Margin, RichText, Stroke};
 
 use crate::theme;
-use client_core::presenter::{Presenter, StorageForm, TestState, kind_label};
+use client_core::presenter::{Presenter, StorageForm, TestState, destinations_heading, kind_label};
 
 /// The "Storage connections" dialog: the destinations from the configuration file, with a
 /// connection test. They are edited in the file, not here (credentials stay out of the app).
@@ -35,7 +35,7 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
         .show(ctx, |ui| {
             ui.label(RichText::new("Storage connections").size(20.0).strong());
             ui.label(
-                RichText::new("Reusable destinations for exports and SQL scripts. Separate from your database connections.")
+                RichText::new("Destinations for exports, SQL scripts and backups. Separate from your database connections.")
                     .color(pal.text_muted),
             );
             ui.add_space(8.0);
@@ -45,7 +45,7 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
                     ui.set_width(240.0);
                     ui.set_min_height(260.0);
                     ui.horizontal(|ui| {
-                        theme::section_label(ui, &format!("{} destinations", p.destinations.len()));
+                        theme::section_label(ui, &destinations_heading(p.destinations.len()));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.menu_button("+ Add", |ui| {
                                 for kind in &p.storage_kinds {
