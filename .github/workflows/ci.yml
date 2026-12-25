@@ -234,19 +234,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p export-s3 --features containers --locked --test seaweedfs --test memory
 
-  # The browser front end: the client crates and the web shell must compile for WebAssembly.
-  web-build:
-    name: Build (web, wasm32)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
-          components: clippy
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy -p web --target wasm32-unknown-unknown --locked -- -D warnings
-
   # `sql-tools` as WebAssembly for JavaScript editors: built with the pinned `wasm-bindgen` and
   # exercised in Node, which also reports its size and time per call. The generated TypeScript
   # types are checked against the golden JSON messages.

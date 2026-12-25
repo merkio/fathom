@@ -13,7 +13,6 @@ domain = { path = "../../core/domain" }
 application = { path = "../../core/application" }
 client-core = { path = "../client-core" }
 sql-tools = { path = "../../core/sql-tools" }
-web-time = "1"
 eframe = "0.38"
 egui_extras = "0.38"
 

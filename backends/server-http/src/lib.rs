@@ -29,6 +29,7 @@ use axum::routing::get;
 pub use backend_local::Host;
 use futures_util::SinkExt;
 use hyper_util::rt::TokioIo;
+pub use protocol::ServerKeys;
 use protocol::{ClientFrame, DialectInfo, MAX_FRAME_BYTES, ServerFrame, VERSION, Welcome};
 use secrecy::SecretString;
 use socket::{Socket, send};
@@ -49,11 +50,14 @@ pub struct ServerConfig {
     pub token: SecretString,
     /// Files of the web front end, served at `/` when set.
     pub static_dir: Option<PathBuf>,
+    /// The keyboard shortcuts front ends are told about.
+    pub keys: ServerKeys,
 }
 
 struct AppState {
     host: Host,
     token: SecretString,
+    keys: ServerKeys,
     gatekeeper: Gatekeeper,
     waiting: Waiting,
 }
@@ -70,10 +74,10 @@ pub fn router(use_cases: Arc<UseCases>, config: ServerConfig) -> Router {
 /// Serve it with `into_make_service_with_connect_info::<SocketAddr>()`, so that wrong tokens
 /// slow down only the address they come from.
 pub fn router_for(host: Host, config: ServerConfig) -> Router {
-    let policy = Arc::new(web::content_security_policy(config.static_dir.as_deref()));
     let state = Arc::new(AppState {
         host,
         token: config.token,
+        keys: config.keys,
         gatekeeper: Gatekeeper::default(),
         waiting: Waiting::default(),
     });
@@ -89,7 +93,7 @@ pub fn router_for(host: Host, config: ServerConfig) -> Router {
         ),
         None => router,
     };
-    router.layer(axum::middleware::from_fn_with_state(policy, web::headers))
+    router.layer(axum::middleware::from_fn(web::headers))
 }
 
 /// A browser sends `Origin` on WebSocket handshakes; it must be this server's own origin, so a
@@ -214,6 +218,7 @@ async fn connection(
             .collect(),
         llm_providers: uc.llm_providers(),
         host: uc.host_info(),
+        keys: state.keys.clone(),
     };
     if !send(&mut socket, &ServerFrame::Welcome(welcome)).await {
         return;
