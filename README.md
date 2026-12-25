@@ -362,8 +362,11 @@ pnpm lint && pnpm typecheck && pnpm test       # no server or database needed
 cargo build -p server && pnpm build && pnpm e2e    # Playwright against the real server
 ```
 
-The end-to-end tests start PostgreSQL 18, MySQL 8.4 and ClickHouse with testcontainers and give
-every test a `fathom-server` with a fresh data directory. They need Chromium for the pinned
+The end-to-end tests start PostgreSQL 18, MySQL 8.4, ClickHouse and SeaweedFS (S3) with
+testcontainers and give every test a `fathom-server` with a fresh data directory; backups run the
+dump tools from the database images with `docker run`, and the AI tests use a fake provider of
+their own. `FATHOM_E2E_IMAGE=fathom` runs the server from the container image instead
+(`FATHOM_E2E_CONTAINER_CLI=podman` for Podman). They need Chromium for the pinned
 Playwright (`pnpm exec playwright install chromium`). With Podman set
 `DOCKER_HOST=unix:///run/user/$UID/podman/podman.sock` (and `TESTCONTAINERS_RYUK_DISABLED=true` if
 Ryuk does not start). Traces and screenshots of failed tests are in `web/test-results/`.
@@ -420,29 +423,30 @@ Open the printed address. The page takes the token from `#token=`, removes it fr
 and keeps it for that browser tab only (`sessionStorage`); opened without one, it asks. See
 [The web UI](#the-web-ui).
 
-The older browser build of the egui app (`cd apps/web && trunk build --release`, then
-`FATHOM_WEB_DIR=apps/web/dist`) still works and has the features the web UI does not have yet; it
-is removed once the web UI has them all.
+Or use the container image, which holds the server, the web app and the database tools:
+[`docs/CONTAINER.md`](docs/CONTAINER.md).
 
 It listens on localhost only and refuses other addresses unless `FATHOM_SERVER_ALLOW_REMOTE=1`
 (the connection is plain text and carries database passwords: put TLS in front). Every front end
-must present the access token (`FATHOM_SERVER_TOKEN`, random by default), and browsers must come
+must present the access token (`FATHOM_SERVER_TOKEN`, or `FATHOM_SERVER_TOKEN_FILE` naming a
+file that holds it; without either a random one is made and printed once; a token you give is never
+printed), and browsers must come
 from the server's own origin. Wrong tokens from one address are answered ever more slowly (behind
 a reverse proxy, that is the proxy's address). Until its token is accepted a connection may send
 one message of at most 16 KiB, and only 64 such connections (16 from one address) may wait at
-once. `GET /healthz` answers `ok` without a token, for
-containers. Files are served with a strict Content-Security-Policy, `nosniff`, no framing,
+once. `GET /healthz` answers `ok` without a token, and `fathom-server
+healthcheck` asks it, for containers. Files are served with a strict Content-Security-Policy, `nosniff`, no framing,
 compression, and caching by name (hashed assets for good, pages never).
 
 ### The web UI
 
-A Vue app in [`web/`](web). It has connections (also declared ones), the explorer (lazy, for
-thousands of tables), databases per tab, tabs that come back, the editor with the same completion,
-signature help, snippets and underlines as the desktop (`sql-tools` compiled to WebAssembly, so
-nothing is sent while you type), the result grid with row editing and review, history, saved
-queries, and light, dark and system themes. **Not in it yet:** exports, `.sql` scripts, backup and
-restore, storage connections, the AI assistant and inline suggestions, the command palette, and
-configurable shortcuts ([`docs/PARITY.md`](docs/PARITY.md)).
+A Vue app in [`web/`](web) with what the desktop app has, within a server's limits
+([`docs/PARITY.md`](docs/PARITY.md)): connections, the explorer, tabs, the editor with the same
+completion, signature help, snippets and underlines (`sql-tools` compiled to WebAssembly, so
+nothing is sent while you type), the result grid with row editing, history, saved queries;
+storage connections (S3, and what `fathom.toml` declares), exports, `.sql` scripts, backup and
+restore, jobs with progress and cancel; the AI assistant and inline suggestions; the command
+palette, keyboard shortcuts, settings, and light, dark and system themes.
 
 It follows the desktop's rules: SQL only runs in the database its tab shows, staged edits are
 dropped only after you agree, and Refresh repeats plain reads only. When the connection to the
@@ -452,12 +456,17 @@ when the server restarts, so those connections wait until you enter them again.
 
 | Keys | |
 |---|---|
-| Ctrl/Cmd+Enter, Ctrl/Cmd+S | run, save the query |
-| Ctrl+Space, Tab, Enter, Esc | suggestions, as on the desktop (above). Esc then Tab leaves the editor |
-| Ctrl/Cmd+Shift+Enter | review staged row changes |
-| Explorer | arrows, Enter, a letter to jump, Shift+F10 for the menu |
+| Ctrl/Cmd+Enter, Ctrl/Cmd+Shift+Enter, Ctrl/Cmd+S | run, review staged row changes, save the query |
+| Ctrl/Cmd+K, Ctrl/Cmd+Shift+E, Ctrl/Cmd+I | command palette, export the results, ask the AI |
+| Alt+Shift+1, Alt+Shift+2, Alt+Shift+H | explorer, results, history and AI panel (the desktop's Ctrl+1, Ctrl+2 and Ctrl+H belong to the browser) |
+| Ctrl/Cmd+Shift+F, Ctrl/Cmd+Shift+L | focus mode, reset the layout |
+| Ctrl+Space (Option+Space on macOS), Tab, Enter, Esc | suggestions, as on the desktop (above); Tab also accepts an inline one. Esc then Tab leaves the editor |
+| Explorer | arrows, Enter, a letter to jump, Shift+F10 for the menu; Ctrl/Cmd+click or Shift+Space picks tables to export together |
 | Results | arrows, Space ticks, Enter edits or shows a value, Alt+Enter shows it, Ctrl/Cmd+C copies, Delete marks ticked rows, Alt+Left/Right resizes the column |
 | Query tabs | arrows, Delete closes |
+
+`[keys]` in the server's `fathom.toml` changes them, with the desktop's action names; the
+"Keyboard shortcuts" dialog shows what is in force and what is wrong in the file.
 
 Panel sizes are kept by the browser; the theme and which panels show are kept on the server, like
 the desktop's. Every browser tab keeps its own editor tabs in memory and writes them to the server,
@@ -539,7 +548,8 @@ Every push to any branch and every pull request runs the `CI` workflow; the badg
 | Integration | One job per integration, started with testcontainers: the shared driver contract (and, for PostgreSQL and MySQL/MariaDB, whole exports from a session with state) against PostgreSQL 18 and 16, MySQL 8.4 and 9, MariaDB 11, ClickHouse latest and 25.8, S3 (moto) and S3 (SeaweedFS). On pull requests only the integrations whose crate changed run (changes to `core/`, `testing/` or the build files run all) |
 | sql-wasm | The WebAssembly module built with the pinned `wasm-bindgen` and tested in Node (size and time per call), and the protocol fixtures type-checked against the generated TypeScript |
 | Web UI | ESLint, `vue-tsc`, Vitest and the production build |
-| Web UI (end to end) | Playwright in Chromium against the real server with PostgreSQL, MySQL and ClickHouse; traces and screenshots are uploaded when a test fails |
+| Web UI (end to end) | Playwright in Chromium against the real server with PostgreSQL, MySQL, ClickHouse and SeaweedFS; traces and screenshots are uploaded when a test fails |
+| Container image | The image is built (not published), its compose example started and checked through the TLS proxy (`docker/smoke-test.sh`), and the backup and restore tests run against the image |
 | Dependencies | `cargo-deny`: security advisories, licences, banned and unknown sources (also weekly) |
 | Build (macOS, Windows) | Informational until proven green |
 

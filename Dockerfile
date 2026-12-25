@@ -61,7 +61,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && for plugin in mysql_native_password authentication_oci_client authentication_ldap_sasl_client \
         authentication_kerberos_client authentication_openid_connect_client; do \
         cp "/tmp/root/usr/lib/mysql/plugin/$plugin.so" /mysql/plugin/; done \
-    && cp /tmp/root/usr/share/doc/mysql-community-client/copyright /mysql/doc/
+    && cp /tmp/root/usr/share/doc/mysql-community-client/copyright /mysql/doc/ \
+    # Its copyright file names no licence text, so say where it and the source are.
+    && printf '%s\n' \
+        'mysql and mysqldump (MySQL Community Client), unchanged from repo.mysql.com.' \
+        'Copyright Oracle and/or its affiliates. GNU GPL version 2.0 with the Universal FOSS' \
+        'Exception 1.0: /usr/share/common-licenses/GPL-2, https://oss.oracle.com/licenses/universal-foss-exception/' \
+        'Source: https://dev.mysql.com/downloads/ (the version `mysql --version` prints).' \
+        > /mysql/doc/NOTICE
 
 # ---- the image ------------------------------------------------------------------------------
 FROM ${DEBIAN_IMAGE}
