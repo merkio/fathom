@@ -317,6 +317,13 @@ impl Presenter {
         Some(text)
     }
 
+    /// "Copy row", ticked or not, saying so in the status bar.
+    pub fn copy_row(&mut self, tab: TabId, row: usize) -> Option<String> {
+        let text = self.rows_text(tab, &[row].into())?;
+        self.status_info("Copied the row");
+        Some(text)
+    }
+
     /// "Copy cell", saying so in the status bar.
     pub fn copy_cell(&mut self, tab: TabId, row: usize, col: usize) -> Option<String> {
         let text = self.cell_copy_text(tab, row, col)?;

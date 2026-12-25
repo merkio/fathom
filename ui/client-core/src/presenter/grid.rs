@@ -512,9 +512,13 @@ impl Presenter {
     /// `None` when nothing is ticked. NULL is an empty cell; tabs and line breaks inside a value
     /// become spaces so the table stays rectangular.
     pub fn copy_selected_text(&self, tab: TabId) -> Option<String> {
+        self.rows_text(tab, &self.grid(tab)?.selected)
+    }
+
+    /// The given rows of the result, in the form of [`Self::copy_selected_text`].
+    pub(super) fn rows_text(&self, tab: TabId, rows: &BTreeSet<usize>) -> Option<String> {
         let result = self.result_of(tab)?;
-        let g = self.grid(tab)?;
-        if g.selected.is_empty() {
+        if rows.is_empty() {
             return None;
         }
         let clean = |v: &Value| {
@@ -532,7 +536,7 @@ impl Presenter {
                 .collect::<Vec<_>>()
                 .join("\t"),
         ];
-        for row in g.selected.iter().filter_map(|i| result.rows.get(*i)) {
+        for row in rows.iter().filter_map(|i| result.rows.get(*i)) {
             lines.push(row.iter().map(clean).collect::<Vec<_>>().join("\t"));
         }
         Some(lines.join("\n"))

@@ -15,6 +15,7 @@ enum GridAction {
     Open(usize, usize),
     View(usize, usize),
     CopyCell(usize, usize),
+    CopyRow(usize),
     CommitEdit,
     CancelEdit,
     ToggleRow(usize),
@@ -286,6 +287,10 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
                                             actions.push(GridAction::CopyCell(r, c));
                                             ui.close();
                                         }
+                                        if ui.button("Copy row").clicked() {
+                                            actions.push(GridAction::CopyRow(r));
+                                            ui.close();
+                                        }
                                         let can_edit = editable && !key_columns[c] && !deleted;
                                         if ui
                                             .add_enabled(can_edit, egui::Button::new("Edit cell"))
@@ -329,6 +334,11 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
             GridAction::View(r, c) => p.view_cell(tab_id, r, c),
             GridAction::CopyCell(r, c) => {
                 if let Some(text) = p.copy_cell(tab_id, r, c) {
+                    ui.ctx().copy_text(text);
+                }
+            }
+            GridAction::CopyRow(r) => {
+                if let Some(text) = p.copy_row(tab_id, r) {
                     ui.ctx().copy_text(text);
                 }
             }

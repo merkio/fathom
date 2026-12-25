@@ -63,11 +63,15 @@ fn cell_menu(
 ) -> PopupMenu {
     let editable = model.update(cx, |m, _| m.cached().cell_is_editable(tab, row, col));
     let (view, copied, edit) = (model.clone(), model.clone(), model.clone());
+    let whole = model.clone();
     menu.item(PopupMenuItem::new("View value").on_click(move |_, _, cx| {
         view.update(cx, |m, cx| m.act(cx, |p| p.view_cell(tab, row, col)));
     }))
     .item(PopupMenuItem::new("Copy cell").on_click(move |_, _, cx| {
         copy(&copied, cx, |p| p.copy_cell(tab, row, col));
+    }))
+    .item(PopupMenuItem::new("Copy row").on_click(move |_, _, cx| {
+        copy(&whole, cx, |p| p.copy_row(tab, row));
     }))
     .item(
         PopupMenuItem::new("Edit cell")

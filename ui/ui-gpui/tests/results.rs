@@ -165,6 +165,9 @@ fn copies_ticked_rows_and_single_cells(cx: &mut TestAppContext) {
     h.right_click_on("Noah");
     h.press_on("Copy cell");
     assert_eq!(h.clipboard(), "Noah");
+    h.right_click_on("Emma");
+    h.press_on("Copy row");
+    assert_eq!(h.clipboard(), "id\tname\tplan\n3\tEmma\t");
 }
 
 #[gpui_kit::test]
