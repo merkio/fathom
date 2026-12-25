@@ -284,7 +284,9 @@ async fn files_are_served_with_their_headers_and_compressed() {
         assert!(head.contains(header), "{header}: {head}");
     }
     assert!(
-        !head.contains("unsafe-eval'; ") && !head.contains("script-src 'self' 'unsafe-inline'")
+        !head.contains(" 'unsafe-eval'")
+            && !head.contains("script-src 'self' 'unsafe-inline'")
+            && !head.contains("'sha256-")
     );
 
     let (head, body) = get(addr, "/assets/app-Ab12_cd9.js", "Accept-Encoding: gzip\r\n").await;
