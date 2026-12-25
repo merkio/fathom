@@ -66,7 +66,7 @@ export async function read(path: string): Promise<Buffer> {
 
 export async function write(path: string, content: Uint8Array): Promise<void> {
   const form = new FormData();
-  form.set("file", new Blob([new Uint8Array(content)]), path.split("/").pop()!);
+  form.set("file", new Blob([new Uint8Array(content)]), path.split("/").pop());
   const response = await fetch(filer(path), { method: "POST", body: form });
   if (!response.ok) throw new Error(`could not write ${path}: ${response.status}`);
 }

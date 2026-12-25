@@ -104,7 +104,7 @@ async function openRestore(page: Page, app: App, connection: string, db: string)
 }
 
 /** Waits for the newest job, closing the jobs list again. */
-async function finished(page: Page, app: App, expected: RegExp | string): Promise<void> {
+async function finished(app: App, expected: RegExp | string): Promise<void> {
   await expect(app.status).toContainText(expected, { timeout: 60_000 });
 }
 
@@ -142,7 +142,7 @@ test.describe("backup and restore", () => {
       await restore.getByRole("button", { name: "Review restore" }).click();
       await expect(restore).toContainText("nothing has changed yet");
       await restore.getByRole("button", { name: "Restore", exact: true }).click();
-      await finished(page, app, `Restored into \`${copy}\``);
+      await finished(app, `Restored into \`${copy}\``);
       await expect(restore).toHaveCount(0);
       // ClickHouse and MySQL name their database in the statements.
       expect(await at.run(copy, dump(copy))).toEqual(original);
@@ -188,7 +188,7 @@ test.describe("backup and restore", () => {
 
       await restore.getByLabel(`Type \`${copy}\` to go on:`).fill(copy);
       await go.click();
-      await finished(page, app, `Restored into \`${copy}\``);
+      await finished(app, `Restored into \`${copy}\``);
       expect(await at.run(copy, dump(copy))).toEqual(original);
 
       // A damaged file is refused before anything is changed.

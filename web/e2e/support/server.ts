@@ -49,7 +49,7 @@ export class Server {
   async launch(): Promise<void> {
     const child = IMAGE ? this.container() : this.binary();
     this.child = child;
-    const lines = createInterface({ input: child.stderr });
+    const lines = createInterface({ input: child.stderr! });
     await new Promise<void>((resolve, reject) => {
       child.once("exit", (code) => reject(new Error(`the server ended (${code}): ${this.log}`)));
       lines.on("line", (line) => {

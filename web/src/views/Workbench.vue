@@ -79,9 +79,12 @@ const actions: Record<Exclude<Action, "autocomplete" | "stage_deletion">, () => 
   ask_ai: () => (ui.askRequested += 1),
 };
 
-/** Window-wide shortcuts. The editor handles its own, and a dialog owns the keyboard. */
+/**
+ * Window-wide shortcuts, seen before the editor's own keys (CodeMirror uses some of the same
+ * combinations). "Show suggestions" and marking rows belong to the editor and the grid, and a
+ * dialog owns the keyboard.
+ */
 function onKey(event: KeyboardEvent): void {
-  if (event.defaultPrevented) return;
   const action = keys.actionOf(event);
   if (action === null || action === "autocomplete" || action === "stage_deletion") return;
   if (dialogOpen()) {
@@ -94,11 +97,12 @@ function onKey(event: KeyboardEvent): void {
     return;
   }
   event.preventDefault();
+  event.stopPropagation();
   actions[action]();
 }
 
-onMounted(() => window.addEventListener("keydown", onKey));
-onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
+onMounted(() => window.addEventListener("keydown", onKey, true));
+onBeforeUnmount(() => window.removeEventListener("keydown", onKey, true));
 </script>
 
 <template>

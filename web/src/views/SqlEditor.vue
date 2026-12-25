@@ -136,15 +136,13 @@ function move(delta: number): boolean {
   return true;
 }
 
-/** Run and "show suggestions" are the configured shortcuts. */
+/** "Show suggestions" is a configured shortcut (the others are the window's). */
 const shortcuts = Prec.highest(
   EditorView.domEventHandlers({
     keydown(event) {
       if (keys.matches("autocomplete", event)) {
         completion.requestPopup(props.tab, head());
         later();
-      } else if (keys.matches("run_query", event)) {
-        workspace.run(props.tab);
       } else {
         return false;
       }
