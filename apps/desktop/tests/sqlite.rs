@@ -97,15 +97,25 @@ impl App {
 
     /// Draws until something is on screen.
     fn wait_for(&self, cx: &mut TestAppContext, label: &str) {
+        self.wait_until(cx, label, |l| l == label);
+    }
+
+    /// The same for a label of which only the start is known: it ends in how long the
+    /// statement took.
+    fn wait_for_start(&self, cx: &mut TestAppContext, start: &str) {
+        self.wait_until(cx, start, |l| l.starts_with(start));
+    }
+
+    fn wait_until(&self, cx: &mut TestAppContext, what: &str, is_it: impl Fn(&str) -> bool) {
         let start = Instant::now();
         loop {
             self.draw(cx);
-            if self.labels(cx).iter().any(|l| l == label) {
+            if self.labels(cx).iter().any(|l| is_it(l)) {
                 return;
             }
             assert!(
                 start.elapsed() < Duration::from_secs(20),
-                "`{label}` never showed: {:#?}",
+                "`{what}` never showed: {:#?}",
                 self.labels(cx)
             );
             std::thread::sleep(Duration::from_millis(10));
@@ -170,7 +180,7 @@ fn a_database_is_created_queried_edited_and_found_again(cx: &mut TestAppContext)
     app.click(cx, "Notes, sqlite \u{00B7} Disconnected");
     app.wait_for(cx, "Connected to `Notes`");
     app.run(cx, "create table notes (id integer primary key, body text)");
-    app.wait_for(cx, "0 row(s) affected in 0 ms");
+    app.wait_for_start(cx, "0 row(s) affected in ");
     app.run(cx, "insert into notes (body) values ('first'), ('second')");
     // The schema is loaded again after the DDL, so the table is listed.
     app.wait_for(cx, "Tables, 1");
