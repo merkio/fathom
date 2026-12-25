@@ -3,6 +3,13 @@
 use client_core::keymap::{Action, Keymap, Shortcut};
 use gpui_kit::Keystroke;
 
+/// GPUI's name for the platform's command key.
+const COMMAND: &str = if cfg!(target_os = "macos") {
+    "cmd"
+} else {
+    "ctrl"
+};
+
 /// GPUI's name for a key.
 fn key_name(s: &Shortcut) -> String {
     match s.key.name() {
@@ -21,11 +28,11 @@ fn key_name(s: &Shortcut) -> String {
     }
 }
 
-/// The binding as `cx.bind_keys` writes it ("secondary" is Ctrl, or Cmd on macOS).
+/// The binding as `cx.bind_keys` writes it.
 pub fn binding(s: &Shortcut) -> String {
     let mut parts = Vec::new();
     if s.command {
-        parts.push("secondary".to_owned());
+        parts.push(COMMAND.to_owned());
     }
     if s.alt {
         parts.push("alt".to_owned());
@@ -97,9 +104,10 @@ mod tests {
             let k = Keystroke::parse(text).ok()?;
             action_for(&map, &k, |_| true)
         };
-        assert_eq!(press("secondary-enter"), Some(Action::RunQuery));
-        assert_eq!(press("secondary-shift-enter"), Some(Action::ReviewChanges));
+        let cmd = |rest: &str| format!("{COMMAND}-{rest}").leak();
+        assert_eq!(press(cmd("enter")), Some(Action::RunQuery));
+        assert_eq!(press(cmd("shift-enter")), Some(Action::ReviewChanges));
         assert_eq!(press("enter"), None);
-        assert_eq!(press("secondary-alt-enter"), None);
+        assert_eq!(press(cmd("alt-enter")), None);
     }
 }

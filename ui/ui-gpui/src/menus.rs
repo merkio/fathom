@@ -3,34 +3,37 @@
 
 use client_core::keymap::{Action, Keymap};
 use gpui_kit::component::input;
-use gpui_kit::{App, KeyBinding, Menu, MenuItem, OsAction, actions};
+use gpui_kit::{App, KeyBinding, Menu, MenuItem, OsAction};
 
 use crate::keys::binding;
 
-actions!(
-    fathom,
-    [
-        Quit,
-        NewQuery,
-        NewConnection,
-        ManageInstances,
-        SaveQuery,
-        SaveQueryAs,
-        CancelQuery,
-        RunQuery,
-        ReviewChanges,
-        CommandPalette,
-        ToggleExplorer,
-        ToggleResults,
-        ToggleHistory,
-        FocusMode,
-        ResetLayout,
-        ThemeLight,
-        ThemeDark,
-        ThemeSystem,
-        KeyboardShortcuts,
-    ]
-);
+pub mod actions {
+    gpui_kit::actions!(
+        fathom,
+        [
+            Quit,
+            NewQuery,
+            NewConnection,
+            ManageInstances,
+            SaveQuery,
+            SaveQueryAs,
+            CancelQuery,
+            RunQuery,
+            ReviewChanges,
+            CommandPalette,
+            ToggleExplorer,
+            ToggleResults,
+            ToggleHistory,
+            FocusMode,
+            ResetLayout,
+            ThemeLight,
+            ThemeDark,
+            ThemeSystem,
+            KeyboardShortcuts,
+        ]
+    );
+}
+pub use actions::*;
 
 pub(crate) fn init(cx: &mut App) {
     cx.on_action(|_: &Quit, cx| cx.quit());

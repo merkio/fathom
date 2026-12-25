@@ -173,6 +173,8 @@ fn row(
         .flex()
         .items_center()
         .gap_1p5()
+        // The tree draws only the rows in view, which needs them all as high as each other.
+        .h(px(26.))
         .w_full()
         .min_w_0()
         .pl(px(depth as f32 * 14.));
@@ -216,8 +218,25 @@ fn row(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(text(&item.label).font_semibold())
-                        .child(small(item.detail.as_deref().unwrap_or_default()).truncate()),
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .font_semibold()
+                                .child(item.label.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(11.))
+                                .text_color(p.text_muted)
+                                .child(item.detail.clone().unwrap_or_default()),
+                        ),
                 )
                 .when(*connecting, |d| d.child(Spinner::new().small()))
         }
@@ -262,11 +281,12 @@ fn row(
         ExplorerKind::Loading => line
             .child(Spinner::new().small())
             .child(text(&item.label).text_color(p.text_muted)),
+        // One line, as every row; the whole text is in the tooltip and read out.
         ExplorerKind::Note { error } => line.child(
             div()
                 .flex_1()
                 .min_w_0()
-                .whitespace_normal()
+                .truncate()
                 .text_size(px(12.))
                 .text_color(if *error { p.danger } else { p.text_muted })
                 .child(item.label.clone()),
@@ -314,6 +334,10 @@ fn row(
             .build(window, cx)
         });
     }
+    if matches!(item.kind, ExplorerKind::Note { .. }) {
+        let message = item.label.clone();
+        line = line.tooltip(move |window, cx| Tooltip::new(message.clone()).build(window, cx));
+    }
     if !item.expandable {
         let this = this.clone();
         line = line.on_click(move |_, _, cx| {
@@ -321,7 +345,7 @@ fn row(
         });
     }
     ListItem::new(("explorer-item", ix))
-        .py_0p5()
+        .py_0()
         .px_1()
         .rounded(px(6.))
         .child(line)

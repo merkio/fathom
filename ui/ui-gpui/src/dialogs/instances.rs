@@ -49,6 +49,7 @@ impl Instances {
                     let row = rows[ix].clone();
                     let (model, name) = (model.clone(), row.name.clone());
                     div()
+                        .w_full()
                         .flex()
                         .items_center()
                         .justify_between()

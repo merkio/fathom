@@ -21,3 +21,10 @@ futures = "0.3"
 
 [dev-dependencies]
 gpui-kit = { version = "1.1", default-features = false, features = ["test-support"] }
+
+# Renders every screen to images (needs a GPU driver; software Vulkan will do), so it runs on
+# request: `FATHOM_SCREENSHOTS=dir cargo test -p ui-gpui --test screens`.
+[[test]]
+name = "screens"
+harness = false
+test = false

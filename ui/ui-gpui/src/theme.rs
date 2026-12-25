@@ -193,8 +193,18 @@ pub fn apply(dark: bool, cx: &mut App) {
         c.table_head_foreground = p.text_muted;
         c.table_row_border = p.border;
         c.table_hover = p.surface;
-        c.table_active = p.accent_soft;
+        // Drawn over the cell, so it must let the text through.
+        c.table_active = p.accent.opacity(0.1);
         c.table_active_border = p.accent;
         c.table_even = p.bg;
+        // The editor and its gutter are part of the page.
+        let mut highlight = (*t.highlight_theme).clone();
+        highlight.style.editor_background = Some(p.bg);
+        highlight.style.editor_foreground = Some(p.text);
+        highlight.style.editor_gutter_background = Some(p.bg);
+        highlight.style.editor_active_line = Some(p.surface.opacity(0.7));
+        highlight.style.editor_line_number = Some(p.text_faint);
+        highlight.style.editor_active_line_number = Some(p.text_muted);
+        t.highlight_theme = std::sync::Arc::new(highlight);
     });
 }

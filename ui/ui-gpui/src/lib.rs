@@ -29,6 +29,8 @@ use gpui_kit::{
     WindowBounds, WindowOptions, point, px, size,
 };
 
+/// The actions of the menu bar.
+pub use crate::menus::actions;
 pub use crate::model::Model;
 pub use crate::theme::Palette;
 pub use crate::widgets::Assets;

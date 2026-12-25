@@ -9,18 +9,17 @@ use std::rc::Rc;
 
 use client_core::TabId;
 use client_core::presenter::{EditorEffect, EditorKey, Presenter, kind_tag};
-use gpui_kit::base::input::{
-    Diagnostic as Mark, DiagnosticSeverity, RopeExt as _, TextDecoration, TextDecorationCollection,
-};
+use gpui_kit::base::input::{TextDecoration, TextDecorationCollection};
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::{
     Editor, EditorState, Enter, Escape, IndentInline, InputEvent, MoveDown, MoveUp, OutdentInline,
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Action, Anchor, App, Context, Entity, Focusable as _, HighlightStyle, IntoElement, Pixels,
-    Point, Render, Role, ScrollStrategy, StatefulInteractiveElement, StyledText, Subscription,
-    TestSupportExt as _, UniformListScrollHandle, Window, anchored, deferred, div, point, px,
-    uniform_list,
+    Action, Anchor, App, Context, Entity, Focusable as _, HighlightStyle, IntoElement,
+    MouseMoveEvent, Pixels, Point, Render, Role, ScrollStrategy, StatefulInteractiveElement,
+    StyledText, Subscription, TestSupportExt as _, UnderlineStyle, UniformListScrollHandle, Window,
+    anchored, deferred, div, point, px, uniform_list,
 };
 use sql_tools::{Diagnostic, SignatureHelp, Suggestion};
 
@@ -41,6 +40,7 @@ struct Slot {
     marks: (String, Vec<Diagnostic>),
     stops: Vec<Range<usize>>,
     decorations: TextDecorationCollection,
+    underlines: TextDecorationCollection,
     cursor: usize,
     _subscriptions: [Subscription; 2],
 }
@@ -49,6 +49,8 @@ pub(crate) struct EditorPane {
     model: Entity<Model>,
     slots: HashMap<TabId, Slot>,
     popup_scroll: UniformListScrollHandle,
+    /// The underlined name the pointer is over.
+    hovered: Option<usize>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -74,6 +76,7 @@ impl EditorPane {
             model,
             slots: HashMap::new(),
             popup_scroll: UniformListScrollHandle::new(),
+            hovered: None,
             _subscriptions: subscriptions,
         };
         this.sync(window, cx);
@@ -138,7 +141,8 @@ impl EditorPane {
             state.set_highlighter("sql", cx);
             state
         });
-        let decorations = state.update(cx, |s, cx| s.create_decorations_collection(Vec::new(), cx));
+        let [decorations, underlines] = [(); 2]
+            .map(|()| state.update(cx, |s, cx| s.create_decorations_collection(Vec::new(), cx)));
         let subscriptions = [
             cx.subscribe_in(
                 &state,
@@ -161,6 +165,7 @@ impl EditorPane {
                 marks: Default::default(),
                 stops: Vec::new(),
                 decorations,
+                underlines,
                 cursor: 0,
                 _subscriptions: subscriptions,
             },
@@ -290,23 +295,85 @@ impl EditorPane {
             return;
         }
         slot.marks = (text, marks.clone());
-        state.update(cx, |s, cx| {
-            let rope = s.text().clone();
-            let found: Vec<Mark> = marks
-                .iter()
-                .filter(|m| m.range.end <= rope.len())
-                .map(|m| {
-                    let range = rope.offset_to_position(m.range.start)
-                        ..rope.offset_to_position(m.range.end);
-                    Mark::new(range, explained(m)).with_severity(DiagnosticSeverity::Error)
-                })
-                .collect();
-            if let Some(set) = s.diagnostics_mut() {
-                set.reset(&rope);
-                set.extend(found);
-            }
-            cx.notify();
+        // An explanation left open would be about the text before.
+        self.hovered = None;
+        let style = HighlightStyle {
+            underline: Some(UnderlineStyle {
+                thickness: px(1.),
+                color: Some(palette(cx).danger),
+                wavy: true,
+            }),
+            ..HighlightStyle::default()
+        };
+        let underlines = marks
+            .iter()
+            .map(|m| TextDecoration::new(m.range.clone(), style))
+            .collect();
+        slot.underlines.set(underlines, cx);
+    }
+
+    /// Finds the underlined name under the pointer.
+    fn point(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let hovered = self.state(cx).and_then(|(tab, state)| {
+            let marks = &self.slots.get(&tab)?.marks.1;
+            let state = state.read(cx);
+            marks.iter().position(|m| {
+                state
+                    .range_to_bounds(&m.range)
+                    .is_some_and(|b| b.contains(&at))
+            })
         });
+        if hovered != self.hovered {
+            self.hovered = hovered;
+            cx.notify();
+        }
+    }
+
+    /// What is wrong with the name the pointer is over.
+    fn explanation(&self, tab: TabId, cx: &App) -> Option<impl IntoElement + use<>> {
+        let slot = self.slots.get(&tab)?;
+        let mark = slot.marks.1.get(self.hovered?)?;
+        let bounds = slot.state.read(cx).range_to_bounds(&mark.range)?;
+        let p = palette(cx);
+        let text = explained(mark);
+        Some(deferred(
+            anchored()
+                .position(point(bounds.left(), bounds.bottom() + px(2.)))
+                .snap_to_window()
+                .child(
+                    div()
+                        .id("diagnostic")
+                        .role(Role::Tooltip)
+                        .aria_label(text.clone())
+                        .max_w(px(420.))
+                        .px_2()
+                        .py_1()
+                        .bg(p.bg)
+                        .border_1()
+                        .border_color(p.danger)
+                        .rounded(px(6.))
+                        .shadow_md()
+                        .text_size(px(12.))
+                        .font_family(cx.theme().font_family.clone())
+                        .children(text.split('\n').map(|line| div().child(line.to_owned())))
+                        .test_support(),
+                ),
+        ))
+    }
+
+    /// Says to assistive technology what is underlined, which colour alone does not.
+    fn problems(&self, tab: TabId) -> Option<impl IntoElement + use<>> {
+        let marks = &self.slots.get(&tab)?.marks.1;
+        (!marks.is_empty()).then(|| {
+            let found: Vec<String> = marks.iter().map(explained).collect();
+            div()
+                .id("problems")
+                .role(Role::Status)
+                .aria_label(found.join("; ").replace('\n', " "))
+                .absolute()
+                .size_0()
+                .test_support()
+        })
     }
 
     /// Offers a key to the presenter. When it takes it, the editor does not see it.
@@ -491,7 +558,7 @@ impl EditorPane {
             .map(|r| {
                 let style = HighlightStyle {
                     color: Some(p.accent_text),
-                    underline: Some(gpui_kit::UnderlineStyle {
+                    underline: Some(UnderlineStyle {
                         thickness: px(1.),
                         ..Default::default()
                     }),
@@ -528,7 +595,6 @@ impl EditorPane {
 }
 
 fn mono(cx: &App) -> gpui_kit::SharedString {
-    use gpui_kit::component::ActiveTheme as _;
     cx.theme().mono_font_family.clone()
 }
 
@@ -663,6 +729,8 @@ impl Render for EditorPane {
         let over = self.over(tab, window, cx);
         let popup = over.as_ref().and_then(|o| self.popup(o, cx));
         let signature = over.as_ref().and_then(|o| self.signature(o, cx));
+        let explanation = self.explanation(tab, cx);
+        let problems = self.problems(tab);
         div()
             .id("sql-editor")
             .size_full()
@@ -678,6 +746,9 @@ impl Render for EditorPane {
             .capture_action(taken::<IndentInline>(EditorKey::Tab, |_| true, cx))
             .capture_action(taken::<OutdentInline>(EditorKey::BackTab, |_| true, cx))
             .font_family(mono(cx))
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                this.point(event.position, cx);
+            }))
             .child(
                 Editor::new(&state)
                     .h(gpui_kit::relative(1.))
@@ -688,6 +759,8 @@ impl Render for EditorPane {
             )
             .children(popup)
             .children(signature)
+            .children(explanation)
+            .children(problems)
             .into_any_element()
     }
 }

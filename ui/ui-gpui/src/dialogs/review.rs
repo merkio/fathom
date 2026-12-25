@@ -82,7 +82,7 @@ impl Render for Review {
                 .py_2()
                 .border_b_1()
                 .border_color(p.border)
-                .child(cell(64.).text_color(color).child(kind))
+                .child(cell(84.).text_color(color).child(kind))
                 .child(
                     cell(96.)
                         .text_color(p.text_muted)
@@ -118,7 +118,7 @@ impl Render for Review {
                 div()
                     .flex()
                     .gap_3()
-                    .child(cell(64.).child(section_label("Operation", cx)))
+                    .child(cell(84.).child(section_label("Operation", cx)))
                     .child(cell(96.).child(section_label("Row", cx)))
                     .child(section_label("Change", cx)),
             )

@@ -104,7 +104,7 @@ impl TableDelegate for Grid {
                 !self.rows.is_empty() && self.rows.iter().all(|r| g.selected.contains(r))
             });
             let (model, tab) = (self.model.clone(), self.tab);
-            return div()
+            return centred()
                 .child(
                     Checkbox::new("select-all")
                         .checked(all)
@@ -170,7 +170,7 @@ impl TableDelegate for Grid {
         if col_ix == 0 {
             let ticked = grid.selected.contains(&row);
             let model = self.model.clone();
-            return div()
+            return centred()
                 .child(
                     Checkbox::new(("select-row", row))
                         .checked(ticked)
@@ -237,6 +237,11 @@ impl TableDelegate for Grid {
             })
             .unwrap_or_default()
     }
+}
+
+/// A cell's content in the middle of its height.
+fn centred() -> gpui_kit::Div {
+    div().size_full().flex().items_center()
 }
 
 fn spoken_label(text: &str, deleted: bool, staged: bool) -> gpui_kit::SharedString {
