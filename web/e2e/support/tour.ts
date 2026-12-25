@@ -89,6 +89,9 @@ export async function tour(
   await visit("restore-review");
   await restore.getByRole("button", { name: "Delete..." }).click();
   await visit("restore-delete");
+  // Esc takes back the question first, as on the desktop; the dialog stays.
+  await page.keyboard.press("Escape");
+  await expect(restore.getByRole("button", { name: "Delete..." })).toBeEnabled();
   await close();
   await command(page, "backup history");
   await expect(dialog(page, "Backup history")).toContainText("Analytics / shop");
