@@ -10,13 +10,14 @@
 //! localhost by default.
 
 use application::secret_wire;
+use application::usecases::HostInfo;
 use client_core::{Command, Event};
 use domain::{DatabaseModel, Dialect, DriverKind, Function, LimitStyle, ProviderId};
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 /// Bumped on any incompatible change to a message. Client and server must match exactly.
-pub const VERSION: u32 = 6;
+pub const VERSION: u32 = 7;
 
 /// What the front end sends.
 #[derive(Debug, Serialize, Deserialize)]
@@ -40,6 +41,84 @@ pub enum ServerFrame {
         reason: String,
     },
     Event(Box<Event>),
+    /// A piece of a frame too large to send in one go. Join the `part`s up to the one marked
+    /// `last` and decode that as a frame. Only one frame is in pieces at a time; other whole
+    /// frames (progress, streaming text) may arrive in between.
+    Chunk {
+        part: String,
+        last: bool,
+    },
+}
+
+/// Frames longer than this (in bytes) are sent in pieces of about this size, so that a large
+/// result does not hold up everything behind it.
+pub const CHUNK_BYTES: usize = 256 * 1024;
+
+/// The most a frame in pieces may add up to.
+const MAX_JOINED_BYTES: usize = 1024 * 1024 * 1024;
+
+/// Whether an event may arrive before a large one that was sent earlier: it changes nothing a
+/// later frame depends on.
+pub fn may_overtake(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::ExportProgress { .. }
+            | Event::JobProgress { .. }
+            | Event::AiText { .. }
+            | Event::InlineText { .. }
+    )
+}
+
+/// The text of an event's frame, as one message or as [`ServerFrame::Chunk`] messages.
+pub fn encode_event(event: Event) -> Result<Vec<String>, CodecError> {
+    let text = encode(&ServerFrame::Event(Box::new(event)))?;
+    if text.len() <= CHUNK_BYTES {
+        return Ok(vec![text]);
+    }
+    let mut pieces = Vec::new();
+    let mut rest = text.as_str();
+    while !rest.is_empty() {
+        let mut end = rest.len().min(CHUNK_BYTES);
+        while !rest.is_char_boundary(end) {
+            end -= 1;
+        }
+        let (part, after) = rest.split_at(end);
+        rest = after;
+        pieces.push(encode(&ServerFrame::Chunk {
+            part: part.to_owned(),
+            last: rest.is_empty(),
+        })?);
+    }
+    Ok(pieces)
+}
+
+/// Joins the pieces on the receiving side.
+#[derive(Debug, Default)]
+pub struct Joiner(String);
+
+impl Joiner {
+    /// The next frame, or `None` while it is still in pieces.
+    pub fn push(&mut self, text: &str) -> Result<Option<ServerFrame>, CodecError> {
+        match decode(text)? {
+            ServerFrame::Chunk { part, last } => {
+                if self.0.len() + part.len() > MAX_JOINED_BYTES {
+                    self.0 = String::new();
+                    return Err(CodecError::Malformed("a frame is too large".into()));
+                }
+                self.0.push_str(&part);
+                if !last {
+                    return Ok(None);
+                }
+                match decode(&std::mem::take(&mut self.0))? {
+                    ServerFrame::Chunk { .. } => {
+                        Err(CodecError::Malformed("a piece inside a piece".into()))
+                    }
+                    frame => Ok(Some(frame)),
+                }
+            }
+            frame => Ok(Some(frame)),
+        }
+    }
 }
 
 /// What a front end needs to construct its presenter.
@@ -49,6 +128,8 @@ pub struct Welcome {
     pub dialects: Vec<DialectInfo>,
     /// Each LLM provider, and whether it needs an API key.
     pub llm_providers: Vec<(ProviderId, bool)>,
+    /// What the server allows, so that a front end offers only what works.
+    pub host: HostInfo,
 }
 
 /// A database dialect with owned data, so it can cross the wire.
@@ -146,8 +227,8 @@ pub fn decode<T: DeserializeOwned>(text: &str) -> Result<T, CodecError> {
     serde_json::from_str(text).map_err(|e| CodecError::Malformed(e.to_string()))
 }
 
-/// Largest frame either side accepts. Query results are paged by the row limit, so this bounds a
-/// misbehaving peer, not normal use.
+/// Largest WebSocket message either side accepts. The server sends larger frames in pieces (see
+/// [`ServerFrame::Chunk`]); this bounds a misbehaving peer, not normal use.
 pub const MAX_FRAME_BYTES: usize = 64 * 1024 * 1024;
 
 #[cfg(test)]
@@ -289,6 +370,7 @@ mod tests {
             version: VERSION,
             dialects: vec![info.clone()],
             llm_providers: vec![(ProviderId::new("ollama"), false)],
+            host: HostInfo::default(),
         };
         let back: Welcome = decode(&encode(&welcome).expect("encode")).expect("decode");
         assert_eq!(back, welcome);

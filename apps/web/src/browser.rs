@@ -111,6 +111,7 @@ impl eframe::App for WebApp {
                         .collect();
                     let mut presenter = Presenter::new(dialects, welcome.llm_providers);
                     presenter.set_keymap(Keymap::default());
+                    presenter.set_host(welcome.host);
                     let client = Client::new(presenter, Box::new(connection.into_gateway()));
                     self.stage = Stage::Ready(Box::new(FathomApp::from_client(ui.ctx(), client)));
                 }

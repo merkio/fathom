@@ -29,6 +29,10 @@ fn unavailable(e: keyring::Error) -> SecretError {
 
 #[async_trait]
 impl SecretStore for KeyringSecretStore {
+    fn persistent(&self) -> bool {
+        true
+    }
+
     async fn get(&self, key: &SecretRef) -> Result<Option<SecretString>, SecretError> {
         match self.entry(key)?.get_password() {
             Ok(value) => Ok(Some(SecretString::from(value))),

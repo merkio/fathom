@@ -9,22 +9,29 @@
 //! timeout. It does not terminate TLS: put it behind a reverse proxy or a tunnel to leave the
 //! machine.
 
+mod auth;
+mod socket;
+mod web;
+
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use application::usecases::UseCases;
+use auth::{Gatekeeper, Verdict};
 use axum::Router;
-use axum::extract::State;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade, close_code};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::extract::{ConnectInfo, State};
+use axum::http::{Extensions, HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use backend_local::LocalGateway;
-use client_core::Gateway;
+pub use backend_local::Host;
 use protocol::{ClientFrame, DialectInfo, MAX_FRAME_BYTES, ServerFrame, VERSION, Welcome};
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::SecretString;
+use socket::send;
 use tokio::sync::Notify;
+use tower_http::compression::CompressionLayer;
 use tower_http::services::ServeDir;
 
 /// How long a new connection has to send its `Hello`.
@@ -38,21 +45,42 @@ pub struct ServerConfig {
 }
 
 struct AppState {
-    use_cases: Arc<UseCases>,
+    host: Host,
     token: SecretString,
+    gatekeeper: Gatekeeper,
 }
 
-/// The routes: `GET /ws` (the protocol) and, with `static_dir`, the web front end.
+/// The routes: `GET /ws` (the protocol), `GET /healthz` and, with `static_dir`, the web front
+/// end. Must be called on the tokio runtime that serves them.
 pub fn router(use_cases: Arc<UseCases>, config: ServerConfig) -> Router {
+    let host = Host::new(use_cases, tokio::runtime::Handle::current());
+    router_for(host, config)
+}
+
+/// [`router`] over a host the caller keeps, to stop its jobs when the server ends.
+///
+/// Serve it with `into_make_service_with_connect_info::<SocketAddr>()`, so that wrong tokens
+/// slow down only the address they come from.
+pub fn router_for(host: Host, config: ServerConfig) -> Router {
+    let policy = Arc::new(web::content_security_policy(config.static_dir.as_deref()));
     let state = Arc::new(AppState {
-        use_cases,
+        host,
         token: config.token,
+        gatekeeper: Gatekeeper::default(),
     });
-    let router = Router::new().route("/ws", get(upgrade)).with_state(state);
-    match config.static_dir {
-        Some(dir) => router.fallback_service(ServeDir::new(dir)),
+    let router = Router::new()
+        .route("/ws", get(upgrade))
+        .route("/healthz", get(|| async { "ok" }))
+        .with_state(state);
+    let router = match config.static_dir {
+        Some(dir) => router.fallback_service(
+            Router::new()
+                .fallback_service(ServeDir::new(dir))
+                .layer(CompressionLayer::new()),
+        ),
         None => router,
-    }
+    };
+    router.layer(axum::middleware::from_fn_with_state(policy, web::headers))
 }
 
 /// A browser sends `Origin` on WebSocket handshakes; it must be this server's own origin, so a
@@ -74,32 +102,19 @@ fn origin_allowed(headers: &HeaderMap) -> bool {
 
 async fn upgrade(
     State(state): State<Arc<AppState>>,
+    extensions: Extensions,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Response {
     if !origin_allowed(&headers) {
         return (StatusCode::FORBIDDEN, "origin not allowed").into_response();
     }
+    let from = extensions
+        .get::<ConnectInfo<SocketAddr>>()
+        .map_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED), |a| a.0.ip());
     ws.max_message_size(MAX_FRAME_BYTES)
         .max_frame_size(MAX_FRAME_BYTES)
-        .on_upgrade(move |socket| connection(socket, state))
-}
-
-/// Equal without stopping at the first difference.
-fn same_token(given: &str, expected: &str) -> bool {
-    given.len() == expected.len()
-        && given
-            .bytes()
-            .zip(expected.bytes())
-            .fold(0u8, |diff, (a, b)| diff | (a ^ b))
-            == 0
-}
-
-async fn send(socket: &mut WebSocket, frame: &ServerFrame) -> bool {
-    match protocol::encode(frame) {
-        Ok(text) => socket.send(Message::Text(text.into())).await.is_ok(),
-        Err(_) => false,
-    }
+        .on_upgrade(move |socket| connection(socket, state, from))
 }
 
 async fn reject(socket: &mut WebSocket, reason: &str) {
@@ -119,7 +134,11 @@ async fn reject(socket: &mut WebSocket, reason: &str) {
 }
 
 /// The first frame: `Hello` with the right version and token, within the timeout.
-async fn handshake(socket: &mut WebSocket, state: &AppState) -> Result<(), &'static str> {
+async fn handshake(
+    socket: &mut WebSocket,
+    state: &AppState,
+    from: IpAddr,
+) -> Result<(), &'static str> {
     let first = tokio::time::timeout(HANDSHAKE_TIMEOUT, socket.recv())
         .await
         .map_err(|_| "handshake timed out")?;
@@ -129,24 +148,29 @@ async fn handshake(socket: &mut WebSocket, state: &AppState) -> Result<(), &'sta
     match protocol::decode::<ClientFrame>(&text) {
         Ok(ClientFrame::Hello { version, token }) => {
             if version != VERSION {
-                Err("protocol version mismatch")
-            } else if !same_token(token.expose_secret(), state.token.expose_secret()) {
-                Err("wrong access token")
-            } else {
-                Ok(())
+                return Err("protocol version mismatch");
+            }
+            match state
+                .gatekeeper
+                .check(from, &token, &state.token, HANDSHAKE_TIMEOUT)
+                .await
+            {
+                Verdict::Right => Ok(()),
+                Verdict::Wrong => Err("wrong access token"),
+                Verdict::TooMany => Err("too many wrong access tokens; try again later"),
             }
         }
         _ => Err("expected a Hello frame"),
     }
 }
 
-async fn connection(mut socket: WebSocket, state: Arc<AppState>) {
-    if let Err(reason) = handshake(&mut socket, &state).await {
+async fn connection(mut socket: WebSocket, state: Arc<AppState>, from: IpAddr) {
+    if let Err(reason) = handshake(&mut socket, &state, from).await {
         tracing::warn!(reason, "front end rejected");
         reject(&mut socket, reason).await;
         return;
     }
-    let uc = state.use_cases.clone();
+    let uc = state.host.use_cases();
     let welcome = Welcome {
         version: VERSION,
         dialects: uc
@@ -155,6 +179,7 @@ async fn connection(mut socket: WebSocket, state: Arc<AppState>) {
             .map(|(kind, dialect)| DialectInfo::new(kind, &dialect))
             .collect(),
         llm_providers: uc.llm_providers(),
+        host: uc.host_info(),
     };
     if !send(&mut socket, &ServerFrame::Welcome(welcome)).await {
         return;
@@ -163,29 +188,10 @@ async fn connection(mut socket: WebSocket, state: Arc<AppState>) {
 
     let wake = Arc::new(Notify::new());
     let waker = wake.clone();
-    let gateway = LocalGateway::spawn(uc, Arc::new(move || waker.notify_one()));
-
-    loop {
-        tokio::select! {
-            incoming = socket.recv() => match incoming {
-                Some(Ok(Message::Text(text))) => match protocol::decode::<ClientFrame>(&text) {
-                    Ok(ClientFrame::Command(command)) => gateway.send(*command),
-                    _ => {
-                        reject(&mut socket, "malformed or unexpected frame").await;
-                        break;
-                    }
-                },
-                Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
-                _ => break, // closed, binary frame or transport error
-            },
-            () = wake.notified() => {
-                while let Some(event) = gateway.try_recv() {
-                    if !send(&mut socket, &ServerFrame::Event(Box::new(event))).await {
-                        return;
-                    }
-                }
-            }
-        }
+    let gateway = state.host.connect(Arc::new(move || waker.notify_one()));
+    // Dropping the gateway, when this ends, closes the front end's sessions.
+    if let Some(reason) = socket::run(&mut socket, gateway, wake).await {
+        reject(&mut socket, reason).await;
     }
     tracing::info!("front end disconnected");
 }
