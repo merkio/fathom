@@ -26,7 +26,12 @@ tracing = "0.1"
 # The whole application with real adapters for SQLite, in a headless window.
 domain = { path = "../../core/domain" }
 db-sqlite = { path = "../../integrations/db/db-sqlite" }
+# A folder to export and back up to, and the Parquet encoder the shell registers.
+export-local = { path = "../../integrations/export/export-local" }
+export-parquet = { path = "../../integrations/export/export-parquet" }
 storage-sqlite = { path = "../../integrations/storage/storage-sqlite" }
 secrets-memory = { path = "../../integrations/secrets/secrets-memory" }
 tempfile = "3"
+# To read the restored file with the driver itself.
+tokio = { version = "1", features = ["rt"] }
 gpui-kit = { version = "1.1", default-features = false, features = ["test-support"] }
