@@ -30,7 +30,7 @@ backend-remote = { path = "../../backends/backend-remote" }
 test-support = { path = "../../testing/test-support" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "net"] }
 # Raw messages, as a hand-written client would send them, against the real binary.
-tokio-tungstenite = "0.29"
+tokio-tungstenite = "0.30"
 futures = "0.3"
 serde_json = "1"
 tempfile = "3"
