@@ -248,7 +248,11 @@ impl Backups {
         let password = self.gate.password(&profile, None).await?;
         Ok(Target {
             engine,
-            access: ServerAccess { profile, password },
+            access: ServerAccess {
+                profile,
+                password,
+                isolated: self.gate.policy.is_hosted(),
+            },
         })
     }
 

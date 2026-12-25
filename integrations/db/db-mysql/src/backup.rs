@@ -19,7 +19,6 @@ use ports::{
     RestoreSpec, ServerAccess, ServerInfo, ToolCommand, ToolError, ToolInvocation, ToolRunner,
     Tools,
 };
-use secrecy::{ExposeSecret, SecretString};
 use sqlx::mysql::MySqlConnection;
 use sqlx::{AssertSqlSafe, Connection, Executor, Row};
 
@@ -166,23 +165,44 @@ fn connection_args(profile: &ConnectionProfile, mariadb: bool) -> Vec<String> {
     args
 }
 
+/// A path under which there can be nothing.
+const NOWHERE: &str = "/dev/null/none";
+
+/// Keeps a client from what `--no-defaults` leaves open: the login file `.mylogin.cnf`, the
+/// Oracle Cloud key in `~/.oci` (which a server can ask for, through a client plugin), and a
+/// Kerberos ticket. Neither client looks for TLS certificates or keys that it was not given.
+fn isolate(invocation: &mut ToolInvocation) {
+    // A program run directly finds everything of its user through `HOME`. A command with
+    // arguments of its own (`podman run ...`) needs `HOME`, and what it starts does not see
+    // the files there.
+    if invocation.command.args.is_empty() {
+        invocation.env.push(("HOME".into(), NOWHERE.into()));
+    }
+    invocation
+        .unset
+        .extend(["MYSQL_UNIX_PORT", "MYSQL_HOME", "MARIADB_HOME"].map(str::to_owned));
+    invocation.env.extend(
+        [
+            ("MYSQL_TEST_LOGIN_FILE", NOWHERE.to_owned()),
+            ("KRB5CCNAME", format!("FILE:{NOWHERE}")),
+            ("KRB5_CLIENT_KTNAME", NOWHERE.to_owned()),
+        ]
+        .map(|(k, v)| (k.to_owned(), v)),
+    );
+}
+
 fn invocation(command: ToolCommand, access: &ServerAccess, mariadb: bool) -> ToolInvocation {
     let mut invocation = ToolInvocation::new(command, connection_args(&access.profile, mariadb));
     invocation.unset = ["MYSQL_PWD", "MYSQL_HOST", "MYSQL_TCP_PORT"]
         .map(str::to_owned)
         .into();
     if let Some(password) = &access.password {
-        // An empty one means "none, and do not look for one": the client would go on to the
-        // login file (`.mylogin.cnf`), which `--no-defaults` does not turn off.
-        if password.expose_secret().is_empty() {
-            invocation.secrets.push((
-                "MYSQL_TEST_LOGIN_FILE".into(),
-                SecretString::from("/dev/null"),
-            ));
-        }
         invocation
             .secrets
             .push(("MYSQL_PWD".into(), password.clone()));
+    }
+    if access.isolated {
+        isolate(&mut invocation);
     }
     invocation
 }
@@ -284,6 +304,13 @@ impl MySqlBackup {
         invocation
             .args
             .extend(["--binary-mode", "--local-infile=0"].map(str::to_owned));
+        // Only this client has the option. `/dev/null`: the file must exist. `--loose-`:
+        // clients older than the option only warn.
+        if access.isolated && !server.mariadb {
+            invocation
+                .args
+                .push("--loose-oci-config-file=/dev/null".into());
+        }
         if server.mariadb {
             if !has("--sandbox") {
                 return Err(unsafe_client("--sandbox"));
@@ -836,5 +863,97 @@ mod tests {
         assert!(args.contains(&"--ssl-ca=/ca.pem".to_owned()));
         assert!(!args.iter().any(|a| a.contains("password")));
         assert!(connection_args(&p, true).contains(&"--ssl-verify-server-cert".to_owned()));
+    }
+
+    #[test]
+    fn on_a_server_the_clients_get_nothing_of_the_user_they_run_as() {
+        let run = |command: ToolCommand, mariadb, isolated| {
+            let access = ServerAccess {
+                profile: ConnectionProfile::new("p", DriverKind::new("mysql"), "db.local"),
+                password: None,
+                isolated,
+            };
+            invocation(command, &access, mariadb)
+        };
+        let given = |mariadb, isolated| run(ToolCommand::new("mysqldump"), mariadb, isolated);
+        for mariadb in [false, true] {
+            let tool = given(mariadb, true);
+            assert_eq!(tool.args[0], "--no-defaults");
+            for (name, value) in [
+                ("MYSQL_TEST_LOGIN_FILE", "/dev/null/none"),
+                ("KRB5CCNAME", "FILE:/dev/null/none"),
+                ("KRB5_CLIENT_KTNAME", "/dev/null/none"),
+            ] {
+                assert!(
+                    tool.env.iter().any(|(k, v)| k == name && v == value),
+                    "{name}: {:?}",
+                    tool.env
+                );
+            }
+            assert!(!tool.args.iter().any(|a| a.starts_with("--ssl-ca")));
+            assert!(
+                tool.env
+                    .iter()
+                    .any(|(k, v)| k == "HOME" && v == "/dev/null/none")
+            );
+            assert!(tool.unset.iter().any(|u| u == "MYSQL_PWD"));
+            assert!(given(mariadb, false).env.is_empty());
+        }
+        // A container command keeps its `HOME`.
+        let words = ["podman", "run", "mysqldump"].map(str::to_owned).to_vec();
+        let wrapped = run(ToolCommand::from_words(words).expect("words"), false, true);
+        assert!(!wrapped.env.iter().any(|(k, _)| k == "HOME"));
+        assert!(
+            wrapped
+                .env
+                .iter()
+                .any(|(k, _)| k == "MYSQL_TEST_LOGIN_FILE")
+        );
+    }
+
+    /// Answers as a client that has the options Fathom needs.
+    struct Helps;
+
+    #[async_trait]
+    impl ToolRunner for Helps {
+        async fn output(&self, tool: ToolInvocation) -> Result<String, BackupError> {
+            Ok(if tool.args.iter().any(|a| a == "--version") {
+                "mysql  Ver 8.4.0 for Linux on x86_64".into()
+            } else {
+                "--binary-mode --sandbox --local-infile".into()
+            })
+        }
+        async fn run(
+            &self,
+            _: ToolInvocation,
+            _: Option<&mut dyn ByteSource>,
+            _: Option<&mut dyn ByteSink>,
+            _: &dyn Cancellation,
+        ) -> Result<(), BackupError> {
+            Err(BackupError::Cancelled)
+        }
+    }
+
+    #[test]
+    fn the_restoring_client_is_given_no_oracle_cloud_key_on_a_server() {
+        let engine = MySqlBackup::new(Arc::new(Helps), Tools::default());
+        let server = Server::parse("8.4.0");
+        for isolated in [true, false] {
+            let access = ServerAccess {
+                profile: ConnectionProfile::new("p", DriverKind::new("mysql"), "db.local"),
+                password: None,
+                isolated,
+            };
+            let tool =
+                futures::executor::block_on(engine.client(&access, &server)).expect("a client");
+            assert_eq!(
+                tool.args
+                    .iter()
+                    .any(|a| a == "--loose-oci-config-file=/dev/null"),
+                isolated,
+                "{:?}",
+                tool.args
+            );
+        }
     }
 }

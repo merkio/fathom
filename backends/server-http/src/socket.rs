@@ -8,13 +8,18 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::ws::{Message, WebSocket};
 use backend_local::LocalGateway;
 use client_core::{Event, Gateway};
 use futures_util::{SinkExt, StreamExt};
+use hyper::upgrade::Upgraded;
+use hyper_util::rt::TokioIo;
 use protocol::{ClientFrame, ServerFrame};
 use tokio::sync::{Notify, mpsc};
 use tokio::time::Instant;
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::Message;
+
+pub(crate) type Socket = WebSocketStream<TokioIo<Upgraded>>;
 
 /// How often the server asks a quiet front end whether it is there.
 const PING_EVERY: Duration = Duration::from_secs(30);
@@ -81,7 +86,7 @@ where
                     }
                     None => return,
                 },
-                _ = ping.tick() => Message::Ping(Vec::new().into()),
+                _ = ping.tick() => Message::Ping(Default::default()),
             },
         };
         match tokio::time::timeout(SEND_TIMEOUT, sink.send(message)).await {
@@ -94,7 +99,7 @@ where
 /// Passes commands to the gateway and its events back until either side ends. Returns why the
 /// front end was refused, if it was.
 pub(crate) async fn run(
-    socket: &mut WebSocket,
+    socket: &mut Socket,
     gateway: LocalGateway,
     wake: Arc<Notify>,
 ) -> Option<&'static str> {
@@ -137,7 +142,7 @@ pub(crate) async fn run(
 }
 
 /// Sends one frame on a socket that is not split.
-pub(crate) async fn send(socket: &mut WebSocket, frame: &ServerFrame) -> bool {
+pub(crate) async fn send(socket: &mut Socket, frame: &ServerFrame) -> bool {
     match protocol::encode(frame) {
         Ok(text) => socket.send(Message::Text(text.into())).await.is_ok(),
         Err(_) => false,

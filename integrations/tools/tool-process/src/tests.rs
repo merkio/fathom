@@ -149,3 +149,17 @@ async fn arguments_are_never_interpreted_by_a_shell() {
         "$(echo no) `echo no` ; rm"
     );
 }
+
+#[tokio::test]
+async fn the_tool_gets_the_variables_it_is_given_and_not_those_taken_away() {
+    let mut invocation = sh("printf '%s|%s' \"$PGSSLCERT\" \"${HOME-unset}\"");
+    invocation
+        .env
+        .push(("PGSSLCERT".into(), "/dev/null/none".into()));
+    invocation.unset.push("HOME".into());
+    let output = ProcessRunner::new()
+        .output(invocation)
+        .await
+        .expect("output");
+    assert_eq!(output.trim(), "/dev/null/none|unset");
+}

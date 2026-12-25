@@ -407,7 +407,9 @@ It listens on localhost only and refuses other addresses unless `FATHOM_SERVER_A
 (the connection is plain text and carries database passwords: put TLS in front). Every front end
 must present the access token (`FATHOM_SERVER_TOKEN`, random by default), and browsers must come
 from the server's own origin. Wrong tokens from one address are answered ever more slowly (behind
-a reverse proxy, that is the proxy's address). `GET /healthz` answers `ok` without a token, for
+a reverse proxy, that is the proxy's address). Until its token is accepted a connection may send
+one message of at most 16 KiB, and only 64 such connections (16 from one address) may wait at
+once. `GET /healthz` answers `ok` without a token, for
 containers. Files are served with a strict Content-Security-Policy, `nosniff`, no framing,
 compression, and caching by name (hashed assets for good, pages never).
 
@@ -425,6 +427,11 @@ sends, also a hand-written message:
   and hosts that are paths, are refused. Declared connections may use them.
 - **No ambient passwords:** a connection without a password does not pick up the server's
   `PGPASSWORD` or password files.
+- **Nothing of the server user's own for the backup tools:** `pg_dump`, `pg_restore` and `psql`
+  get no certificate, key, CA, password or service file and no Kerberos ticket that the
+  connection does not name (`sslmode=verify-full` checks against the system's roots;
+  `verify-ca` needs a CA named in a declared connection). The MySQL and MariaDB clients get no
+  login file, ticket or Oracle Cloud key.
 - `[backup.tools]` is read from the file only.
 
 The desktop app has none of these limits. A server **can** be told to connect to any host and

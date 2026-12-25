@@ -11,6 +11,7 @@
 
 mod auth;
 mod socket;
+mod upgrade;
 mod web;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -21,18 +22,24 @@ use std::time::Duration;
 use application::usecases::UseCases;
 use auth::{Gatekeeper, Verdict};
 use axum::Router;
-use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade, close_code};
-use axum::extract::{ConnectInfo, State};
-use axum::http::{Extensions, HeaderMap, StatusCode, header};
+use axum::extract::{ConnectInfo, Request, State};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 pub use backend_local::Host;
+use futures_util::SinkExt;
+use hyper_util::rt::TokioIo;
 use protocol::{ClientFrame, DialectInfo, MAX_FRAME_BYTES, ServerFrame, VERSION, Welcome};
 use secrecy::SecretString;
-use socket::send;
+use socket::{Socket, send};
 use tokio::sync::Notify;
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Role, WebSocketConfig};
 use tower_http::compression::CompressionLayer;
 use tower_http::services::ServeDir;
+use upgrade::{Place, Waiting};
 
 /// How long a new connection has to send its `Hello`.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -48,6 +55,7 @@ struct AppState {
     host: Host,
     token: SecretString,
     gatekeeper: Gatekeeper,
+    waiting: Waiting,
 }
 
 /// The routes: `GET /ws` (the protocol), `GET /healthz` and, with `static_dir`, the web front
@@ -67,6 +75,7 @@ pub fn router_for(host: Host, config: ServerConfig) -> Router {
         host,
         token: config.token,
         gatekeeper: Gatekeeper::default(),
+        waiting: Waiting::default(),
     });
     let router = Router::new()
         .route("/ws", get(upgrade))
@@ -100,51 +109,67 @@ fn origin_allowed(headers: &HeaderMap) -> bool {
         .is_some_and(|(_, authority)| authority.eq_ignore_ascii_case(host))
 }
 
-async fn upgrade(
-    State(state): State<Arc<AppState>>,
-    extensions: Extensions,
-    headers: HeaderMap,
-    ws: WebSocketUpgrade,
-) -> Response {
-    if !origin_allowed(&headers) {
+async fn upgrade(State(state): State<Arc<AppState>>, request: Request) -> Response {
+    if !origin_allowed(request.headers()) {
         return (StatusCode::FORBIDDEN, "origin not allowed").into_response();
     }
-    let from = extensions
+    let from = request
+        .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED), |a| a.0.ip());
-    ws.max_message_size(MAX_FRAME_BYTES)
-        .max_frame_size(MAX_FRAME_BYTES)
-        .on_upgrade(move |socket| connection(socket, state, from))
+    let Some(place) = state.waiting.enter(from) else {
+        tracing::warn!("too many front ends waiting to say hello");
+        return (StatusCode::SERVICE_UNAVAILABLE, "too many connections").into_response();
+    };
+    let (response, upgraded) = match upgrade::accept(request) {
+        Ok(accepted) => accepted,
+        Err(refused) => return *refused,
+    };
+    tokio::spawn(async move {
+        if let Ok(upgraded) = upgraded.await {
+            connection(TokioIo::new(upgraded), state, from, place).await;
+        }
+    });
+    response
 }
 
-async fn reject(socket: &mut WebSocket, reason: &str) {
-    send(
-        socket,
-        &ServerFrame::Rejected {
-            reason: reason.to_owned(),
-        },
-    )
-    .await;
-    let _ = socket
-        .send(Message::Close(Some(CloseFrame {
-            code: close_code::POLICY,
-            reason: reason.to_owned().into(),
-        })))
+/// A WebSocket on a connection whose upgrade is done.
+async fn websocket(stream: TokioIo<hyper::upgrade::Upgraded>) -> Socket {
+    let limits = WebSocketConfig::default()
+        .max_message_size(Some(MAX_FRAME_BYTES))
+        .max_frame_size(Some(MAX_FRAME_BYTES));
+    WebSocketStream::from_raw_socket(stream, Role::Server, Some(limits)).await
+}
+
+async fn reject(socket: &mut Socket, reason: &str) {
+    let refusal = async {
+        send(
+            socket,
+            &ServerFrame::Rejected {
+                reason: reason.to_owned(),
+            },
+        )
         .await;
+        let _ = socket
+            .send(Message::Close(Some(CloseFrame {
+                code: CloseCode::Policy,
+                reason: reason.to_owned().into(),
+            })))
+            .await;
+    };
+    // A sender that does not read is not waited for.
+    let _ = tokio::time::timeout(HANDSHAKE_TIMEOUT, refusal).await;
 }
 
-/// The first frame: `Hello` with the right version and token, within the timeout.
+/// The first message: `Hello` with the right version and token, within the timeout.
 async fn handshake(
-    socket: &mut WebSocket,
+    stream: &mut TokioIo<hyper::upgrade::Upgraded>,
     state: &AppState,
     from: IpAddr,
 ) -> Result<(), &'static str> {
-    let first = tokio::time::timeout(HANDSHAKE_TIMEOUT, socket.recv())
+    let text = tokio::time::timeout(HANDSHAKE_TIMEOUT, upgrade::first_message(stream))
         .await
-        .map_err(|_| "handshake timed out")?;
-    let Some(Ok(Message::Text(text))) = first else {
-        return Err("expected a Hello frame");
-    };
+        .map_err(|_| "handshake timed out")??;
     match protocol::decode::<ClientFrame>(&text) {
         Ok(ClientFrame::Hello { version, token }) => {
             if version != VERSION {
@@ -164,12 +189,21 @@ async fn handshake(
     }
 }
 
-async fn connection(mut socket: WebSocket, state: Arc<AppState>, from: IpAddr) {
-    if let Err(reason) = handshake(&mut socket, &state, from).await {
+async fn connection(
+    mut stream: TokioIo<hyper::upgrade::Upgraded>,
+    state: Arc<AppState>,
+    from: IpAddr,
+    place: Place,
+) {
+    let accepted = handshake(&mut stream, &state, from).await;
+    let mut socket = websocket(stream).await;
+    if let Err(reason) = accepted {
         tracing::warn!(reason, "front end rejected");
         reject(&mut socket, reason).await;
         return;
     }
+    // Known now: no longer one of those waiting.
+    drop(place);
     let uc = state.host.use_cases();
     let welcome = Welcome {
         version: VERSION,

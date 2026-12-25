@@ -16,7 +16,6 @@ use ports::{
     BackupEngine, BackupError, BackupSummary, ByteSink, ByteSource, Cancellation, DbError,
     RestoreSpec, ServerAccess, ServerInfo, ToolError, ToolInvocation, ToolRunner, Tools,
 };
-use secrecy::{ExposeSecret, SecretString};
 use sqlx::postgres::{PgConnectOptions, PgConnection};
 use sqlx::{AssertSqlSafe, ConnectOptions, Connection, Row};
 
@@ -78,6 +77,59 @@ fn conninfo(profile: &ConnectionProfile, database: &str) -> String {
         .map(|(k, v)| format!("{k}={}", conninfo_value(&v)))
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// A path under which there can be nothing.
+const NOWHERE: &str = "/dev/null/none";
+
+/// Keeps libpq from everything of the user it runs as that the connection does not name: the
+/// files in `~/.postgresql`, the password and service files, the variables that stand for
+/// connection settings, and a Kerberos ticket. What the connection string names still wins.
+fn isolate(invocation: &mut ToolInvocation, profile: &ConnectionProfile) {
+    let named = |key: &str| {
+        profile
+            .options
+            .get(key)
+            .is_some_and(|v| !v.trim().is_empty())
+    };
+    invocation.unset.extend(
+        [
+            "PGSSLMODE",
+            "PGSSLNEGOTIATION",
+            "PGREQUIRESSL",
+            "PGCHANNELBINDING",
+            "PGREQUIREAUTH",
+            "PGOPTIONS",
+            "PGTARGETSESSIONATTRS",
+        ]
+        .map(str::to_owned),
+    );
+    let mut env: Vec<(&str, String)> = [
+        "PGPASSFILE",
+        "PGSERVICEFILE",
+        "PGSYSCONFDIR",
+        "PGSSLCERT",
+        "PGSSLKEY",
+        "PGSSLCRL",
+        "PGSSLCRLDIR",
+        "KRB5_CLIENT_KTNAME",
+    ]
+    .map(|name| (name, NOWHERE.to_owned()))
+    .into();
+    env.push(("KRB5CCNAME", format!("FILE:{NOWHERE}")));
+    env.push(("PGGSSENCMODE", "disable".into()));
+    // Checking the host name without a CA of its own means the system's roots, which is what
+    // the session itself trusts.
+    let verify_full = profile.options.get("sslmode").map(|m| m.trim()) == Some("verify-full");
+    let roots = if verify_full { "system" } else { NOWHERE };
+    env.push(("PGSSLROOTCERT", roots.into()));
+    // libpq 16 and newer; older ones ignore it and find no certificate at `PGSSLCERT`.
+    if !named("sslcert") {
+        env.push(("PGSSLCERTMODE", "disable".into()));
+    }
+    invocation
+        .env
+        .extend(env.into_iter().map(|(k, v)| (k.to_owned(), v)));
 }
 
 /// The version number in what `--version` prints ("pg_dump (PostgreSQL) 18.1 (Debian ...)").
@@ -246,16 +298,12 @@ impl PostgresBackup {
             .map(str::to_owned)
             .into();
         if let Some(password) = &access.password {
-            // An empty one means "none, and do not look for one": libpq would go on to the
-            // password file of whoever runs Fathom.
-            if password.expose_secret().is_empty() {
-                invocation
-                    .secrets
-                    .push(("PGPASSFILE".into(), SecretString::from("/dev/null")));
-            }
             invocation
                 .secrets
                 .push(("PGPASSWORD".into(), password.clone()));
+        }
+        if access.isolated {
+            isolate(&mut invocation, &access.profile);
         }
         invocation
     }
@@ -725,5 +773,70 @@ mod tests {
         }
         assert!(can_restrict((18, 0)) && can_restrict((16, 10)) && can_restrict((13, 22)));
         assert!(!can_restrict((16, 9)) && !can_restrict((12, 30)));
+    }
+
+    fn given(options: &[(&str, &str)], isolated: bool) -> ToolInvocation {
+        let mut profile = ConnectionProfile::new("p", DriverKind::new("postgres"), "db.local");
+        for (k, v) in options {
+            profile.options.insert((*k).into(), (*v).into());
+        }
+        let access = ServerAccess {
+            profile,
+            password: None,
+            isolated,
+        };
+        let tool = ToolInvocation::new(ports::ToolCommand::new("pg_dump"), Vec::new());
+        PostgresBackup::connected(tool, &access, "d")
+    }
+
+    fn env<'a>(tool: &'a ToolInvocation, name: &str) -> Option<&'a str> {
+        tool.env
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+    }
+
+    #[test]
+    fn on_a_server_the_tools_get_nothing_of_the_user_they_run_as() {
+        let tool = given(&[], true);
+        for name in [
+            "PGPASSFILE",
+            "PGSERVICEFILE",
+            "PGSYSCONFDIR",
+            "PGSSLCERT",
+            "PGSSLKEY",
+            "PGSSLROOTCERT",
+            "PGSSLCRL",
+            "PGSSLCRLDIR",
+            "KRB5_CLIENT_KTNAME",
+        ] {
+            assert_eq!(env(&tool, name), Some(NOWHERE), "{name}");
+        }
+        assert_eq!(env(&tool, "PGSSLCERTMODE"), Some("disable"));
+        assert_eq!(env(&tool, "PGGSSENCMODE"), Some("disable"));
+        assert_eq!(env(&tool, "KRB5CCNAME"), Some("FILE:/dev/null/none"));
+        for name in [
+            "PGSERVICE",
+            "PGSSLMODE",
+            "PGHOSTADDR",
+            "PGPASSWORD",
+            "PGOPTIONS",
+        ] {
+            assert!(tool.unset.iter().any(|u| u == name), "{name}");
+        }
+        assert!(tool.secrets.is_empty());
+
+        // What the connection names goes in the connection string, which wins.
+        let tool = given(&[("sslcert", "/c.pem"), ("sslmode", "verify-full")], true);
+        assert_eq!(env(&tool, "PGSSLCERTMODE"), None);
+        assert_eq!(env(&tool, "PGSSLROOTCERT"), Some("system"));
+        assert!(tool.args.iter().any(|a| a.contains("sslcert='/c.pem'")));
+    }
+
+    #[test]
+    fn on_the_desktop_the_tools_keep_the_users_own_files() {
+        let tool = given(&[], false);
+        assert!(tool.env.is_empty(), "{:?}", tool.env);
+        assert!(!tool.unset.iter().any(|u| u == "PGSSLMODE"));
     }
 }
