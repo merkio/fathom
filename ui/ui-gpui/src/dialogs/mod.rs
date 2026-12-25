@@ -16,6 +16,7 @@ use gpui_kit::{
 
 use crate::model::Model;
 use crate::theme::palette;
+use crate::widgets::muted as subtitle;
 
 /// A dialog to show: its contents, how wide it is, and what it is called.
 pub(crate) struct Built {
@@ -37,18 +38,13 @@ pub(crate) fn build(
         Dialog::ConnectionForm => connection::build(m, window, cx),
         Dialog::Instances => instances::build(m, window, cx),
         Dialog::Palette => palette::build(m, window, cx),
-        Dialog::Review => review::build(m, cx),
+        Dialog::Review => review::build(m, window, cx),
         Dialog::SwitchDatabase => simple::switch(m, cx),
         Dialog::DeleteConnection => simple::delete_connection(m, cx),
         Dialog::CellViewer => simple::viewer(m, window, cx),
         Dialog::SaveQuery => simple::save_query(m, window, cx),
         Dialog::Shortcuts => simple::shortcuts(m, cx),
     }
-}
-
-/// The line under a dialog's title.
-fn subtitle(text: impl Into<SharedString>, cx: &App) -> Div {
-    div().text_color(palette(cx).text_muted).child(text.into())
 }
 
 /// The row of buttons at the bottom.

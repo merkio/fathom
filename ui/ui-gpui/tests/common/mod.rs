@@ -7,8 +7,9 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::Duration;
 
-use application::usecases::{UiPrefs, WindowLayout};
+use application::usecases::{HostInfo, UiPrefs, WindowLayout};
 use client_core::keymap::Keymap;
+use client_core::presenter::Dialog;
 use client_core::{Client, Command, Event, Gateway, Notify, Presenter, SessionId, TabId};
 use domain::{
     Catalog, Column, ConnectionId, ConnectionProfile, DataType, DatabaseInfo, DatabaseList,
@@ -127,6 +128,7 @@ pub struct Start {
     pub keys: Vec<(&'static str, &'static str)>,
     pub layout: WindowLayout,
     pub size: (f32, f32),
+    pub host: Option<HostInfo>,
 }
 
 impl Default for Start {
@@ -135,6 +137,7 @@ impl Default for Start {
             keys: Vec::new(),
             layout: WindowLayout::default(),
             size: (1280., 800.),
+            host: None,
         }
     }
 }
@@ -166,6 +169,7 @@ impl<'a, C: Context> Harness<'a, C> {
         let mut layout = start.layout;
         layout.width.get_or_insert(start.size.0);
         layout.height.get_or_insert(start.size.1);
+        let host = start.host;
         let keys = start
             .keys
             .iter()
@@ -179,6 +183,9 @@ impl<'a, C: Context> Harness<'a, C> {
                         *woken.borrow_mut() = Some(notify);
                         let mut presenter = Presenter::new(dialects(), Vec::new());
                         presenter.set_keymap(Keymap::with_overrides(&keys));
+                        if let Some(host) = host {
+                            presenter.set_host(host);
+                        }
                         Client::new(presenter, Box::new(gateway))
                     }),
                     layout,
@@ -450,6 +457,17 @@ impl<'a, C: Context> Harness<'a, C> {
         let tab = self.presenter(|p| p.selected).expect("a tab is open");
         self.sent();
         Server { id, tab }
+    }
+
+    /// What the editor of the selected tab holds.
+    pub fn text(&mut self) -> String {
+        self.presenter(|p| p.selected_tab().map(|t| t.text.clone()))
+            .unwrap_or_default()
+    }
+
+    /// The questions and forms on screen.
+    pub fn dialog(&mut self) -> Option<Dialog> {
+        self.presenter(Presenter::top_dialog)
     }
 
     /// Runs what is typed and answers with a result.

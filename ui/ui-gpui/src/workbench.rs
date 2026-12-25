@@ -8,6 +8,7 @@ use client_core::keymap::Action;
 use client_core::presenter::{Dialog, Presenter, RightPanel, Status};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogId;
+use gpui_kit::component::input::EditorState;
 use gpui_kit::component::menu::{AppMenuBar, DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel, v_resizable};
@@ -163,6 +164,11 @@ impl Workbench {
 
     pub fn model(&self) -> &Entity<Model> {
         &self.model
+    }
+
+    /// The selected tab's editor, where the platform's input method writes.
+    pub fn editor_state(&self, cx: &App) -> Option<Entity<EditorState>> {
+        self.editor.read(cx).state(cx).map(|(_, state)| state)
     }
 
     /// A keystroke, before any widget sees it: the configured shortcuts work wherever the

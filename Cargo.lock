@@ -11131,6 +11131,7 @@ dependencies = [
  "domain",
  "futures",
  "gpui-kit",
+ "secrecy",
  "sql-tools",
 ]
 

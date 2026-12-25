@@ -22,12 +22,19 @@ pub(crate) fn section_label(text: &str, cx: &App) -> Div {
 }
 
 /// A line of muted text.
-pub(crate) fn muted(text: impl Into<SharedString>, cx: &App) -> Div {
-    div().text_color(palette(cx).text_muted).child(text.into())
+pub(crate) fn muted<T: Into<SharedString>>(
+    text: T,
+    cx: &App,
+) -> impl StatefulInteractiveElement + ParentElement + Styled + IntoElement + use<T> {
+    let text = text.into();
+    said(text.clone(), text).text_color(palette(cx).text_muted)
 }
 
 /// The second, smaller line under something.
-pub(crate) fn note(text: impl Into<SharedString>, cx: &App) -> Div {
+pub(crate) fn note<T: Into<SharedString>>(
+    text: T,
+    cx: &App,
+) -> impl StatefulInteractiveElement + ParentElement + Styled + IntoElement + use<T> {
     muted(text, cx).text_size(px(12.))
 }
 

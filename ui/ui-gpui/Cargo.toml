@@ -20,6 +20,8 @@ gpui-kit = { version = "1.1", default-features = false, features = ["gpui-pre", 
 futures = "0.3"
 
 [dev-dependencies]
+# Looking at the password a command carries.
+secrecy = "0.10"
 gpui-kit = { version = "1.1", default-features = false, features = ["test-support"] }
 
 # Renders every screen to images (needs a GPU driver; software Vulkan will do), so it runs on

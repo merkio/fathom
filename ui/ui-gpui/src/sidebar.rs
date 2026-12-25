@@ -7,14 +7,14 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyView, Context, Entity, IntoElement, Render, Role, Subscription, TestSupportExt as _, Window,
-    div, px,
+    AnyView, Context, Entity, IntoElement, Render, Role, SharedString, Subscription,
+    TestSupportExt as _, Window, div, px,
 };
 
 use crate::explorer::Explorer;
 use crate::model::{Changed, Model};
 use crate::theme::palette;
-use crate::widgets::{muted, note, section_label};
+use crate::widgets::{muted, note, said, section_label};
 
 pub(crate) struct Sidebar {
     model: Entity<Model>,
@@ -250,11 +250,11 @@ impl Render for Sidebar {
                             ),
                     ),
             )
-            .children(
-                problems
-                    .into_iter()
-                    .map(|m| div().text_size(px(12.)).text_color(p.danger).child(m)),
-            )
+            .children(problems.into_iter().map(|m| {
+                said(SharedString::from(m.clone()), m)
+                    .text_size(px(12.))
+                    .text_color(p.danger)
+            }))
             .map(|d| {
                 if empty {
                     d.child(

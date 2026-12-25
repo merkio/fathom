@@ -6,7 +6,8 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Disableable as _, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Entity, IntoElement, Render, Subscription, TestSupportExt as _, Window, div, px,
+    App, Context, Entity, FocusHandle, IntoElement, Render, Subscription, TestSupportExt as _,
+    Window, div, px,
 };
 
 use super::{Built, footer, subtitle, tell};
@@ -16,6 +17,8 @@ use crate::widgets::{band, muted, said, section_label};
 
 struct Review {
     model: Entity<Model>,
+    /// The keyboard starts on Cancel, so that Enter neither applies nor takes a change back.
+    cancel: FocusHandle,
     _subscription: Subscription,
 }
 
@@ -150,6 +153,7 @@ impl Render for Review {
                             .when(applying, |d| d.child(Spinner::new().small()))
                             .child(tell(
                                 Button::new("cancel-review")
+                                    .track_focus(&self.cancel)
                                     .outline()
                                     .label("Cancel")
                                     .disabled(applying),
@@ -171,11 +175,15 @@ impl Render for Review {
     }
 }
 
-pub(super) fn build(model: Entity<Model>, cx: &mut App) -> Built {
+pub(super) fn build(model: Entity<Model>, window: &mut Window, cx: &mut App) -> Built {
+    let cancel = cx.focus_handle();
+    let focus = cancel.clone();
+    window.defer(cx, move |window, cx| focus.focus(window, cx));
     let view = cx.new(|cx| {
         let subscription = cx.subscribe(&model, |_, _, _: &Changed, cx| cx.notify());
         Review {
             model,
+            cancel,
             _subscription: subscription,
         }
     });

@@ -87,7 +87,7 @@ impl EditorPane {
         self.model.read(cx).presenter().selected
     }
 
-    fn state(&self, cx: &App) -> Option<(TabId, Entity<EditorState>)> {
+    pub fn state(&self, cx: &App) -> Option<(TabId, Entity<EditorState>)> {
         let tab = self.selected(cx)?;
         Some((tab, self.slots.get(&tab)?.state.clone()))
     }
