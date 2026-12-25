@@ -85,6 +85,20 @@ impl Presenter {
             .min()
     }
 
+    /// Saves what changed, now: the application is quitting.
+    pub fn flush_tabs(&mut self) {
+        let now = Instant::now();
+        let changed: Vec<ConnectionId> = self
+            .tab_sync
+            .iter()
+            .filter(|(c, s)| self.differs(**c, &s.stored))
+            .map(|(c, _)| *c)
+            .collect();
+        for connection in changed {
+            self.write_tabs(connection, now);
+        }
+    }
+
     /// Saves what changed and stops saving: the connection is about to close.
     pub(super) fn flush_tabs_of(&mut self, connection: ConnectionId) {
         if let Some(sync) = self.tab_sync.get(&connection)

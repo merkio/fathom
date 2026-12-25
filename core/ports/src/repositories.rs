@@ -46,6 +46,16 @@ pub trait QueryHistoryRepository: Send + Sync {
 pub trait SettingsRepository: Send + Sync {
     async fn get(&self, key: &str) -> Result<Option<String>, StorageError>;
     async fn set(&self, key: &str, value: &str) -> Result<(), StorageError>;
+    /// Replaces a value with `change` of the stored one. A store that several programs may
+    /// share does it as one step, so that neither loses what the other wrote.
+    async fn update(
+        &self,
+        key: &str,
+        change: &(dyn Fn(Option<String>) -> String + Send + Sync),
+    ) -> Result<(), StorageError> {
+        let value = change(self.get(key).await?);
+        self.set(key, &value).await
+    }
 }
 
 /// Named queries the user saved.

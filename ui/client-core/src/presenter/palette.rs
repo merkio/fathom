@@ -314,7 +314,7 @@ impl Presenter {
                 Some(self.prefs.theme == ThemePreference::System),
             ),
         ];
-        items.retain(|it| matches(&state.query, it));
+        items.retain(|it| self.draws(&it.action) && matches(&state.query, it));
         // Matches in the title come before matches that are only in the description.
         items.sort_by_key(|it| !title_matches(&state.query, it));
 
@@ -379,6 +379,19 @@ impl Presenter {
             );
         }
         items
+    }
+
+    /// Whether the front end draws what a command leads to.
+    fn draws(&self, action: &PaletteAction) -> bool {
+        use PaletteAction::*;
+        let f = self.features;
+        match action {
+            ExportResults | ExportJobs => f.export,
+            SaveScript | OpenScript | StorageConnections => f.storage,
+            BackupDatabases | RestoreBackup | BackupHistory => f.backup,
+            ToggleInlineAi => f.ai,
+            _ => true,
+        }
     }
 
     /// Moves the highlight (wrapping) within the current results.

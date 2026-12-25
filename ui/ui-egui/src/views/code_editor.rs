@@ -12,12 +12,12 @@ use eframe::egui::{
     text::{CCursor, CCursorRange, LayoutJob},
     text_edit::TextEditState,
 };
-use sql_tools::{Diagnostic, SignatureHelp, Suggestion, SuggestionKind, SyntaxClass, highlight};
+use sql_tools::{Diagnostic, SignatureHelp, Suggestion, SyntaxClass, highlight};
 use std::time::Instant;
 
 use client_core::bridge::TabId;
 use client_core::keymap::Action;
-use client_core::presenter::Presenter;
+use client_core::presenter::{EditorKey, Presenter, kind_tag};
 
 const POPUP_MAX_HEIGHT: f32 = 220.0;
 
@@ -79,10 +79,6 @@ fn char_to_byte(text: &str, char_index: usize) -> usize {
         .map_or(text.len(), |(b, _)| b)
 }
 
-fn set_cursor(ctx: &egui::Context, id: Id, text: &str, byte: usize) {
-    select(ctx, id, text, byte..byte);
-}
-
 fn select(ctx: &egui::Context, id: Id, text: &str, bytes: Range<usize>) {
     let mut state = TextEditState::load(ctx, id).unwrap_or_default();
     let at = |byte| CCursor::new(byte_to_char(text, byte));
@@ -118,34 +114,41 @@ fn text_of(p: &Presenter, tab: TabId) -> String {
 
 /// Puts the cursor after an accepted suggestion, or selects its first placeholder.
 fn accept(ctx: &egui::Context, p: &mut Presenter, tab: TabId, id: Id, suggestion: &Suggestion) {
-    if let Some(cursor) = p.accept_suggestion(tab, suggestion) {
-        let range = p.placeholder(tab).unwrap_or(cursor..cursor);
-        // A suggestion without placeholders leaves the cursor at its end.
-        let range = if suggestion.placeholders.is_empty() {
-            cursor..cursor
-        } else {
-            range
-        };
+    if let Some(range) = p.accept_completion(tab, suggestion) {
         select(ctx, id, &text_of(p, tab), range);
     }
 }
 
-fn kind_tag(kind: SuggestionKind) -> &'static str {
-    match kind {
-        SuggestionKind::Keyword => "kw",
-        SuggestionKind::Function => "fn",
-        SuggestionKind::Schema => "sch",
-        SuggestionKind::Table => "tbl",
-        SuggestionKind::View => "view",
-        SuggestionKind::Column => "col",
-        SuggestionKind::Join => "join",
-        SuggestionKind::Inline => "ai",
-        SuggestionKind::Cte => "cte",
-        SuggestionKind::Alias => "name",
-        SuggestionKind::Snippet => "snip",
-        SuggestionKind::Expand => "*",
-        SuggestionKind::Type => "type",
-        SuggestionKind::Name => "word",
+/// Offers the pressed keys to the presenter, which takes the ones the popup, a snippet, the
+/// ghost text or signature help want.
+fn take_keys(ctx: &egui::Context, p: &mut Presenter, tab: TabId, id: Id, cursor: usize) {
+    // Shift first: a plain Tab would match it too.
+    for (modifiers, key, pressed) in [
+        (Modifiers::NONE, Key::ArrowDown, EditorKey::Down),
+        (Modifiers::NONE, Key::ArrowUp, EditorKey::Up),
+        (Modifiers::NONE, Key::Escape, EditorKey::Escape),
+        (Modifiers::NONE, Key::Enter, EditorKey::Enter),
+        (Modifiers::SHIFT, Key::Tab, EditorKey::BackTab),
+        (Modifiers::NONE, Key::Tab, EditorKey::Tab),
+    ] {
+        let mut wanted = false;
+        ctx.input_mut(|i| {
+            // Looked at first and only consumed when the presenter takes it.
+            let at = i.events.iter().position(|e| {
+                matches!(e, egui::Event::Key { key: k, pressed: true, modifiers: m, .. }
+                    if *k == key && m.matches_logically(modifiers))
+            });
+            wanted = at.is_some();
+        });
+        if !wanted {
+            continue;
+        }
+        if let Some(effect) = p.editor_key(tab, cursor, pressed) {
+            ctx.input_mut(|i| i.consume_key(modifiers, key));
+            if let Some(range) = effect.select {
+                select(ctx, id, &text_of(p, tab), range);
+            }
+        }
     }
 }
 
@@ -195,52 +198,7 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter, tab: TabId, height: f32) {
             if p.fired(Action::Autocomplete) {
                 p.request_popup(tab, cursor);
             }
-            let shown = p.popup(tab, cursor);
-            let key = |modifiers, key| ctx.input_mut(|i| i.consume_key(modifiers, key));
-            if !shown.is_empty() {
-                let n = shown.len();
-                if key(Modifiers::NONE, Key::ArrowDown) {
-                    p.move_selection(tab, 1, n);
-                }
-                if key(Modifiers::NONE, Key::ArrowUp) {
-                    p.move_selection(tab, -1, n);
-                }
-                if key(Modifiers::NONE, Key::Escape) {
-                    p.dismiss_popup(tab, cursor);
-                }
-                // Enter is a new line unless the user asked for a suggestion.
-                let entered = p.enter_accepts(tab, cursor) && key(Modifiers::NONE, Key::Enter);
-                if entered || key(Modifiers::NONE, Key::Tab) {
-                    let chosen = p
-                        .selected_tab()
-                        .map_or(0, |t| t.completion.selected)
-                        .min(n - 1);
-                    accept(&ctx, p, tab, edit_id, &shown[chosen]);
-                }
-            } else if p.placeholder(tab).is_some() {
-                // Shift first: a plain Tab would match it too.
-                let next = if key(Modifiers::SHIFT, Key::Tab) {
-                    p.next_placeholder(tab, true)
-                } else if key(Modifiers::NONE, Key::Tab) {
-                    p.next_placeholder(tab, false)
-                } else {
-                    None
-                };
-                if let Some(range) = next {
-                    select(&ctx, edit_id, &text, range);
-                }
-                if key(Modifiers::NONE, Key::Escape) {
-                    p.cancel_placeholders(tab);
-                }
-            } else if p.inline_ghost(tab, cursor).is_some()
-                && key(Modifiers::NONE, Key::Tab)
-                && let Some(new_cursor) = p.inline_accept(tab, cursor)
-            {
-                // LLM ghost text: Tab inserts it. Local completions take priority (above).
-                set_cursor(&ctx, edit_id, &text_of(p, tab), new_cursor);
-            } else if p.signature_help(tab, cursor).is_some() && key(Modifiers::NONE, Key::Escape) {
-                p.dismiss_popup(tab, cursor);
-            }
+            take_keys(&ctx, p, tab, edit_id, cursor);
         }
     }
 

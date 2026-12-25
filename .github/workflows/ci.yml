@@ -45,7 +45,8 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
       # All features, so code behind the integration/containers feature flags is linted too.
-      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      # The GPUI desktop has a job of its own, which keeps this one from building GPUI.
+      - run: cargo clippy --workspace --exclude ui-gpui --exclude desktop --all-targets --all-features --locked -- -D warnings
 
   test:
     name: Tests
@@ -54,7 +55,68 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --workspace --locked
+      - run: cargo test --workspace --exclude ui-gpui --exclude desktop --locked
+
+  # The GPUI desktop: lint and headless UI tests (no display and no GPU), including the whole
+  # application on SQLite.
+  gpui:
+    name: GPUI desktop (lint, headless tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # Debug information would make GPUI's build output, and so the cache, many gigabytes.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      # What GPUI links against and looks for while building.
+      - run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends
+          libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
+          libfontconfig-dev libfreetype-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: gpui
+          cache-on-failure: true
+      - run: cargo clippy -p ui-gpui -p desktop --all-targets --all-features --locked -- -D warnings
+      - run: cargo test -p ui-gpui -p desktop --locked
+
+  # The real fathom-desktop binary on a virtual X display with software Vulkan, and every
+  # screen rendered headlessly (the images are kept). Informational: it depends on the
+  # runner's graphics libraries.
+  gpui-smoke:
+    name: GPUI desktop (smoke test and screenshots)
+    needs: gpui
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    continue-on-error: true
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends
+          libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
+          libfontconfig-dev libfreetype-dev
+          xvfb libvulkan1 mesa-vulkan-drivers imagemagick fonts-dejavu-core
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: gpui
+          save-if: false
+      - run: cargo build -p desktop --locked
+      - run: apps/desktop/smoke-test.sh target/debug/fathom-desktop screens/window.png
+      - run: cargo test -p ui-gpui --test screens --locked
+        env:
+          FATHOM_SCREENSHOTS: ${{ github.workspace }}/screens
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: gpui-screens
+          path: screens/
+          retention-days: 14
 
   coverage:
     name: Coverage
@@ -76,7 +138,7 @@ jobs:
       # they are excluded so the number reflects the logic that can be tested.
       - name: Collect coverage
         run: >-
-          cargo llvm-cov --workspace --locked
+          cargo llvm-cov --workspace --exclude ui-gpui --exclude desktop --locked
           --features db-postgres/containers,db-mysql/containers,db-clickhouse/containers,export-s3/containers,wiring/containers
           --ignore-filename-regex '(ui/ui-egui/src/views/|apps/(app|wiring)/src/(main|lib)\.rs|/tests/)'
           --lcov --output-path lcov.info
@@ -400,3 +462,21 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build -p app --locked
+
+  # The GPUI desktop on the other systems. Informational, like the build above.
+  gpui-cross-platform:
+    name: GPUI desktop build (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    continue-on-error: true
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build -p desktop --locked

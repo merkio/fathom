@@ -8,8 +8,8 @@
 [![Rust edition](https://img.shields.io/badge/rust-edition%202024-orange?logo=rust)](https://doc.rust-lang.org/edition-guide/rust-2024/)
 [![Last commit](https://img.shields.io/github/last-commit/merkio/fathom)](https://github.com/merkio/fathom/commits/main)
 
-A database client written in Rust: a desktop app ([egui](https://github.com/emilk/egui)) and a
-server with a web UI, with optional LLM assistance. It connects to PostgreSQL, MySQL/MariaDB, ClickHouse and SQLite. New databases and LLM providers plug in as separate crates.
+A database client written in Rust: a desktop app ([egui](https://github.com/emilk/egui), with a
+second one on [GPUI](https://www.gpui.rs) being built) and a server with a web UI, with optional LLM assistance. It connects to PostgreSQL, MySQL/MariaDB, ClickHouse and SQLite. New databases and LLM providers plug in as separate crates.
 
 > **Status:** under development. See `PROGRESS.md` for which milestones are done and what has
 > been verified (and against what).
@@ -288,6 +288,35 @@ Keyring, KWallet); on machines without one the app keeps passwords **in memory o
 **macOS / Windows:** build with the same command. These platforms have not been tested yet (see
 *Verification* in `PROGRESS.md`); the release workflow and a CI job build them on GitHub.
 
+### The GPUI desktop (`fathom-desktop`)
+
+A second native front end, on [GPUI](https://www.gpui.rs) (the UI framework of the Zed editor)
+with [gpui-kit](https://gpui-kit.com). It draws the same presenter as the egui app, adds a menu
+bar, remembers the window's place and size, and goes round the panes with **F6** / **Shift+F6**.
+It does not have exports, jobs, scripts, storage connections, backup and restore, the AI
+assistant, inline suggestions or a settings dialog yet ([`docs/PARITY.md`](docs/PARITY.md)).
+
+```sh
+cargo run --release -p desktop
+```
+
+It is not part of the default build (`cargo build`, `cargo test`); name it with `-p`, or use
+`--workspace`. GPUI needs Rust 1.101 or newer (1.98 does not build it).
+
+- **Linux** (Debian/Ubuntu), to build: `sudo apt install libxcb1-dev libxkbcommon-dev
+  libxkbcommon-x11-dev libwayland-dev libfontconfig-dev libfreetype-dev`; to run:
+  `libxkbcommon-x11-0 libxcb1 libwayland-client0 libvulkan1` and a Vulkan driver
+  (`mesa-vulkan-drivers`).
+- **macOS / Windows:** built by CI (informational), not tried.
+
+Both apps use the same data directory and can run at the same time: settings are written key by
+key, the tabs of the two are merged, and history and saved queries are shared. Each shows the
+other's changes when it next loads them, not live. The window's place is its own
+(`ui.gpui.window`).
+
+`apps/desktop/smoke-test.sh <binary> [screenshot.png]` starts the built binary on a virtual X
+display (Xvfb) and checks that it stays up.
+
 ## Configuration
 
 Environment variables:
@@ -330,6 +359,12 @@ It is a syntactic check; for a hard guarantee also use a database user with read
 ```sh
 cargo test --workspace          # fast; no database or network needed
 ```
+
+`--workspace` includes the GPUI crates and so needs what they need to build (above); plain
+`cargo test` leaves them out. Their UI tests are headless (no display or GPU) and drive pointer
+and keyboard against a scripted backend; one runs the whole application on SQLite.
+`FATHOM_SCREENSHOTS=<folder> cargo test -p ui-gpui --test screens` renders every screen in both
+themes at two sizes (Linux and macOS; needs a Vulkan driver on Linux).
 
 Every integration with a server behind it has a `containers` feature that starts that server with
 testcontainers (needs Docker or Podman). `FATHOM_TEST_IMAGE_TAG` picks the server version:
@@ -393,6 +428,7 @@ llm-*         LLM adapters (anthropic, openai, ollama) -> implement LlmProvider
 storage       SQLite repositories, OS keychain
 ui/client-core    presenter, command/event messages, keymap model, the Gateway seam (no UI framework)
 ui/ui-egui        egui views and theme: draws client-core's presenter
+ui/ui-gpui        the same on GPUI (shell: apps/desktop)
 backends/         backend-local (in-process Gateway), protocol (wire messages), server-http (serves the Gateway over WebSocket)
 app           composition root: the only crate that knows concrete types
 test-support  fakes and the shared contract suites every adapter must pass
@@ -400,7 +436,7 @@ test-support  fakes and the shared contract suites every adapter must pass
 
 **Adding a database:** create `integrations/db/db-<name>` implementing `DatabaseDriver`, run the shared
 contract suite from its tests, add it to the workspace, and add one `drivers.register(...)` line in
-`apps/wiring/src/lib.rs`. Nothing in `domain`, `application` or `ui-egui` changes (the SQLite adapter
+`apps/wiring/src/lib.rs`. Nothing in `domain`, `application` or a UI crate changes (the SQLite adapter
 was added exactly this way). **Adding an LLM provider** is the same with `LlmProvider`.
 
 ## Server mode
@@ -542,16 +578,18 @@ Every push to any branch and every pull request runs the `CI` workflow; the badg
 | Job | What it checks |
 |---|---|
 | Format | `cargo fmt --check` |
-| Lint | `cargo clippy --all-targets --all-features -D warnings` (no `unwrap`/`expect` outside tests) |
+| Lint | `cargo clippy --all-targets --all-features -D warnings` (no `unwrap`/`expect` outside tests); the GPUI crates have their own job |
 | Tests | `cargo test --workspace`, including the architecture test that enforces the layer rules |
-| Coverage | `cargo llvm-cov` over the unit **and** database integration tests; uploaded to Codecov. egui drawing code and `main()` are excluded (not testable without a display) |
+| GPUI desktop | Lint and headless UI tests of `ui-gpui` and `desktop`, with a build cache of their own |
+| GPUI smoke test | Informational: the real binary under Xvfb with software Vulkan, and screenshots of every screen (uploaded) |
+| Coverage | `cargo llvm-cov` over the unit **and** database integration tests; uploaded to Codecov. egui drawing code and `main()` are excluded (not testable without a display); the GPUI crates are not measured |
 | Integration | One job per integration, started with testcontainers: the shared driver contract (and, for PostgreSQL and MySQL/MariaDB, whole exports from a session with state) against PostgreSQL 18 and 16, MySQL 8.4 and 9, MariaDB 11, ClickHouse latest and 25.8, S3 (moto) and S3 (SeaweedFS). On pull requests only the integrations whose crate changed run (changes to `core/`, `testing/` or the build files run all) |
 | sql-wasm | The WebAssembly module built with the pinned `wasm-bindgen` and tested in Node (size and time per call), and the protocol fixtures type-checked against the generated TypeScript |
 | Web UI | ESLint, `vue-tsc`, Vitest and the production build |
 | Web UI (end to end) | Playwright in Chromium against the real server with PostgreSQL, MySQL, ClickHouse and SeaweedFS; traces and screenshots are uploaded when a test fails |
 | Container image | The image is built (not published), its compose example started and checked through the TLS proxy (`docker/smoke-test.sh`), and the backup and restore tests run against the image |
 | Dependencies | `cargo-deny`: security advisories, licences, banned and unknown sources (also weekly) |
-| Build (macOS, Windows) | Informational until proven green |
+| Build (macOS, Windows), also of `desktop` | Informational until proven green |
 
 Dependabot keeps the workflow actions and Rust dependencies current. To enable the coverage badge, add
 the repository to [Codecov](https://codecov.io) and set the `CODECOV_TOKEN` secret; to make the checks

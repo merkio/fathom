@@ -317,6 +317,7 @@ impl Presenter {
             Ok(r) => TabState::Done(r),
             Err(e) => TabState::Failed(e),
         };
+        tab.result_revision += 1;
         // A new result: whatever was staged for the old one no longer applies.
         tab.grid = GridState::default();
         if let Some(open) = self.open.iter().find(|o| Some(o.session) == session) {

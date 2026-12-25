@@ -318,3 +318,41 @@ fn a_version_2_database_gains_the_backup_history_and_keeps_its_data() {
     drop(store);
     SqliteStore::open(&path).expect("reopen after upgrade");
 }
+
+#[test]
+fn two_programs_opening_a_new_file_at_once_both_succeed() {
+    for _ in 0..20 {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("fathom.sqlite");
+        let start = std::sync::Barrier::new(4);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    start.wait();
+                    SqliteStore::open(&path).expect("open");
+                });
+            }
+        });
+    }
+}
+
+#[test]
+fn updates_of_a_setting_from_two_programs_are_not_lost() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("fathom.sqlite");
+    SqliteStore::open(&path).expect("open");
+    let add = |stored: Option<String>| format!("{}x", stored.unwrap_or_default());
+    std::thread::scope(|scope| {
+        for _ in 0..2 {
+            scope.spawn(|| {
+                let store = SqliteStore::open(&path).expect("open");
+                for _ in 0..50 {
+                    block_on(store.update("count", &add)).expect("update");
+                }
+            });
+        }
+    });
+    let store = SqliteStore::open(&path).expect("open");
+    let stored = block_on(SettingsRepository::get(&store, "count")).expect("get");
+    assert_eq!(stored.map(|s| s.len()), Some(100));
+}

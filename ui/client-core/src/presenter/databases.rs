@@ -135,6 +135,7 @@ impl Presenter {
         };
         if tab.database != database {
             tab.state = TabState::Idle;
+            tab.result_revision += 1;
             tab.executed.clear();
             tab.ran_in = None;
             tab.grid = GridState::default();

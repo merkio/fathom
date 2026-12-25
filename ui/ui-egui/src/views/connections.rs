@@ -1,7 +1,7 @@
 use eframe::egui;
 
 use crate::theme;
-use client_core::presenter::Presenter;
+use client_core::presenter::{Dialog, OPTIONS_HELP, Presenter, SECRETS_SAVED};
 
 /// The create/edit dialog: a Connection tab and an Advanced / TLS tab.
 pub fn show_form(ctx: &egui::Context, p: &mut Presenter) {
@@ -16,7 +16,7 @@ pub fn show_form(ctx: &egui::Context, p: &mut Presenter) {
         .collect();
     let testing = p.testing;
     let (mut save, mut test, mut cancel, mut choose) = (false, false, false, false);
-    if p.palette.is_none()
+    if p.top_dialog() == Some(Dialog::ConnectionForm)
         && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
     {
         cancel = true;
@@ -153,11 +153,9 @@ fn connection_tab(
             .desired_width(f32::INFINITY),
     );
     ui.label(
-        egui::RichText::new(
-            secrets_note.unwrap_or("Saved in the system keychain, never in the settings file."),
-        )
-        .size(11.0)
-        .color(pal.text_muted),
+        egui::RichText::new(secrets_note.unwrap_or(SECRETS_SAVED))
+            .size(11.0)
+            .color(pal.text_muted),
     );
     ui.add_space(4.0);
     ui.checkbox(
@@ -193,11 +191,8 @@ fn advanced_tab(
             .hint_text("sslmode=verify-full\nsslrootcert=/path/to/ca.pem"),
     );
     ui.label(
-        egui::RichText::new(
-            "TLS: sslmode (disable, prefer, require, verify-ca, verify-full), sslrootcert, sslcert, \
-             sslkey. ClickHouse: secure=true. SQLite: mode=ro, create=true.",
-        )
-        .size(11.0)
-        .color(pal.text_muted),
+        egui::RichText::new(OPTIONS_HELP)
+            .size(11.0)
+            .color(pal.text_muted),
     );
 }

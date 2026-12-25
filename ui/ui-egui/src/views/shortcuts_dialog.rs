@@ -1,8 +1,8 @@
 use eframe::egui::{self, Frame, Margin, RichText, Stroke};
 
 use crate::theme;
-use client_core::keymap::{Action, Keymap, format_shortcut};
-use client_core::presenter::Presenter;
+use client_core::keymap::{Keymap, format_shortcut};
+use client_core::presenter::{Dialog, Presenter};
 
 /// The "Keyboard shortcuts" dialog: every action, its current binding and the id to use in the
 /// `[keys]` table of `fathom.toml`. Read-only; the bindings are changed in the file.
@@ -11,7 +11,7 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
         return;
     }
     let pal = *theme::palette_for(ctx.theme());
-    let escape = p.palette.is_none()
+    let escape = p.top_dialog() == Some(Dialog::Shortcuts)
         && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
     let mut close = false;
     egui::Window::new("keyboard_shortcuts")
@@ -45,7 +45,7 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
                         theme::section_label(ui, h);
                     }
                     ui.end_row();
-                    for action in Action::ALL {
+                    for action in p.actions() {
                         ui.label(action.label());
                         let bound: Vec<String> =
                             p.keymap.bindings(action).iter().map(format_shortcut).collect();

@@ -8,6 +8,21 @@ members = [
     "apps/*",
     "testing/*",
 ]
+exclude = ["vendor"]
+# The GPUI desktop (`ui/ui-gpui`, `apps/desktop`) is left out: building GPUI takes minutes and
+# needs the window system's libraries. `cargo build -p desktop` or `--workspace` includes it.
+default-members = [
+    "core/*",
+    "integrations/*/*",
+    "ui/client-core",
+    "ui/ui-egui",
+    "backends/*",
+    "apps/app",
+    "apps/server",
+    "apps/sql-wasm",
+    "apps/wiring",
+    "testing/*",
+]
 
 [workspace.package]
 version = "0.2.0"
@@ -36,3 +51,8 @@ codegen-units = 1
 panic = "abort"
 # `wasm-bindgen` needs the section that names the features; it drops the names itself.
 strip = "debuginfo"
+
+# GPUI's web backend pins a crate at a version egui cannot use, and Fathom never builds it
+# (vendor/README.md).
+[patch.crates-io]
+gpui_platform_web = { path = "vendor/gpui_platform_web" }

@@ -3,7 +3,7 @@ use eframe::egui::{self, Frame, Margin, RichText, Stroke};
 use domain::ConnectionId;
 
 use crate::theme;
-use client_core::presenter::{InstanceTab, Presenter};
+use client_core::presenter::{Dialog, InstanceTab, Presenter};
 
 /// The "Database instances" dialog. Draws nothing while closed.
 pub fn show(ctx: &egui::Context, p: &mut Presenter) {
@@ -12,8 +12,7 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
     };
     let pal = *theme::palette_for(ctx.theme());
     // Esc closes the topmost layer: the palette and the connection form sit above this dialog.
-    let escape = p.palette.is_none()
-        && p.form.is_none()
+    let escape = p.top_dialog() == Some(Dialog::Instances)
         && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
 
     let mut select: Option<ConnectionId> = None;

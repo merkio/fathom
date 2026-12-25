@@ -29,6 +29,9 @@ impl FathomApp {
 
 impl Drop for FathomApp {
     fn drop(&mut self) {
+        // What was typed since the last save of the tabs.
+        self.client.presenter.flush_tabs();
+        self.client.flush();
         // Running exports are stopped and their unfinished files removed.
         self.client.close();
     }

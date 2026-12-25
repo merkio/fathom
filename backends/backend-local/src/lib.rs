@@ -17,7 +17,7 @@ use application::error::UseCaseError;
 use application::error_text::describe;
 use application::ports::{DbError, DbSession, IntrospectScope, LlmChunk};
 use application::redact::redact;
-use application::usecases::{AssistRequest, InlineRequest, UseCases};
+use application::usecases::{AssistRequest, InlineRequest, SavedTab, UiPrefs, UseCases};
 use domain::{ConnectionId, Dialect, QueryRequest, SchemaTree};
 use futures::StreamExt;
 use tokio::sync::{Mutex, Semaphore, mpsc, oneshot, watch};
@@ -98,6 +98,7 @@ impl HostState {
             ai_stops: Mutex::new(HashMap::new()),
             tabs: Tabs::default(),
             gone: watch::Sender::new(false),
+            stored: Mutex::default(),
         });
         (shared, event_rx)
     }
@@ -119,6 +120,15 @@ struct Shared {
     tabs: Tabs,
     /// Set when the front end has gone.
     gone: watch::Sender<bool>,
+    /// What this front end last loaded or saved, against which its next save is merged: a
+    /// second program (or browser tab) may write the same store.
+    stored: Mutex<Stored>,
+}
+
+#[derive(Default)]
+struct Stored {
+    tabs: HashMap<ConnectionId, Vec<SavedTab>>,
+    prefs: Option<UiPrefs>,
 }
 
 impl Deref for Shared {
@@ -439,10 +449,19 @@ async fn handle(sh: Arc<Shared>, command: Command) {
                 .load(connection)
                 .await
                 .map_err(|e| text(UseCaseError::Storage(e)));
+            if let Ok(tabs) = &result {
+                sh.stored.lock().await.tabs.insert(connection, tabs.clone());
+            }
             sh.emit(Event::Tabs { connection, result });
         }
         Command::SaveTabs { connection, tabs } => {
-            if let Err(e) = uc.tabs.save(connection, &tabs).await {
+            let mut stored = sh.stored.lock().await;
+            let saved = match stored.tabs.get(&connection) {
+                Some(base) => uc.tabs.save_merged(connection, base, &tabs).await,
+                None => uc.tabs.save(connection, &tabs).await,
+            };
+            stored.tabs.insert(connection, tabs);
+            if let Err(e) = saved {
                 sh.emit(Event::Notice(Err(format!("Could not save the tabs: {e}"))));
             }
         }
@@ -674,10 +693,18 @@ async fn handle(sh: Arc<Shared>, command: Command) {
                 .load()
                 .await
                 .map_err(|e| text(UseCaseError::Storage(e)));
+            if let Ok(prefs) = &result {
+                sh.stored.lock().await.prefs = Some(*prefs);
+            }
             sh.emit(Event::UiPrefs(result));
         }
         Command::SaveUiPrefs(prefs) => {
-            if let Err(e) = uc.ui_prefs.save(&prefs).await {
+            let mut stored = sh.stored.lock().await;
+            let saved = match stored.prefs.replace(prefs) {
+                Some(base) => uc.ui_prefs.save_changes(&base, &prefs).await,
+                None => uc.ui_prefs.save(&prefs).await,
+            };
+            if let Err(e) = saved {
                 sh.emit(Event::Notice(Err(format!(
                     "Could not save the layout settings: {e}"
                 ))));
