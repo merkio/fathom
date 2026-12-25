@@ -19,7 +19,7 @@ use crate::usecases::{
     DeleteConnection, ExecuteOptions, ExecuteQuery, ExplorerVisibilityStore, ListConnections,
     ListModels, NoBackupHistory, OpenSession, QueryHistory, SaveConnection, SavedQueries,
     SetDefaultDatabase, StorageConnections, StorageKindForm, SuggestInline, TabsStore,
-    TestConnection, UiPrefsStore,
+    TestConnection, UiPrefsStore, WindowLayoutStore,
 };
 
 /// The adapters (as ports) the use cases need.
@@ -87,6 +87,8 @@ pub struct UseCases {
     /// The export destinations the user configured.
     pub destinations: Arc<StorageConnections>,
     pub ui_prefs: UiPrefsStore,
+    /// The window of the GPUI desktop.
+    pub window_layout: WindowLayoutStore,
     pub saved_queries: SavedQueries,
     pub explorer_visibility: ExplorerVisibilityStore,
     pub backups: Backups,
@@ -164,6 +166,7 @@ impl UseCases {
                 DestinationRegistry::new(),
             )),
             ui_prefs: UiPrefsStore::new(settings.clone()),
+            window_layout: WindowLayoutStore::new(settings.clone(), "ui.gpui.window"),
             saved_queries: SavedQueries::new(saved_queries, clock.clone()),
             explorer_visibility: ExplorerVisibilityStore::new(settings.clone()),
             ai_settings: AiSettingsStore::new(settings),

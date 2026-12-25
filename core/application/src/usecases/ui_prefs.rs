@@ -114,24 +114,35 @@ impl UiPrefsStore {
     }
 
     pub async fn save(&self, prefs: &UiPrefs) -> Result<(), StorageError> {
-        let b = |v: bool| if v { "true" } else { "false" };
-        self.settings.set(THEME_KEY, prefs.theme.as_str()).await?;
-        self.settings.set(EXPLORER_KEY, b(prefs.explorer)).await?;
-        self.settings.set(RESULTS_KEY, b(prefs.results)).await?;
-        self.settings
-            .set(SIDE_PANEL_KEY, b(prefs.side_panel))
-            .await?;
-        self.settings
-            .set(ALL_DATABASES_KEY, b(prefs.all_databases))
-            .await?;
-        self.settings
-            .set(TABLE_ALIASES_KEY, b(prefs.table_aliases))
-            .await?;
-        self.settings
-            .set(DIAGNOSTICS_KEY, b(prefs.diagnostics))
-            .await?;
+        for (key, value) in entries(prefs) {
+            self.settings.set(key, value).await?;
+        }
         Ok(())
     }
+
+    /// Writes only what differs from `base`, the preferences the front end had before the
+    /// change: another program sharing the store keeps what it changed in the others.
+    pub async fn save_changes(&self, base: &UiPrefs, prefs: &UiPrefs) -> Result<(), StorageError> {
+        for ((key, value), (_, before)) in entries(prefs).into_iter().zip(entries(base)) {
+            if value != before {
+                self.settings.set(key, value).await?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn entries(prefs: &UiPrefs) -> [(&'static str, &'static str); 7] {
+    let b = |v: bool| if v { "true" } else { "false" };
+    [
+        (THEME_KEY, prefs.theme.as_str()),
+        (EXPLORER_KEY, b(prefs.explorer)),
+        (RESULTS_KEY, b(prefs.results)),
+        (SIDE_PANEL_KEY, b(prefs.side_panel)),
+        (ALL_DATABASES_KEY, b(prefs.all_databases)),
+        (TABLE_ALIASES_KEY, b(prefs.table_aliases)),
+        (DIAGNOSTICS_KEY, b(prefs.diagnostics)),
+    ]
 }
 
 #[cfg(test)]
@@ -178,6 +189,27 @@ mod tests {
         };
         block_on(store.save(&prefs)).unwrap();
         assert_eq!(block_on(store.load()).unwrap(), prefs);
+    }
+
+    #[test]
+    fn saving_a_change_keeps_what_another_program_changed() {
+        let settings = Arc::new(MemorySettings::default());
+        let store = UiPrefsStore::new(settings.clone());
+        let loaded = block_on(store.load()).unwrap();
+        // The other program switches the theme; this one, still on the old one, hides a panel.
+        let theirs = UiPrefs {
+            theme: ThemePreference::Dark,
+            ..loaded
+        };
+        block_on(store.save_changes(&loaded, &theirs)).unwrap();
+        let ours = UiPrefs {
+            explorer: false,
+            ..loaded
+        };
+        block_on(store.save_changes(&loaded, &ours)).unwrap();
+        let stored = block_on(store.load()).unwrap();
+        assert_eq!(stored.theme, ThemePreference::Dark);
+        assert!(!stored.explorer);
     }
 
     #[test]

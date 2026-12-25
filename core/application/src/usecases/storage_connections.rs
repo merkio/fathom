@@ -427,6 +427,8 @@ impl StorageConnections {
     pub async fn save(&self, draft: ConnectionDraft) -> Result<(), StorageConnectionError> {
         self.refuse_fields(&draft)?;
         let stored = self.validate(&draft)?;
+        // Another program sharing the data may have changed the list since it was read.
+        self.load().await?;
         let renamed = draft
             .original_name
             .as_ref()
@@ -478,6 +480,7 @@ impl StorageConnections {
     }
 
     pub async fn delete(&self, name: &str) -> Result<(), StorageConnectionError> {
+        self.load().await?;
         let (list, secrets) = {
             let Ok(mut state) = self.state.write() else {
                 return Ok(());

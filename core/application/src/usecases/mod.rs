@@ -15,6 +15,7 @@ pub mod scripts;
 pub mod storage_connections;
 pub mod tabs;
 pub mod ui_prefs;
+mod window_layout;
 
 pub use ai::{AiSettings, AiSettingsStore, ApiKeys, ListModels};
 pub use assistant::{AssistReply, AssistRequest, AssistTask, Assistant, PromptPreview};
@@ -47,3 +48,4 @@ pub use storage_connections::{
 };
 pub use tabs::{SavedTab, TabsStore};
 pub use ui_prefs::{ThemePreference, UiPrefs, UiPrefsStore};
+pub use window_layout::{WindowLayout, WindowLayoutStore};

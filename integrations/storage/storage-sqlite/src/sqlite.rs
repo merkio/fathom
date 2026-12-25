@@ -10,7 +10,7 @@ use ports::{
     BackupHistoryRepository, BackupRecord, ConnectionRepository, HistoryEntry,
     QueryHistoryRepository, SavedQueryRepository, SettingsRepository, StorageError,
 };
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use uuid::Uuid;
 
 /// Current schema version, stored in `PRAGMA user_version`.
@@ -76,6 +76,37 @@ const MIGRATION_V3: &str = "
     );
 ";
 
+fn schema_version(conn: &Connection) -> Result<i64, StorageError> {
+    conn.query_row("PRAGMA user_version", [], |r| r.get(0))
+        .map_err(backend)
+}
+
+/// Brings the file to [`SCHEMA_VERSION`] in one transaction, so that an interrupted upgrade can
+/// be repeated, and takes the write lock before looking: two programs may open a new or old
+/// file at the same moment.
+fn upgrade(conn: &mut Connection) -> Result<(), StorageError> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(backend)?;
+    let version = schema_version(&tx)?;
+    if version > SCHEMA_VERSION {
+        return Err(StorageError::Backend(format!(
+            "database schema version {version} is newer than supported {SCHEMA_VERSION}"
+        )));
+    }
+    for (from, migration) in [MIGRATION_V1, MIGRATION_V2, MIGRATION_V3]
+        .iter()
+        .enumerate()
+    {
+        let to = from as i64 + 1;
+        if version < to {
+            tx.execute_batch(&format!("{migration} PRAGMA user_version = {to};"))
+                .map_err(backend)?;
+        }
+    }
+    tx.commit().map_err(backend)
+}
+
 /// SQLite-backed connection, history and settings repositories (one database file).
 ///
 /// Operations are short and synchronous; use cases run on the background runtime.
@@ -96,35 +127,11 @@ impl SqliteStore {
         Self::from_connection(Connection::open_in_memory().map_err(backend)?)
     }
 
-    fn from_connection(conn: Connection) -> Result<Self, StorageError> {
+    fn from_connection(mut conn: Connection) -> Result<Self, StorageError> {
         conn.execute_batch("PRAGMA foreign_keys = ON;")
             .map_err(backend)?;
-        let version: i64 = conn
-            .query_row("PRAGMA user_version", [], |r| r.get(0))
-            .map_err(backend)?;
-        if version > SCHEMA_VERSION {
-            return Err(StorageError::Backend(format!(
-                "database schema version {version} is newer than supported {SCHEMA_VERSION}"
-            )));
-        }
-        // Each step runs in its own transaction, so an interrupted upgrade can be repeated.
-        if version < 1 {
-            conn.execute_batch(&format!(
-                "BEGIN; {MIGRATION_V1} PRAGMA user_version = 1; COMMIT;"
-            ))
-            .map_err(backend)?;
-        }
-        if version < 2 {
-            conn.execute_batch(&format!(
-                "BEGIN; {MIGRATION_V2} PRAGMA user_version = 2; COMMIT;"
-            ))
-            .map_err(backend)?;
-        }
-        if version < 3 {
-            conn.execute_batch(&format!(
-                "BEGIN; {MIGRATION_V3} PRAGMA user_version = 3; COMMIT;"
-            ))
-            .map_err(backend)?;
+        if schema_version(&conn)? != SCHEMA_VERSION {
+            upgrade(&mut conn)?;
         }
         Ok(Self {
             conn: Mutex::new(conn),
@@ -340,6 +347,31 @@ impl SettingsRepository for SqliteStore {
             )
             .map_err(backend)?;
         Ok(())
+    }
+
+    async fn update(
+        &self,
+        key: &str,
+        change: &(dyn Fn(Option<String>) -> String + Send + Sync),
+    ) -> Result<(), StorageError> {
+        let mut conn = self.conn();
+        // Immediate: the write lock is taken before the read, also against other processes.
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(backend)?;
+        let stored: Option<String> = tx
+            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(backend)?;
+        tx.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = ?2",
+            params![key, change(stored)],
+        )
+        .map_err(backend)?;
+        tx.commit().map_err(backend)
     }
 }
 

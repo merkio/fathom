@@ -2630,3 +2630,79 @@ async fn an_export_asked_for_just_before_its_front_end_leaves_still_runs() {
     .await;
     eventually("no session is left", || e.driver.open_sessions() == 0).await;
 }
+
+/// Two programs (or browser tabs) on one store: neither drops what the other wrote.
+#[test]
+fn two_front_ends_on_one_store_do_not_overwrite_each_others_tabs_and_settings() {
+    use application::usecases::{SavedTab, ThemePreference, UiPrefs};
+
+    let settings = Arc::new(InMemorySettings::default());
+    let use_cases = Arc::new(UseCases::new(
+        Ports {
+            connections: Arc::new(InMemoryConnections::default()),
+            history: Arc::new(InMemoryHistory::default()),
+            secrets: Arc::new(InMemorySecrets::default()),
+            clock: Arc::new(SystemClock),
+            drivers: Arc::new(DriverRegistry::new()),
+            providers: Arc::new(LlmRegistry::new()),
+            settings,
+            saved_queries: Arc::new(InMemorySavedQueries::default()),
+        },
+        ExecuteOptions::default(),
+    ));
+    let (first, first_events) = Backend::spawn(use_cases.clone(), || {});
+    let (second, second_events) = Backend::spawn(use_cases, || {});
+    let connection = domain::ConnectionId::new();
+    let tab = |title: &str| SavedTab {
+        title: title.into(),
+        text: format!("select '{title}'"),
+        database: None,
+        saved: None,
+    };
+    let load = |backend: &Backend, events: &Receiver<Event>| {
+        backend.send(Command::LoadTabs(connection));
+        match next(events) {
+            Event::Tabs {
+                result: Ok(tabs), ..
+            } => tabs,
+            other => panic!("expected tabs, got {other:?}"),
+        }
+    };
+    let prefs = |backend: &Backend, events: &Receiver<Event>| {
+        backend.send(Command::LoadUiPrefs);
+        match next(events) {
+            Event::UiPrefs(Ok(prefs)) => prefs,
+            other => panic!("expected prefs, got {other:?}"),
+        }
+    };
+    assert!(load(&first, &first_events).is_empty());
+    assert!(load(&second, &second_events).is_empty());
+    let before = prefs(&first, &first_events);
+    prefs(&second, &second_events);
+
+    first.send(Command::SaveTabs {
+        connection,
+        tabs: vec![tab("first")],
+    });
+    first.send(Command::SaveUiPrefs(UiPrefs {
+        theme: ThemePreference::Dark,
+        ..before
+    }));
+    assert_eq!(load(&first, &first_events).len(), 1);
+    second.send(Command::SaveTabs {
+        connection,
+        tabs: vec![tab("second")],
+    });
+    second.send(Command::SaveUiPrefs(UiPrefs {
+        explorer: false,
+        ..before
+    }));
+    let titles: Vec<String> = load(&second, &second_events)
+        .into_iter()
+        .map(|t| t.title)
+        .collect();
+    assert_eq!(titles, ["second", "first"]);
+    // Saved commands run before the next load: a theme write is visible by now.
+    let merged = prefs(&second, &second_events);
+    assert_eq!(merged.theme, ThemePreference::Dark);
+}
