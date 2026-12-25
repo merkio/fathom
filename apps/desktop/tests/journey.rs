@@ -388,6 +388,9 @@ impl S3 {
     }
 }
 
+/// Runs one statement against a database and returns what it printed.
+type Query = Box<dyn Fn(&str, &str) -> String>;
+
 /// What differs between the engines.
 struct Server {
     driver: &'static str,
@@ -395,8 +398,7 @@ struct Server {
     user: &'static str,
     /// `[backup.tools]` of the configuration file.
     tools: String,
-    /// Runs one statement against a database and returns what it printed.
-    query: Box<dyn Fn(&str, &str) -> String>,
+    query: Query,
 }
 
 /// `program` run from the server's own image, as `[backup.tools]` would say it.
