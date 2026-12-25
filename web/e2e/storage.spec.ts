@@ -70,7 +70,15 @@ test.describe("storage connections", () => {
     await storage.getByRole("button", { name: "Test connection" }).click();
     await expect(storage.getByRole("status")).toContainText("Connected");
 
+    // Asked first: keeping it keeps it.
     await storage.getByRole("button", { name: "Delete" }).click();
+    const question = dialog(page, "Delete storage connection?");
+    await expect(question).toContainText("`My bucket`");
+    await question.getByRole("button", { name: "Keep it" }).click();
+    await expect(question).toHaveCount(0);
+    await expect(storage.getByRole("button", { name: /^My bucket/ })).toHaveCount(1);
+    await storage.getByRole("button", { name: "Delete" }).click();
+    await question.getByRole("button", { name: "Delete storage connection" }).click();
     await expect(storage.getByRole("button", { name: /^My bucket/ })).toHaveCount(0);
   });
 

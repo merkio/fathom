@@ -32,6 +32,12 @@ export async function tour(
   await visit("storage");
   await storage.getByRole("button", { name: /^\+ Add/ }).click();
   await visit("storage-form");
+  await storage.getByRole("button", { name: "Cancel" }).click();
+  // Asked first; "Keep it" leaves the connection for what follows.
+  await storage.getByRole("button", { name: /^Analytics archive/ }).click();
+  await storage.getByRole("button", { name: "Delete", exact: true }).click();
+  await visit("delete-storage");
+  await dialog(page, "Delete storage connection?").getByRole("button", { name: "Keep it" }).click();
   await close();
 
   await app.run("SELECT * FROM customers ORDER BY id");

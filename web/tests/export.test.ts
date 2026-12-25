@@ -322,9 +322,17 @@ describe("storage connections", () => {
     expect(storage.form).toBeNull();
     storage.edit("Analytics archive");
     expect(storage.form).toMatchObject({ storedSecrets: true, settings: { bucket: "acme" } });
-    storage.remove("Local exports");
+    storage.requestDelete("Local exports");
+    expect(storage.deleting).toBeNull();
+    // Asked first: nothing is sent until the answer is yes.
+    storage.requestDelete("Analytics archive");
+    expect(storage.deleting).toBe("Analytics archive");
     expect(h.take()).toEqual([]);
-    storage.remove("Analytics archive");
+    storage.cancelDelete();
+    storage.confirmDelete();
+    expect(h.take()).toEqual([]);
+    storage.requestDelete("Analytics archive");
+    storage.confirmDelete();
     expect(h.take()).toEqual([{ DeleteStorage: "Analytics archive" }]);
     expect(storage.form).toBeNull();
   });

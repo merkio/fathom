@@ -40,6 +40,8 @@ export const useStorage = defineStore("storage", () => {
   /** The dialog, when open. */
   const dialog = ref<{ selected: string | null } | null>(null);
   const form = ref<StorageForm | null>(null);
+  /** A storage connection the user asked to delete and has not confirmed yet. */
+  const deleting = ref<string | null>(null);
 
   const find = (name: string | null) => destinations.value.find((d) => d.name === name);
 
@@ -59,6 +61,7 @@ export const useStorage = defineStore("storage", () => {
   function close(): void {
     dialog.value = null;
     form.value = null;
+    deleting.value = null;
   }
 
   function select(name: string): void {
@@ -126,11 +129,25 @@ export const useStorage = defineStore("storage", () => {
     if (useServer().send({ TestStorageDraft: draft(f) })) f.test = { kind: "testing" };
   }
 
-  function remove(name: string): void {
-    if (!find(name)?.editable || !useServer().send({ DeleteStorage: name })) return;
+  const deletable = (name: string) => !!find(name)?.editable;
+
+  /** "Delete": asks first; nothing is deleted yet. */
+  function requestDelete(name: string): void {
+    if (deletable(name)) deleting.value = name;
+  }
+
+  function cancelDelete(): void {
+    deleting.value = null;
+  }
+
+  /** The user confirmed the question. */
+  function confirmDelete(): void {
+    const name = deleting.value;
+    deleting.value = null;
+    if (name === null || !deletable(name) || !useServer().send({ DeleteStorage: name })) return;
     form.value = null;
     tests.value.delete(name);
-    dialog.value = { selected: null };
+    if (dialog.value) dialog.value = { selected: null };
   }
 
   function test(name: string): void {
@@ -142,6 +159,7 @@ export const useStorage = defineStore("storage", () => {
     destinations.value = items;
     problems.value = found;
     kinds.value = allowed;
+    if (deleting.value !== null && !find(deleting.value)) deleting.value = null;
     if (dialog.value && !find(dialog.value.selected)) {
       dialog.value.selected = items[0]?.name ?? null;
     }
@@ -184,6 +202,7 @@ export const useStorage = defineStore("storage", () => {
     tests,
     dialog,
     form,
+    deleting,
     find,
     addable,
     fields,
@@ -195,7 +214,9 @@ export const useStorage = defineStore("storage", () => {
     cancelForm,
     submit,
     testForm,
-    remove,
+    requestDelete,
+    cancelDelete,
+    confirmDelete,
     test,
     onDestinations,
     onSaved,
