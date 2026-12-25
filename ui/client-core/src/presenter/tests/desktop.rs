@@ -188,3 +188,22 @@ fn a_new_result_has_a_new_revision() {
     });
     assert_eq!(p.tabs[0].result_revision, before + 1);
 }
+
+#[test]
+fn quitting_saves_what_the_timer_has_not_yet() {
+    let (mut p, id, _, tab) = connected();
+    p.handle(Event::Tabs {
+        connection: id,
+        result: Ok(Vec::new()),
+    });
+    let start = std::time::Instant::now();
+    p.tab_mut(tab).expect("tab").text = "select 1".into();
+    assert_eq!(p.take_commands_at(start).len(), 1);
+    p.tab_mut(tab).expect("tab").text = "select 2".into();
+    assert!(p.take_commands_at(start).is_empty(), "not yet due");
+    p.flush_tabs();
+    assert!(matches!(
+        p.take_commands().as_slice(),
+        [Command::SaveTabs { tabs, .. }] if tabs[0].text == "select 2"
+    ));
+}

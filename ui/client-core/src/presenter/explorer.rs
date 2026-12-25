@@ -46,10 +46,9 @@ pub enum ExplorerKind {
     Group {
         count: usize,
     },
+    /// Its columns are asked for when wanted: [`Presenter::table_columns`].
     Table {
         view: bool,
-        /// One line per column, for the tooltip.
-        columns: Vec<String>,
         /// Last opened from here.
         selected: bool,
     },
@@ -406,7 +405,32 @@ impl Presenter {
     }
 
     fn table_item(&self, session: SessionId, schema: &str, table: &Table) -> ExplorerItem {
-        let columns = table
+        let selected = self.explorer_selected.as_ref()
+            == Some(&(session, schema.to_owned(), table.name.clone()));
+        ExplorerItem {
+            key: ExplorerKey::Table(session, schema.to_owned(), table.name.clone()),
+            label: table.name.clone(),
+            detail: None,
+            kind: ExplorerKind::Table {
+                view: table.kind == TableKind::View,
+                selected,
+            },
+            expandable: false,
+            expanded: false,
+            children: Vec::new(),
+        }
+    }
+
+    /// One line per column of a table, for its tooltip.
+    pub fn table_columns(&self, session: SessionId, schema: &str, table: &str) -> Vec<String> {
+        let tree = self.open.iter().find(|o| o.session == session);
+        let Some(Load::Ready(tree)) = tree.map(|o| &o.schema) else {
+            return Vec::new();
+        };
+        let Some((_, table)) = tree.tables().find(|(s, t)| *s == schema && t.name == table) else {
+            return Vec::new();
+        };
+        table
             .columns
             .iter()
             .map(|col| {
@@ -418,22 +442,7 @@ impl Presenter {
                 let null = if col.nullable { "" } else { "  NOT NULL" };
                 format!("{}  {}{pk}{null}", col.name, col.data_type.0)
             })
-            .collect();
-        let selected = self.explorer_selected.as_ref()
-            == Some(&(session, schema.to_owned(), table.name.clone()));
-        ExplorerItem {
-            key: ExplorerKey::Table(session, schema.to_owned(), table.name.clone()),
-            label: table.name.clone(),
-            detail: None,
-            kind: ExplorerKind::Table {
-                view: table.kind == TableKind::View,
-                columns,
-                selected,
-            },
-            expandable: false,
-            expanded: false,
-            children: Vec::new(),
-        }
+            .collect()
     }
 
     /// The user folded or unfolded a row.
