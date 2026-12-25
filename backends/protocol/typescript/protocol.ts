@@ -107,6 +107,20 @@ export type SqlClassification = {
   changes_search_path: boolean;
   /** Judged from the text alone and conservatively. */
   effect: SessionEffectKind;
+  /**
+   * Every statement is a plain read by the guard that read-only connections and query
+   * exports use, so running the text again changes nothing.
+   */
+  read_only: boolean;
+  /** Temporary tables the text makes (introspection does not list them). */
+  temporary_tables: string[];
+};
+
+/** The one table a query reads, when the rows of its result can be edited. */
+export type EditableTable = {
+  schema: string;
+  table: string;
+  primary_key: string[];
 };
 
 /** UI to backend. `Debug` is safe: `SecretString` redacts itself. */

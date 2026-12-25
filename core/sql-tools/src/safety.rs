@@ -1,4 +1,5 @@
-//! `SqlSafetyGuard`: classifies SQL (read / write / DDL / admin) before anything runs.
+//! `SqlSafetyGuard`: classifies SQL (read / write / DDL / admin) before anything runs. Here, and
+//! not in `application`, so that the web UI applies the very same rule (through `sql-wasm`).
 //!
 //! LLM-generated SQL is never executed automatically; this classification drives the badge the
 //! user sees, and per-connection read-only mode blocks everything that is not a plain read.

@@ -43,6 +43,20 @@ impl JsSqlEngine {
         thrown(self.0.highlight(sql))
     }
 
+    #[wasm_bindgen(js_name = quoteIdentifier)]
+    pub fn quote_identifier(&self, name: &str) -> String {
+        self.0.quote_identifier(name)
+    }
+
+    #[wasm_bindgen(js_name = editableSource)]
+    pub fn editable_source(
+        &self,
+        sql: &str,
+        default_schema: Option<String>,
+    ) -> Result<String, JsError> {
+        thrown(self.0.editable_source(sql, default_schema))
+    }
+
     pub fn classify(&self, sql: &str) -> Result<String, JsError> {
         thrown(self.0.classify(sql))
     }

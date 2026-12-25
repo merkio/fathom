@@ -10,5 +10,7 @@ mod api;
 mod js;
 mod utf16;
 
-pub use api::{HighlightClass, HighlightSpan, SessionEffectKind, SqlClassification, SqlEngine};
+pub use api::{
+    EditableTable, HighlightClass, HighlightSpan, SessionEffectKind, SqlClassification, SqlEngine,
+};
 pub use utf16::Utf16Map;
