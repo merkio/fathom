@@ -217,9 +217,9 @@ impl Presenter {
         }
     }
 
-    /// Marks the ticked rows for deletion (staged only).
+    /// Marks the ticked rows for deletion (staged only), where the result can be edited.
     pub fn stage_delete_selected(&mut self, tab: TabId) {
-        if self.is_switching(tab) {
+        if self.is_switching(tab) || self.grid_source(tab).is_none() {
             return;
         }
         if let Some(g) = self.grid_mut(tab) {

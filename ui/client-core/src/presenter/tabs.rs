@@ -48,6 +48,7 @@ impl Presenter {
             text: String::new(),
             executed: String::new(),
             state: TabState::Idle,
+            result_revision: 0,
             completion: CompletionState::default(),
             grid: GridState::default(),
             saved: None,

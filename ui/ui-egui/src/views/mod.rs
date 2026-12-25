@@ -24,7 +24,7 @@ use eframe::egui::{self, Frame, Margin, Panel, RichText, Stroke};
 
 use crate::theme;
 use client_core::keymap::Action;
-use client_core::presenter::{Presenter, RightPanel, Status};
+use client_core::presenter::{Dialog, Presenter, RightPanel, Status};
 
 pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
     shortcuts(ui, p);
@@ -87,22 +87,25 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
     palette::show(ui.ctx(), p);
 }
 
+/// Whether Escape was pressed for this dialog: only the one on top takes it.
+fn escaped(ctx: &egui::Context, p: &Presenter, dialog: Dialog) -> bool {
+    p.top_dialog() == Some(dialog)
+        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+}
+
 /// Asks before a database switch drops staged row edits.
 fn switch_dialog(ctx: &egui::Context, p: &mut Presenter) {
-    let Some((_, database)) = p.confirm_switch.clone() else {
+    let Some(question) = p.switch_question() else {
         return;
     };
-    let escape = p.palette.is_none()
-        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+    let escape = escaped(ctx, p, Dialog::SwitchDatabase);
     let (mut switch, mut keep) = (false, false);
     egui::Window::new("Switch database?")
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
-            ui.label(format!(
-                "This tab has row edits that are not applied. Switching to `{database}` drops them."
-            ));
+            ui.label(question);
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 switch = ui.button("Discard and switch").clicked();
@@ -118,25 +121,17 @@ fn switch_dialog(ctx: &egui::Context, p: &mut Presenter) {
 
 /// Asks before a saved connection is deleted.
 fn delete_connection_dialog(ctx: &egui::Context, p: &mut Presenter) {
-    let Some(id) = p.deleting_connection else {
+    let Some(question) = p.delete_connection_question() else {
         return;
     };
-    let name = p
-        .connections
-        .iter()
-        .find(|c| c.id == id)
-        .map_or_else(String::new, |c| c.name.clone());
-    let escape = p.palette.is_none()
-        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+    let escape = escaped(ctx, p, Dialog::DeleteConnection);
     let (mut delete, mut keep) = (false, false);
     egui::Window::new("Delete connection?")
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
-            ui.label(format!(
-                "Delete `{name}` and its saved password? The databases on the server are not touched."
-            ));
+            ui.label(question);
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 delete = ui.button("Delete connection").clicked();
@@ -150,42 +145,12 @@ fn delete_connection_dialog(ctx: &egui::Context, p: &mut Presenter) {
     }
 }
 
-/// Window-wide shortcuts. The palette owns the keyboard while it is open.
+/// Window-wide shortcuts.
 fn shortcuts(ui: &egui::Ui, p: &mut Presenter) {
     let keymap = p.keymap.clone();
     p.fired = ui.input_mut(|i| crate::keys::poll(&keymap, i));
-    if p.fired(Action::CommandPalette) {
-        if p.palette.is_some() {
-            p.close_palette();
-        } else {
-            p.open_palette();
-        }
-    }
-    if p.fired(Action::FocusMode) {
-        p.focus_mode();
-    }
-    if p.fired(Action::ExportData) {
-        p.open_export_dialog();
-    }
-    if p.fired(Action::SaveQuery) {
-        p.save_current();
-    }
-    if p.fired(Action::ReviewChanges)
-        && let Some(tab) = p.selected
-    {
-        p.open_review(tab);
-    }
-    if p.fired(Action::ToggleExplorer) {
-        p.toggle_explorer();
-    }
-    if p.fired(Action::ToggleResults) {
-        p.toggle_results();
-    }
-    if p.fired(Action::ToggleSidePanel) {
-        p.toggle_side_panel();
-    }
-    if p.fired(Action::ResetLayout) {
-        p.reset_layout();
+    for action in p.fired.clone() {
+        p.perform(action);
     }
 }
 
@@ -196,17 +161,7 @@ fn header(ui: &mut egui::Ui, p: &mut Presenter) {
     ui.horizontal(|ui| {
         ui.set_min_height(36.0);
         ui.label(RichText::new("Fathom").strong().size(14.0));
-        let crumb = p.selected_tab().map(|t| {
-            let connection = p
-                .open
-                .iter()
-                .find(|o| o.connection == t.connection)
-                .map_or("", |o| o.name.as_str());
-            match &t.database {
-                Some(db) => format!("{connection} / {db} / {}", t.title),
-                None => format!("{connection} / {}", t.title),
-            }
-        });
+        let crumb = p.breadcrumb();
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
                 .add(
@@ -218,21 +173,17 @@ fn header(ui: &mut egui::Ui, p: &mut Presenter) {
             {
                 p.open_palette();
             }
-            let (glyph, next, hint) = match p.prefs.theme {
-                ThemePreference::System => (
-                    "\u{25D0}",
-                    ThemePreference::Light,
-                    "Theme: follows the system",
-                ),
-                ThemePreference::Light => ("\u{2600}", ThemePreference::Dark, "Theme: light"),
-                ThemePreference::Dark => ("\u{263E}", ThemePreference::System, "Theme: dark"),
+            let glyph = match p.prefs.theme {
+                ThemePreference::System => "\u{25D0}",
+                ThemePreference::Light => "\u{2600}",
+                ThemePreference::Dark => "\u{263E}",
             };
             if ui
                 .add(egui::Button::new(RichText::new(glyph).size(16.0)).frame(false))
-                .on_hover_text(format!("{hint} (click to change)"))
+                .on_hover_text(p.theme_hint())
                 .clicked()
             {
-                p.set_theme(next);
+                p.cycle_theme();
             }
             jobs::indicator(ui, p);
             ui.separator();
@@ -282,33 +233,13 @@ fn header(ui: &mut egui::Ui, p: &mut Presenter) {
 /// right.
 fn status_bar(ui: &mut egui::Ui, p: &Presenter) {
     let pal = *theme::palette(ui);
+    let line = p.status_line();
     ui.horizontal(|ui| {
-        let tab = p.selected_tab();
-        let open = tab.and_then(|t| p.open.iter().find(|o| o.connection == t.connection));
-        let profile = open.and_then(|o| p.connections.iter().find(|c| c.id == o.connection));
-        match (open, profile) {
-            (Some(o), Some(c)) => {
-                ui.label(RichText::new("\u{2713} Connected").color(pal.success));
-                let place = place_label(c);
-                // The tab's real database; a SQLite file is already the place.
-                let db = tab.and_then(|t| t.database.clone()).unwrap_or_default();
-                let text = if db.is_empty() {
-                    place
-                } else {
-                    format!("{place} / {db}")
-                };
-                ui.label(
-                    RichText::new(if text.is_empty() {
-                        o.name.clone()
-                    } else {
-                        text
-                    })
-                    .color(pal.text_muted),
-                );
-            }
-            _ => {
-                ui.label(RichText::new("Not connected").color(pal.text_muted));
-            }
+        if line.connected {
+            ui.label(RichText::new("\u{2713} Connected").color(pal.success));
+            ui.label(RichText::new(&line.place).color(pal.text_muted));
+        } else {
+            ui.label(RichText::new("Not connected").color(pal.text_muted));
         }
         match &p.status {
             Some(Status::Info(m)) => {
@@ -321,121 +252,16 @@ fn status_bar(ui: &mut egui::Ui, p: &Presenter) {
             }
             None => {}
         }
-        if let Some(tab) = tab {
+        if let Some((row, col)) = line.cursor {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (line, col) = cursor_position(&tab.text, p.cursor_of(tab.id));
-                ui.label(RichText::new(format!("Ln {line}, Col {col}")).color(pal.text_muted));
+                ui.label(RichText::new(format!("Ln {row}, Col {col}")).color(pal.text_muted));
                 ui.label(RichText::new("UTF-8").color(pal.text_muted));
-                if let Some(c) = profile {
-                    ui.label(
-                        RichText::new(engine_name(c.driver_kind.as_str())).color(pal.text_muted),
-                    );
+                if let Some(engine) = &line.engine {
+                    ui.label(RichText::new(engine).color(pal.text_muted));
                 }
             });
         }
     });
-}
-
-/// The database to show next to an instance's name: a SQLite file by its file name, other
-/// databases by their database name (empty when there is none).
-pub(super) fn database_label(c: &domain::ConnectionProfile) -> String {
-    let db = c.database.as_deref().unwrap_or("").trim();
-    if c.driver_kind.as_str() == "sqlite" {
-        std::path::Path::new(db)
-            .file_name()
-            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
-    } else {
-        db.to_owned()
-    }
-}
-
-/// Where an instance lives, for subtitles and the status bar: `host:port`, or the file name for
-/// a SQLite file.
-pub(super) fn place_label(c: &domain::ConnectionProfile) -> String {
-    if c.driver_kind.as_str() == "sqlite" {
-        return database_label(c);
-    }
-    match c.port {
-        Some(port) => format!("{}:{port}", c.host),
-        None => c.host.clone(),
-    }
-}
-
-/// A readable engine name for the status bar.
-fn engine_name(kind: &str) -> String {
-    match kind {
-        "postgres" => "PostgreSQL".into(),
-        "mysql" => "MySQL".into(),
-        "sqlite" => "SQLite".into(),
-        "clickhouse" => "ClickHouse".into(),
-        other => other.to_owned(),
-    }
-}
-
-/// 1-based line and column of the byte offset `cursor` in `text` (columns count characters).
-fn cursor_position(text: &str, cursor: usize) -> (usize, usize) {
-    let end = cursor.min(text.len());
-    let end = (0..=end)
-        .rev()
-        .find(|i| text.is_char_boundary(*i))
-        .unwrap_or(0);
-    let before = &text[..end];
-    let line = before.matches('\n').count() + 1;
-    let col = before.rsplit('\n').next().map_or(0, |l| l.chars().count()) + 1;
-    (line, col)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::cursor_position;
-
-    #[test]
-    fn places_and_databases_are_labelled_readably() {
-        use domain::{ConnectionProfile, DriverKind};
-        let mut pg = ConnectionProfile::new("x", DriverKind::new("postgres"), "db.local");
-        pg.port = Some(5432);
-        pg.database = Some("commerce".into());
-        assert_eq!(super::place_label(&pg), "db.local:5432");
-        assert_eq!(super::database_label(&pg), "commerce");
-        pg.port = None;
-        assert_eq!(super::place_label(&pg), "db.local");
-        let mut lite = ConnectionProfile::new("y", DriverKind::new("sqlite"), "local");
-        lite.database = Some("/data/shop/app.db".into());
-        assert_eq!(
-            super::place_label(&lite),
-            "app.db",
-            "a file is shown by its name"
-        );
-        assert_eq!(super::database_label(&lite), "app.db");
-        lite.database = None;
-        assert_eq!(super::place_label(&lite), "");
-    }
-
-    #[test]
-    fn engine_names_are_readable_and_unknown_kinds_pass_through() {
-        assert_eq!(super::engine_name("postgres"), "PostgreSQL");
-        assert_eq!(super::engine_name("clickhouse"), "ClickHouse");
-        assert_eq!(super::engine_name("duckdb"), "duckdb");
-    }
-
-    #[test]
-    fn cursor_position_is_one_based() {
-        assert_eq!(cursor_position("", 0), (1, 1));
-        assert_eq!(cursor_position("select 1", 6), (1, 7));
-        assert_eq!(cursor_position("a\nbc", 3), (2, 2));
-    }
-
-    #[test]
-    fn cursor_position_counts_characters_not_bytes() {
-        // "é" is two bytes; the cursor after it is column 2.
-        assert_eq!(cursor_position("éx", 2), (1, 2));
-    }
-
-    #[test]
-    fn cursor_position_tolerates_out_of_range_and_mid_character_offsets() {
-        assert_eq!(cursor_position("ab", 99), (1, 3));
-        assert_eq!(cursor_position("é", 1), (1, 1));
-    }
 }
 
 /// The dialogs drawn headless: real frames, with the pointer clicking where a label was drawn.

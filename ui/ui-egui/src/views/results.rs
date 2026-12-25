@@ -3,7 +3,7 @@ use egui_extras::{Column, TableBuilder};
 
 use crate::theme;
 use client_core::keymap::Action;
-use client_core::presenter::{NULL_TEXT, Presenter, ReviewKind, TabState};
+use client_core::presenter::{Dialog, NULL_TEXT, Presenter, ReviewKind, TabState};
 
 const ROW_HEIGHT: f32 = 30.0;
 
@@ -325,9 +325,8 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
             GridAction::Open(r, c) => p.open_cell(tab_id, r, c),
             GridAction::View(r, c) => p.view_cell(tab_id, r, c),
             GridAction::CopyCell(r, c) => {
-                if let Some(text) = p.cell_copy_text(tab_id, r, c) {
+                if let Some(text) = p.copy_cell(tab_id, r, c) {
                     ui.ctx().copy_text(text);
-                    p.status_info("Copied the cell");
                 }
             }
             GridAction::CommitEdit => p.commit_cell_edit(tab_id),
@@ -335,17 +334,12 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
             GridAction::ToggleRow(r) => p.toggle_row_selected(tab_id, r),
             GridAction::SelectAll => p.toggle_select_all(tab_id),
             GridAction::Copy => {
-                if let Some(text) = p.copy_selected_text(tab_id) {
+                if let Some(text) = p.copy_ticked(tab_id) {
                     ui.ctx().copy_text(text);
-                    p.status_info("Copied the ticked rows");
                 }
             }
             GridAction::EditRow => p.edit_selected_row(tab_id),
-            GridAction::DeleteRows => {
-                if p.grid_source(tab_id).is_some() {
-                    p.stage_delete_selected(tab_id);
-                }
-            }
+            GridAction::DeleteRows => p.stage_delete_selected(tab_id),
             GridAction::ToggleFilter => p.toggle_filter(tab_id),
             GridAction::SetFilter(text) => p.set_filter(tab_id, text),
             GridAction::Refresh => p.refresh_results(tab_id),
@@ -360,7 +354,7 @@ pub fn cell_viewer(ctx: &egui::Context, p: &mut Presenter) {
         return;
     };
     let pal = *theme::palette_for(ctx.theme());
-    let escape = p.palette.is_none()
+    let escape = p.top_dialog() == Some(Dialog::CellViewer)
         && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
     let (mut copy, mut done) = (false, false);
     egui::Window::new("cell_viewer")
@@ -434,49 +428,22 @@ fn paint_cell(ui: &egui::Ui, fill: Option<egui::Color32>, pal: &theme::Palette) 
 /// "Showing 1-N of M rows" and the hints for what the keyboard does in the grid.
 pub fn footer(ui: &mut egui::Ui, p: &mut Presenter) {
     let Some(tab) = p.selected else { return };
-    let Some(total) = p.selected_tab().and_then(|t| match &t.state {
-        TabState::Done(r) if !r.columns.is_empty() => Some((r.rows.len(), r.truncated)),
-        _ => None,
-    }) else {
+    let Some(footer) = p.results_footer(tab) else {
         return;
     };
     let pal = *theme::palette(ui);
-    let shown = p.visible_rows(tab).len();
-    let editable = p.grid_source(tab).is_some();
     ui.horizontal(|ui| {
         ui.set_min_height(28.0);
-        let range = if shown == 0 {
-            "0".to_owned()
-        } else {
-            format!("1\u{2013}{shown}")
-        };
         ui.label(
-            RichText::new(format!("Showing {range} of {} rows", total.0))
+            RichText::new(footer.showing)
                 .size(11.0)
                 .color(pal.text_muted),
         );
-        if total.1 {
-            ui.label(
-                RichText::new(if p.export_can_rerun() {
-                    "limited: more rows exist, Export saves more"
-                } else {
-                    // A statement that writes is not run again.
-                    "limited: more rows exist, but are not shown"
-                })
-                .size(11.0)
-                .color(pal.warning),
-            );
+        if let Some(limited) = footer.limited {
+            ui.label(RichText::new(limited).size(11.0).color(pal.warning));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let hint = if editable {
-                format!(
-                    "Double-click to edit \u{00B7} Ctrl+C copy \u{00B7} {} stage deletion",
-                    p.keymap.hint(Action::StageDeletion).unwrap_or_default()
-                )
-            } else {
-                "Ctrl+C copy".to_owned()
-            };
-            ui.label(RichText::new(hint).size(11.0).color(pal.text_muted));
+            ui.label(RichText::new(footer.hint).size(11.0).color(pal.text_muted));
         });
     });
 }
@@ -485,32 +452,18 @@ pub fn footer(ui: &mut egui::Ui, p: &mut Presenter) {
 pub fn pending_bar(ui: &mut egui::Ui, p: &mut Presenter) {
     let Some(tab) = p.selected else { return };
     let pal = *theme::palette(ui);
-    let grid = p.grid_snapshot(tab);
-    if !grid.has_pending() {
+    let Some((count, detail)) = p.pending_summary(tab) else {
         return;
-    }
-    let (edits, deletions) = p.pending_counts(tab);
+    };
     let (mut discard, mut review) = (false, false);
     ui.horizontal(|ui| {
         ui.set_min_height(44.0);
         ui.label(
-            RichText::new(format!(
-                "\u{25CF} {} pending change{}",
-                edits + deletions,
-                if edits + deletions == 1 { "" } else { "s" }
-            ))
-            .color(pal.warning)
-            .strong(),
+            RichText::new(format!("\u{25CF} {count}"))
+                .color(pal.warning)
+                .strong(),
         );
-        ui.label(
-            RichText::new(format!(
-                "{edits} edit{} \u{00B7} {deletions} deletion{} \u{00B7} not applied to database",
-                if edits == 1 { "" } else { "s" },
-                if deletions == 1 { "" } else { "s" }
-            ))
-            .size(11.0)
-            .color(pal.text_muted),
-        );
+        ui.label(RichText::new(detail).size(11.0).color(pal.text_muted));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let shortcut = p.keymap.hint(Action::ReviewChanges).unwrap_or_default();
             review = ui
@@ -540,30 +493,10 @@ pub fn review_dialog(ctx: &egui::Context, p: &mut Presenter) {
     }
     let pal = *theme::palette_for(ctx.theme());
     let lines = p.review_lines(tab);
-    let atomic = p.applies_atomically(tab);
-    let table = p
-        .grid_source(tab)
-        .map(|s| format!("{}.{}", s.schema, s.table))
-        .unwrap_or_default();
-    let deletions = lines
-        .iter()
-        .filter(|l| l.kind == ReviewKind::Delete)
-        .count();
-    let connection = p
-        .selected_tab()
-        .and_then(|t| {
-            let open = p.open.iter().find(|o| o.connection == t.connection)?;
-            Some(match &t.database {
-                Some(db) => format!("{} / {db}", open.name),
-                None => open.name.clone(),
-            })
-        })
-        .unwrap_or_default();
+    let summary = p.review_summary(tab);
     let (mut apply, mut cancel) = (false, false);
     let mut unstage_pick: Option<usize> = None;
-    let escape = p.palette.is_none()
-        && p.instances.is_none()
-        && p.form.is_none()
+    let escape = p.top_dialog() == Some(Dialog::Review)
         && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
 
     egui::Window::new("review_changes")
@@ -582,14 +515,7 @@ pub fn review_dialog(ctx: &egui::Context, p: &mut Presenter) {
         )
         .show(ctx, |ui| {
             ui.label(RichText::new("Review changes").size(20.0).strong());
-            ui.label(
-                RichText::new(format!(
-                    "{} change{} to {table}",
-                    lines.len(),
-                    if lines.len() == 1 { "" } else { "s" }
-                ))
-                .color(pal.text_muted),
-            );
+            ui.label(RichText::new(&summary.title).color(pal.text_muted));
             ui.add_space(8.0);
             Frame::NONE
                 .fill(pal.surface)
@@ -597,7 +523,7 @@ pub fn review_dialog(ctx: &egui::Context, p: &mut Presenter) {
                 .inner_margin(Margin::symmetric(12, 8))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.label(RichText::new(&connection).strong());
+                    ui.label(RichText::new(&summary.place).strong());
                 });
             ui.add_space(8.0);
             // Room for every line (up to the cap): the window itself has no fixed height.
@@ -608,8 +534,12 @@ pub fn review_dialog(ctx: &egui::Context, p: &mut Presenter) {
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        for (label, width) in [("OPERATION", 76.0), ("ROW", 96.0), ("CHANGE", 0.0)] {
-                            let text = RichText::new(label).size(10.5).color(pal.text_muted).strong();
+                        for (label, width) in [("OPERATION", 76.0), ("ROW", 96.0), ("CHANGE", 0.0)]
+                        {
+                            let text = RichText::new(label)
+                                .size(10.5)
+                                .color(pal.text_muted)
+                                .strong();
                             if width > 0.0 {
                                 ui.add_sized([width, 16.0], egui::Label::new(text));
                             } else {
@@ -653,7 +583,12 @@ pub fn review_dialog(ctx: &egui::Context, p: &mut Presenter) {
                             });
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
                                 if ui
-                                    .add(egui::Button::new(RichText::new("\u{2715}").color(pal.text_faint)).frame(false))
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new("\u{2715}").color(pal.text_faint),
+                                        )
+                                        .frame(false),
+                                    )
                                     .on_hover_text("Take this change back")
                                     .clicked()
                                 {
@@ -671,22 +606,10 @@ pub fn review_dialog(ctx: &egui::Context, p: &mut Presenter) {
                 .inner_margin(Margin::symmetric(12, 8))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    if deletions > 0 {
-                        ui.label(
-                            RichText::new(format!(
-                                "{deletions} row{} will be permanently deleted.",
-                                if deletions == 1 { "" } else { "s" }
-                            ))
-                            .color(pal.warning)
-                            .strong(),
-                        );
+                    if let Some(deletions) = &summary.deletions {
+                        ui.label(RichText::new(deletions).color(pal.warning).strong());
                     }
-                    let note = if atomic {
-                        "All changes run in one transaction. If any change fails, none are applied. Inside a transaction you opened yourself they become part of it and stay uncommitted."
-                    } else {
-                        "This database has no transactions: changes are applied one by one, and a failure leaves the earlier ones applied."
-                    };
-                    ui.label(RichText::new(note).size(11.0).color(pal.warning));
+                    ui.label(RichText::new(summary.note).size(11.0).color(pal.warning));
                 });
             ui.add_space(8.0);
             ui.horizontal(|ui| {
@@ -696,13 +619,8 @@ pub fn review_dialog(ctx: &egui::Context, p: &mut Presenter) {
                         .color(pal.text_muted),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let label = format!(
-                        "Apply {} change{}",
-                        lines.len(),
-                        if lines.len() == 1 { "" } else { "s" }
-                    );
                     apply = ui
-                        .add_enabled(!grid.applying, theme::primary_button(label))
+                        .add_enabled(!grid.applying, theme::primary_button(&summary.apply))
                         .clicked();
                     cancel = ui
                         .add_enabled(!grid.applying, egui::Button::new("Cancel"))

@@ -2,7 +2,7 @@ use eframe::egui::{self, Frame, Margin, RichText, Stroke};
 
 use crate::theme;
 use client_core::keymap::Action;
-use client_core::presenter::Presenter;
+use client_core::presenter::{Dialog, Presenter};
 
 /// The "Saved queries" list at the bottom of the sidebar.
 pub fn sidebar(ui: &mut egui::Ui, p: &mut Presenter) {
@@ -80,7 +80,7 @@ pub fn save_dialog(ctx: &egui::Context, p: &mut Presenter) {
         return;
     };
     let pal = *theme::palette_for(ctx.theme());
-    let escape = p.palette.is_none()
+    let escape = p.top_dialog() == Some(Dialog::SaveQuery)
         && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
     let mut name = dialog.name.clone();
     let (mut save, mut cancel) = (false, false);

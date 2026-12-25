@@ -22,24 +22,38 @@ use crate::bridge::{AiAsk, AiTask, Command, Event, ExportDone, SessionId, TabId}
 use crate::form::ConnectionForm;
 use crate::inline::{Ghost, InlineState, Snapshot};
 
+mod actions;
 mod backup;
 mod cells;
 mod databases;
+mod editor_keys;
+mod explorer;
 mod export;
 mod grid;
 mod instances;
+mod labels;
 mod palette;
 mod saved;
 mod saved_tabs;
 mod scripts;
 pub use crate::bridge::JobKind;
+pub use actions::{Dialog, Features};
 pub use backup::{BackupDialog, RestoreDialog};
 pub use cells::{CellView, hex_dump};
 pub use completion::{CompletionState, SCHEMA_LOADING};
 pub use databases::{DatabaseNode, DatabaseState};
+pub use editor_keys::{EditorEffect, EditorKey, kind_tag};
+pub use explorer::{
+    DECLARED, ExplorerCommand, ExplorerItem, ExplorerKey, ExplorerKind, GroupKind, MenuEntry,
+    database_matches, group_open_by_default, instance_title, schema_open_by_default, table_matches,
+};
 pub use export::{ExportJob, ExportUi, JobState, StorageForm, TableRef, TestState};
 pub use grid::{GridState, NULL_TEXT, ReviewKind, ReviewLine};
 pub use instances::{DatabaseRow, InstanceTab, InstancesState};
+pub use labels::{
+    OPTIONS_HELP, ResultsFooter, ReviewSummary, SECRETS_SAVED, StatusLine, cursor_position,
+    database_label, engine_name, place_label,
+};
 pub use palette::{PaletteAction, PaletteItem, PaletteState};
 pub use saved::SaveDialog;
 pub use scripts::{ScriptMode, ScriptsDialog};
@@ -106,6 +120,8 @@ pub struct QueryTab {
     /// The statement last sent for execution (the text may be edited while it runs).
     executed: String,
     pub state: TabState,
+    /// Counts the results the tab has been given, so a view can tell a new one from the old.
+    pub result_revision: u64,
     pub completion: CompletionState,
     /// Staged row edits for the current result.
     pub grid: GridState,
@@ -188,6 +204,10 @@ pub struct Presenter {
     pub storage_form: Option<StorageForm>,
     /// The adapter kinds that may be added in the form.
     pub storage_kinds: Vec<String>,
+    /// The parts of Fathom the front end draws (all of them unless it says otherwise).
+    pub features: Features,
+    /// Rows of the explorer the user folded or unfolded.
+    explorer_expansion: HashMap<ExplorerKey, bool>,
     /// Theme and panel visibility (saved; loaded at start-up).
     pub prefs: UiPrefs,
     /// The key bindings in force (defaults plus `[keys]` from `fathom.toml`).
@@ -306,6 +326,8 @@ impl Presenter {
             storage_dialog: None,
             storage_form: None,
             storage_kinds: Vec::new(),
+            features: Features::default(),
+            explorer_expansion: HashMap::new(),
             prefs: UiPrefs::default(),
             keymap: crate::keymap::Keymap::default(),
             fired: Vec::new(),

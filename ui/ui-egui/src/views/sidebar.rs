@@ -8,7 +8,10 @@ use domain::{ConnectionId, DatabaseModel};
 use crate::theme;
 use client_core::bridge::SessionId;
 use client_core::keymap::Action;
-use client_core::presenter::{DatabaseNode, DatabaseState, Load, Presenter};
+use client_core::presenter::{
+    DECLARED, DatabaseNode, DatabaseState, GroupKind, Load, Presenter, database_matches,
+    group_open_by_default, instance_title, schema_open_by_default, table_matches,
+};
 
 use super::saved;
 
@@ -20,6 +23,7 @@ enum Act {
     Refresh(ConnectionId),
     NewQueryIn(ConnectionId, String),
     OpenDatabase(ConnectionId, String),
+    ExpandDatabase(ConnectionId, String),
     RefreshDatabase(ConnectionId, String),
     CloseDatabase(ConnectionId, String),
     Backup(ConnectionId, Option<String>),
@@ -96,7 +100,7 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
         });
     });
 
-    let filter = p.explorer_filter.trim().to_lowercase();
+    let filter = p.explorer_needle();
     let mut act: Option<Act> = None;
     egui::ScrollArea::vertical()
         .id_salt("explorer_tree")
@@ -129,6 +133,7 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
             p.new_query_in(c, &db);
         }
         Some(Act::OpenDatabase(c, db)) => p.open_database(c, &db),
+        Some(Act::ExpandDatabase(c, db)) => p.expand_database(c, &db),
         Some(Act::RefreshDatabase(c, db)) => p.refresh_database(c, &db),
         Some(Act::CloseDatabase(c, db)) => p.close_database(c, &db),
         Some(Act::Backup(c, db)) => p.open_backup_dialog(Some(c), db.as_deref()),
@@ -141,9 +146,6 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
         None => {}
     }
 }
-
-/// Said where a connection from the configuration file would have its edit actions.
-const DECLARED: &str = "Declared in fathom.toml";
 
 fn instance(
     ui: &mut egui::Ui,
@@ -158,24 +160,9 @@ fn instance(
     };
     let open = p.open.iter().find(|o| o.connection == id);
     let connecting = p.connecting.contains(&id);
-    let status = if open.is_some() {
-        let place = super::place_label(c);
-        if place.is_empty() {
-            c.driver_kind.as_str().to_owned()
-        } else {
-            place
-        }
-    } else if connecting {
-        "Connecting...".to_owned()
-    } else {
-        format!("{} \u{00B7} Disconnected", c.driver_kind.as_str())
-    };
+    let status = p.instance_status(c);
     let declared = c.declared();
-    let title = if c.read_only() {
-        format!("{} (read-only)", c.name)
-    } else {
-        c.name.clone()
-    };
+    let title = instance_title(c);
 
     let mut header = |ui: &mut egui::Ui| {
         let icon_color = if open.is_some() {
@@ -274,15 +261,7 @@ fn instance(
                         ui.label(RichText::new(e).color(pal.danger));
                     }
                     Load::Ready(tree) => {
-                        // Where databases are isolated, the visibility choice is about them,
-                        // not about the schemas of one.
-                        let isolated = o.dialect.databases == DatabaseModel::Isolated;
-                        let shown: Vec<&domain::Schema> = tree
-                            .catalogs
-                            .iter()
-                            .flat_map(|c| &c.schemas)
-                            .filter(|s| isolated || p.is_database_visible(id, &s.name))
-                            .collect();
+                        let shown = p.listed_schemas(o, tree);
                         schemas(ui, p, o.session, &shown, filter, act);
                     }
                 }
@@ -302,10 +281,6 @@ fn loading(ui: &mut egui::Ui, what: &str) {
     });
 }
 
-fn matches(table: &domain::Table, filter: &str) -> bool {
-    filter.is_empty() || table.name.to_lowercase().contains(filter)
-}
-
 /// One database of a server. Expanding one that is not open opens it.
 fn database(
     ui: &mut egui::Ui,
@@ -316,18 +291,12 @@ fn database(
     act: &mut Option<Act>,
 ) {
     let pal = *theme::palette(ui);
-    let found = node
-        .schemas
-        .iter()
-        .any(|s| s.tables.iter().any(|t| matches(t, filter)));
-    if !filter.is_empty() && !found && !node.name.to_lowercase().contains(filter) {
+    if !database_matches(node, filter) {
         return;
     }
     let id = ui.make_persistent_id(("database", connection.0, &node.name));
-    let current = p
-        .selected_tab()
-        .is_some_and(|t| t.connection == connection && t.database.as_ref() == Some(&node.name));
-    let open_by_default = node.state != DatabaseState::Closed && (current || !filter.is_empty());
+    let current = p.is_current_database(connection, &node.name);
+    let open_by_default = p.database_open_by_default(connection, node, filter);
     let state = egui::collapsing_header::CollapsingState::load_with_default_open(
         ui.ctx(),
         id,
@@ -427,8 +396,8 @@ fn database(
         state.store(ui.ctx());
     }
     let expanded = !was_open && (name_clicked || toggle.clicked());
-    if expanded && node.state == DatabaseState::Closed && node.accessible {
-        *act = Some(Act::OpenDatabase(connection, node.name.clone()));
+    if expanded {
+        *act = Some(Act::ExpandDatabase(connection, node.name.clone()));
     }
 }
 
@@ -443,11 +412,11 @@ fn schemas(
     let pal = *theme::palette(ui);
     let multiple = schemas.len();
     for schema in schemas {
-        if !filter.is_empty() && !schema.tables.iter().any(|t| matches(t, filter)) {
+        if !filter.is_empty() && !schema.tables.iter().any(|t| table_matches(t, filter)) {
             continue;
         }
         let id = ui.make_persistent_id(("schema", session.0, &schema.name));
-        let open_by_default = multiple <= 3 || !filter.is_empty();
+        let open_by_default = schema_open_by_default(multiple, filter);
         egui::collapsing_header::CollapsingState::load_with_default_open(
             ui.ctx(),
             id,
@@ -473,12 +442,21 @@ fn schema_groups(
         schema
             .tables
             .iter()
-            .filter(|t| t.kind == kind && matches(t, filter))
+            .filter(|t| t.kind == kind && table_matches(t, filter))
             .collect::<Vec<&domain::Table>>()
     };
     let tables = of_kind(domain::TableKind::Table);
     let views = of_kind(domain::TableKind::View);
-    group(ui, p, session, &schema.name, "Tables", &tables, true, act);
+    group(
+        ui,
+        p,
+        session,
+        &schema.name,
+        "Tables",
+        &tables,
+        group_open_by_default(GroupKind::Tables, filter),
+        act,
+    );
     if !views.is_empty() {
         group(
             ui,
@@ -487,7 +465,7 @@ fn schema_groups(
             &schema.name,
             "Views",
             &views,
-            !filter.is_empty(),
+            group_open_by_default(GroupKind::Views, filter),
             act,
         );
     }

@@ -796,6 +796,7 @@ mod backup;
 mod cells;
 mod completion;
 mod databases;
+mod desktop;
 mod export;
 mod grid;
 mod inline;

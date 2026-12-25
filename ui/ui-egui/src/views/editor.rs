@@ -57,9 +57,6 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
         });
     });
     ui.add_space(6.0);
-    if !running && p.fired(Action::RunQuery) {
-        run = true;
-    }
 
     if p.prefs.results {
         Panel::bottom("results_panel")
@@ -129,7 +126,7 @@ fn database_bar(ui: &mut egui::Ui, p: &mut Presenter, id: TabId) {
             .connections
             .iter()
             .find(|c| c.id == connection)
-            .map(super::database_label)
+            .map(client_core::presenter::database_label)
             .filter(|d| !d.is_empty());
         if let Some(file) = file {
             ui.label(RichText::new("/").color(pal.text_faint));
