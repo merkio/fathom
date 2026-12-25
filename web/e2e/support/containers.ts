@@ -9,9 +9,12 @@ const IMAGES = {
   clickhouse: "docker.io/clickhouse/clickhouse-server:latest",
 };
 
+const SCRIPT = "/tmp/seed.sql";
+
+/** Runs a seed script with the image's own client. Without a shell: not every image has one. */
 async function run(container: StartedTestContainer, command: string[], script: string): Promise<void> {
-  await container.copyContentToContainer([{ content: script, target: "/tmp/seed.sql" }]);
-  const result = await container.exec(["sh", "-c", command.join(" ") + " < /tmp/seed.sql"]);
+  await container.copyContentToContainer([{ content: script, target: SCRIPT }]);
+  const result = await container.exec(command);
   if (result.exitCode !== 0) throw new Error(`seeding failed: ${result.output.slice(-2000)}`);
 }
 
@@ -28,7 +31,8 @@ async function postgres(): Promise<StartedTestContainer> {
     .withWaitStrategy(Wait.forSuccessfulCommand("pg_isready -h 127.0.0.1 -U postgres"))
     .withStartupTimeout(180_000)
     .start();
-  const psql = (database: string) => ["psql", "-v", "ON_ERROR_STOP=1", "-q", "-U", "postgres", "-d", database];
+  const psql = (database: string) =>
+    ["psql", "-v", "ON_ERROR_STOP=1", "-q", "-U", "postgres", "-d", database, "-f", SCRIPT];
   await run(c, psql("postgres"), postgresSeed(LIMITED_PASSWORD));
   await run(c, psql("shop"), postgresShopSeed());
   await run(c, psql("wide"), postgresWideSeed());
@@ -45,7 +49,7 @@ async function mysql(): Promise<StartedTestContainer> {
     )
     .withStartupTimeout(180_000)
     .start();
-  await run(c, ["mysql", "-uroot", `-p${ADMIN_PASSWORD}`], mysqlSeed(LIMITED_PASSWORD));
+  await run(c, ["mysql", "-uroot", `-p${ADMIN_PASSWORD}`, "-e", `source ${SCRIPT}`], mysqlSeed(LIMITED_PASSWORD));
   publish("MYSQL", c, 3306);
   return c;
 }
@@ -63,7 +67,7 @@ async function clickhouse(): Promise<StartedTestContainer> {
     .start();
   await run(
     c,
-    ["clickhouse-client", "--user", "admin", "--password", ADMIN_PASSWORD, "--multiquery"],
+    ["clickhouse", "client", "--user", "admin", "--password", ADMIN_PASSWORD, "--queries-file", SCRIPT],
     clickhouseSeed(LIMITED_PASSWORD),
   );
   publish("CLICKHOUSE", c, 8123);
