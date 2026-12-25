@@ -279,3 +279,41 @@ fn the_menu_bar_drawn_in_the_window_runs_commands(cx: &mut TestAppContext) {
     h.press_on("Command palette");
     assert_eq!(h.dialog(), Some(Dialog::Palette));
 }
+
+#[gpui_kit::test]
+fn f6_takes_the_keyboard_round_the_panes(cx: &mut TestAppContext) {
+    let mut h = Harness::new(cx);
+    let server = h.connected();
+    h.run(&server, "select * from customers", customers());
+    // From the editor to the results: the first cell.
+    h.key("f6");
+    h.key("ctrl-c");
+    assert_eq!(h.clipboard(), "1");
+    // On to the explorer, and down to a row of it.
+    h.key("f6");
+    h.key("down");
+    // And round to the editor again.
+    h.key("f6");
+    h.type_text("x");
+    assert_eq!(h.text(), "select * from customersx");
+    h.key("shift-f6");
+    h.key("shift-f6");
+    h.key("ctrl-c");
+    assert_eq!(h.clipboard(), "1");
+}
+
+#[gpui_kit::test]
+fn tab_moves_between_the_fields_of_a_form(cx: &mut TestAppContext) {
+    let mut h = Harness::new(cx);
+    h.loaded(Vec::new());
+    h.click("add-instance");
+    h.type_text("Shop");
+    h.key("tab");
+    h.key("ctrl-a");
+    h.type_text("db.internal");
+    let form = h.presenter(|p| p.form.clone()).expect("form");
+    assert_eq!(
+        (form.name.as_str(), form.host.as_str()),
+        ("Shop", "db.internal")
+    );
+}

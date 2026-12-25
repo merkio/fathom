@@ -57,6 +57,10 @@ pub struct Workbench {
     _subscriptions: Vec<Subscription>,
 }
 
+fn presenter_has_tab(model: &Entity<Model>, cx: &App) -> bool {
+    model.read(cx).presenter().selected.is_some()
+}
+
 fn act(model: &Entity<Model>, cx: &mut App, f: impl FnOnce(&mut Presenter)) {
     model.update(cx, |m, cx| m.act(cx, f));
 }
@@ -136,6 +140,12 @@ impl Workbench {
                 cx.notify();
             }),
             cx.observe_window_bounds(window, |this, window, cx| this.moved(window, cx)),
+            // What was moved or resized within the last moment.
+            cx.on_app_quit(|this, _| {
+                this.flush_layout();
+                async {}
+            }),
+            cx.on_release(|this, _| this.flush_layout()),
         ];
         let mut this = Self {
             model,
@@ -171,6 +181,39 @@ impl Workbench {
         self.editor.read(cx).state(cx).map(|(_, state)| state)
     }
 
+    /// F6 and Shift+F6 take the keyboard from the explorer to the editor to the results and
+    /// round, which Tab cannot do: in the editor it indents.
+    fn next_pane(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let presenter = self.model.read(cx).presenter();
+        let (explorer_shown, results_shown) = (presenter.prefs.explorer, presenter.prefs.results);
+        let explorer = self.sidebar.read(cx).explorer();
+        let at = if explorer.read(cx).is_focused(window, cx) {
+            0
+        } else if self.editor.read(cx).is_focused(window, cx) {
+            1
+        } else {
+            2
+        };
+        let step = if back { 2 } else { 1 };
+        // The next pane that is there to take it.
+        for turn in 1..=3 {
+            let taken = match (at + turn * step) % 3 {
+                0 => explorer_shown && explorer.update(cx, |e, cx| e.focus(window, cx)),
+                1 => {
+                    let open = presenter_has_tab(&self.model, cx);
+                    if open {
+                        self.editor.update(cx, |e, cx| e.focus(window, cx));
+                    }
+                    open
+                }
+                _ => results_shown && self.results.update(cx, |r, cx| r.focus(window, cx)),
+            };
+            if taken {
+                break;
+            }
+        }
+    }
+
     /// A keystroke, before any widget sees it: the configured shortcuts work wherever the
     /// keyboard is.
     fn keystroke(&mut self, k: &Keystroke, window: &mut Window, cx: &mut Context<Self>) {
@@ -179,6 +222,14 @@ impl Workbench {
         let Some(action) = keys::action_for(&presenter.keymap, k, |a| {
             presenter.offers(a) && !a.allows_bare_key()
         }) else {
+            let m = &k.modifiers;
+            if k.key == "f6"
+                && !(m.control || m.alt || m.platform)
+                && presenter.dialogs().is_empty()
+            {
+                self.next_pane(m.shift, window, cx);
+                cx.stop_propagation();
+            }
             return;
         };
         match action {
@@ -319,11 +370,18 @@ impl Workbench {
         self.save_later(cx);
     }
 
+    /// Writes the layout if a change to it is still waiting.
+    fn flush_layout(&mut self) {
+        if self.saving.take().is_some() {
+            (self.save_layout)(&self.layout);
+        }
+    }
+
     fn save_later(&mut self, cx: &mut Context<Self>) {
         let timer = cx.background_executor().timer(LAYOUT_DELAY);
         self.saving = Some(cx.spawn(async move |this, cx| {
             timer.await;
-            let _ = this.update(cx, |this, _| (this.save_layout)(&this.layout));
+            let _ = this.update(cx, |this, _| this.flush_layout());
         }));
     }
 

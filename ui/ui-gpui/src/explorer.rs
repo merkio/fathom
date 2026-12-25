@@ -16,7 +16,8 @@ use gpui_kit::component::tree::{Tree, TreeEvent, TreeItem, TreeState};
 use gpui_kit::component::{Icon, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Entity, IntoElement, Render, Role, SharedString, Subscription, Window, div, px,
+    App, Context, Entity, Focusable as _, IntoElement, Render, Role, SharedString, Subscription,
+    Window, div, px,
 };
 
 use crate::model::{Changed, Model};
@@ -94,6 +95,24 @@ impl Explorer {
         };
         this.sync(cx);
         this
+    }
+
+    /// Puts the keyboard in the tree, on its first row when none is selected yet.
+    pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.shown.is_empty() {
+            return false;
+        }
+        self.tree.update(cx, |s, cx| {
+            if s.selected_index().is_none() {
+                s.set_selected_index(Some(0), cx);
+            }
+            s.focus(window, cx);
+        });
+        true
+    }
+
+    pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
+        self.tree.focus_handle(cx).contains_focused(window, cx)
     }
 
     /// Takes the presenter's tree; redraws only when it has changed.

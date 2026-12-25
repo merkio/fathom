@@ -50,6 +50,10 @@ impl Sidebar {
         }
     }
 
+    pub fn explorer(&self) -> Entity<Explorer> {
+        self.explorer.clone()
+    }
+
     fn saved_queries(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let p = palette(cx);
         let presenter = self.model.read(cx).presenter();

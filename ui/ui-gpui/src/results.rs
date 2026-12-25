@@ -261,6 +261,9 @@ fn mono(cx: &App) -> gpui_kit::SharedString {
 
 struct Table {
     revision: u64,
+    /// The filter the rows shown were picked with: going through a large result again on
+    /// every change would be wasted.
+    filter: String,
     state: Entity<TableState<Grid>>,
     _subscription: Subscription,
 }
@@ -333,6 +336,22 @@ impl Results {
         this
     }
 
+    /// Puts the keyboard in the grid, on its first cell when none is selected yet.
+    pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let tab = self.model.read(cx).presenter().selected;
+        let Some(table) = tab.and_then(|t| self.tables.get(&t)) else {
+            return false;
+        };
+        let state = table.state.clone();
+        state.update(cx, |s, cx| {
+            if s.selected_cell().is_none() && !s.delegate().rows.is_empty() {
+                s.set_selected_cell(0, 1, cx);
+            }
+        });
+        state.focus_handle(cx).focus(window, cx);
+        true
+    }
+
     /// Ends the cell edit, keeping or dropping what was typed.
     fn finish(&mut self, keep: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some((tab, ..)) = self.editing.take() else {
@@ -375,7 +394,11 @@ impl Results {
             _ => None,
         };
         let revision = t.result_revision;
-        let rows = presenter.visible_rows(tab);
+        let stale = self
+            .tables
+            .get(&tab)
+            .is_none_or(|t| t.revision != revision || t.filter != filter.1);
+        let rows = stale.then(|| presenter.visible_rows(tab));
         match columns {
             None => {
                 self.tables.remove(&tab);
@@ -385,9 +408,12 @@ impl Results {
                     let table = self.table(tab, revision, names, window, cx);
                     self.tables.insert(tab, table);
                 }
-                if let Some(table) = self.tables.get(&tab) {
+                if let Some(table) = self.tables.get_mut(&tab) {
+                    table.filter.clone_from(&filter.1);
                     table.state.update(cx, |state, cx| {
-                        if state.delegate().rows != rows {
+                        if let Some(rows) = rows
+                            && state.delegate().rows != rows
+                        {
                             state.delegate_mut().rows = rows;
                             state.refresh(cx);
                         }
@@ -465,6 +491,7 @@ impl Results {
         });
         Table {
             revision,
+            filter: String::new(),
             state,
             _subscription: subscription,
         }
