@@ -31,6 +31,12 @@ export default tseslint.config(
     },
   },
   {
+    // Build scripts in plain JavaScript, run by Node.
+    files: ["scripts/**/*.mjs"],
+    ...tseslint.configs.disableTypeChecked,
+    languageOptions: { globals: { ...globals.node }, parserOptions: { project: null } },
+  },
+  {
     // Playwright's fixtures name what they need by destructuring, also when that is nothing.
     files: ["e2e/**/*.ts"],
     rules: { "no-empty-pattern": "off" },

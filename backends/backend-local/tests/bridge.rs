@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use application::ports::SystemClock;
 use application::registry::{DriverRegistry, LlmRegistry};
@@ -2229,6 +2229,13 @@ fn an_export_waiting_for_a_running_statement_can_be_cancelled_without_stopping_i
     let e = job_env();
     e.ran(&["SET a = 1", "select 1"]);
     e.execute_on(2, "select slow");
+    // Statements run as tasks of their own: wait until this one has the session, or the export
+    // may take it first.
+    let started = Instant::now();
+    while !e.driver.executed().contains(&"select slow".to_owned()) {
+        assert!(started.elapsed() < Duration::from_secs(10), "never ran");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     e.export_query(1, "select 1");
     assert!(e.started(1));
     e.backend.send(Command::CancelExport(JobId(1)));

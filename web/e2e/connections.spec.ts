@@ -103,6 +103,13 @@ test.describe("connections", () => {
 
     await app.node("Shop renamed (read-only)").click({ button: "right" });
     await page.getByRole("menuitem", { name: "Delete" }).click();
+    // Asked first: keeping it keeps it.
+    const question = page.getByRole("dialog", { name: "Delete connection?" });
+    await question.getByRole("button", { name: "Keep it" }).click();
+    await expect(app.node("Shop renamed (read-only)")).toBeVisible();
+    await app.node("Shop renamed (read-only)").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    await question.getByRole("button", { name: "Delete connection" }).click();
     await expect(page.getByRole("tree").getByRole("treeitem")).toHaveCount(0);
     await expect(page.getByText("No instances yet.")).toBeVisible();
   });

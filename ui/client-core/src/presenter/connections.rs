@@ -67,11 +67,30 @@ impl Presenter {
         }
     }
 
-    pub fn delete_connection(&mut self, id: ConnectionId) {
-        if self.connections.iter().any(|p| p.id == id && p.declared()) {
-            return;
+    /// Whether a connection may be deleted: one in the list that the configuration file does
+    /// not declare.
+    fn deletable(&self, id: ConnectionId) -> bool {
+        self.connections.iter().any(|p| p.id == id && !p.declared())
+    }
+
+    /// "Delete" on a connection: asks first; nothing is deleted yet.
+    pub fn request_delete_connection(&mut self, id: ConnectionId) {
+        if self.deletable(id) {
+            self.deleting_connection = Some(id);
         }
-        self.outbox.push(Command::DeleteConnection(id));
+    }
+
+    pub fn cancel_delete_connection(&mut self) {
+        self.deleting_connection = None;
+    }
+
+    /// The user confirmed the question.
+    pub fn confirm_delete_connection(&mut self) {
+        if let Some(id) = self.deleting_connection.take()
+            && self.deletable(id)
+        {
+            self.outbox.push(Command::DeleteConnection(id));
+        }
     }
 
     pub fn connect(&mut self, id: ConnectionId) {

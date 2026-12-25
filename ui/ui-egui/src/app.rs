@@ -18,15 +18,7 @@ impl FathomApp {
     /// backend calls after queuing an event.
     pub fn new(ctx: &egui::Context, connect: impl FnOnce(Notify) -> Client) -> Self {
         let repaint = ctx.clone();
-        Self::from_client(
-            ctx,
-            connect(std::sync::Arc::new(move || repaint.request_repaint())),
-        )
-    }
-
-    /// For front ends that build the client themselves, for example after an asynchronous
-    /// handshake with a remote backend.
-    pub fn from_client(ctx: &egui::Context, client: Client) -> Self {
+        let client = connect(std::sync::Arc::new(move || repaint.request_repaint()));
         theme::apply(ctx, ThemePreference::System);
         Self {
             client,
@@ -53,15 +45,17 @@ impl eframe::App for FathomApp {
         views::show(ui, presenter);
         self.client.flush();
         // egui draws on input only: wake up when a change to the tabs is due to be saved.
-        if let Some(wait) = self.client.presenter.tabs_save_in(web_time::Instant::now()) {
+        if let Some(wait) = self
+            .client
+            .presenter
+            .tabs_save_in(std::time::Instant::now())
+        {
             ui.ctx().request_repaint_after(wait);
         }
     }
 }
 
-/// Opens the main window and blocks until it is closed. (Native only; the web front end hosts
-/// `FathomApp` itself.)
-#[cfg(not(target_arch = "wasm32"))]
+/// Opens the main window and blocks until it is closed.
 pub fn run(connect: impl FnOnce(Notify) -> Client + 'static) -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()

@@ -172,7 +172,8 @@ describe("the connection form", () => {
     h.handle({ Connections: { Ok: [declared] } });
     h.take();
     h.connections.edit(declared.id);
-    h.connections.remove(declared.id);
+    h.connections.requestDelete(declared.id);
+    h.connections.confirmDelete();
     expect(h.connections.form).toBeNull();
     expect(h.take()).toEqual([]);
   });

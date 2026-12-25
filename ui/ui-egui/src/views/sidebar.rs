@@ -134,7 +134,7 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
         Some(Act::Backup(c, db)) => p.open_backup_dialog(Some(c), db.as_deref()),
         Some(Act::Restore(c, db)) => p.open_restore_dialog(Some(c), db.as_deref()),
         Some(Act::Edit(id)) => p.edit_connection(id),
-        Some(Act::Delete(id)) => p.delete_connection(id),
+        Some(Act::Delete(id)) => p.request_delete_connection(id),
         Some(Act::OpenTable(s, schema, table)) => p.open_table(s, &schema, &table),
         Some(Act::PickTable(s, schema, table)) => p.toggle_picked_table(s, &schema, &table),
         Some(Act::ExportTable(s, schema, table)) => p.export_tables(s, &schema, &table),

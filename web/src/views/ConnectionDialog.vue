@@ -120,6 +120,14 @@ function submit(): void {
             <input v-model="form.readOnly" type="checkbox" />
             Read-only: only allow plain reads (blocks writes and DDL)
           </label>
+          <div class="field">
+            <label for="f-inline">AI inline suggestions</label>
+            <select id="f-inline" v-model="form.inlineAi">
+              <option :value="null">Use the global setting</option>
+              <option :value="true">On for this connection</option>
+              <option :value="false">Off for this connection</option>
+            </select>
+          </div>
         </template>
         <template v-else>
           <div v-if="tls" class="field">

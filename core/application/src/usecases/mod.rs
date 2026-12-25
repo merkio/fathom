@@ -33,13 +33,14 @@ pub use data::{ApplyChanges, BrowseSchema, ExecuteOptions, ExecuteQuery, QueryHi
 pub use explorer::ExplorerVisibilityStore;
 pub use export::{
     CancelSignal, ExportData, ExportProgress, ExportResult, ExportTarget, Exported,
-    PROGRESS_INTERVAL, Rerun, export_key, rerun_of, table_statement,
+    PROGRESS_INTERVAL, export_key, table_statement,
 };
 pub use inline::{
     InlineCompletion, InlineRequest, InlineSettings, InlineSettingsStore, SuggestInline,
 };
 pub use saved_queries::{SaveDraft, SavedQueries};
 pub use scripts::{MAX_SCRIPT_BYTES, Scripts, script_path};
+pub use sql_tools::safety::{Rerun, rerun_of};
 pub use storage_connections::{
     ConnectionDraft, FieldSpec, FormField, StorageConnections, StorageKindForm, form_for,
     form_under,

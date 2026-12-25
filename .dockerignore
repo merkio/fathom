@@ -1,0 +1,13 @@
+# Only what the Dockerfile copies, without what is built on this machine.
+.git
+.github
+.workmux
+target
+web/node_modules
+web/dist
+web/screenshots
+web/test-results
+web/playwright-report
+apps/sql-wasm/pkg
+docker/secrets
+docker/.env

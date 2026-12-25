@@ -6,9 +6,11 @@ import { EditorState, Prec } from "@codemirror/state";
 import { EditorView, keymap, lineNumbers, placeholder } from "@codemirror/view";
 import type { Diagnostic, SignatureHelp, Suggestion, SuggestionKind } from "@protocol";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
-import { highlighting, marks, setMarks } from "@/lib/sqlDecorations";
+import { ghost, highlighting, marks, setGhost, setMarks } from "@/lib/sqlDecorations";
 import { shownText, useCompletion } from "@/stores/completion";
 import { dialectEngine } from "@/stores/engines";
+import { useInline } from "@/stores/inline";
+import { useKeys } from "@/stores/keys";
 import { useLayout } from "@/stores/layout";
 import { useServer } from "@/stores/server";
 import { useUi } from "@/stores/ui";
@@ -16,6 +18,8 @@ import { useWorkspace } from "@/stores/workspace";
 
 const props = defineProps<{ tab: number }>();
 const completion = useCompletion();
+const inline = useInline();
+const keys = useKeys();
 const workspace = useWorkspace();
 const layout = useLayout();
 const server = useServer();
@@ -59,6 +63,25 @@ function accept(suggestion: Suggestion): void {
   view.focus();
 }
 
+let waiting: ReturnType<typeof setTimeout> | undefined;
+/** Drives the inline suggestions' quiet period, and draws the one for the cursor. */
+function suggest(): void {
+  clearTimeout(waiting);
+  if (!view || drawn !== props.tab || !workspace.tab(props.tab)) return;
+  const at = head();
+  const focused = view.hasFocus && view.state.selection.main.empty;
+  const wake = inline.tick(Date.now(), props.tab, at, focused, list.value.length > 0);
+  if (wake !== null) waiting = setTimeout(suggest, wake);
+  draw();
+}
+
+function draw(): void {
+  if (!view || drawn !== props.tab) return;
+  const at = head();
+  const found = inline.ghostFor(props.tab, at);
+  view.dispatch({ effects: setGhost.of(found ? { at, text: found.text } : null) });
+}
+
 /** Recomputes the popup, hint, signature and underlines for the cursor. */
 function refresh(): void {
   if (!view || drawn !== props.tab || !workspace.tab(props.tab)) return;
@@ -81,6 +104,7 @@ function refresh(): void {
     content.removeAttribute("aria-controls");
     content.removeAttribute("aria-activedescendant");
   }
+  suggest();
 }
 
 let queued = false;
@@ -112,23 +136,24 @@ function move(delta: number): boolean {
   return true;
 }
 
-const keys = Prec.highest(
-  keymap.of([
-    {
-      key: "Ctrl-Space",
-      run: () => {
+/** "Show suggestions" is a configured shortcut (the others are the window's). */
+const shortcuts = Prec.highest(
+  EditorView.domEventHandlers({
+    keydown(event) {
+      if (keys.matches("autocomplete", event)) {
         completion.requestPopup(props.tab, head());
         later();
-        return true;
-      },
+      } else {
+        return false;
+      }
+      event.preventDefault();
+      return true;
     },
-    {
-      key: "Mod-Enter",
-      run: () => {
-        workspace.run(props.tab);
-        return true;
-      },
-    },
+  }),
+);
+
+const bindings = Prec.highest(
+  keymap.of([
     { key: "ArrowDown", run: () => move(1) },
     { key: "ArrowUp", run: () => move(-1) },
     {
@@ -147,6 +172,20 @@ const keys = Prec.highest(
         const chosen = list.value[selected.value];
         if (chosen) {
           accept(chosen);
+          return true;
+        }
+        const suggested = inline.ghostFor(props.tab, head());
+        if (suggested) {
+          const at = head();
+          const cursor = inline.accept(props.tab, at);
+          if (cursor !== null) {
+            editor.dispatch({
+              changes: { from: at, insert: suggested.text },
+              selection: { anchor: cursor },
+              userEvent: "input.complete",
+              scrollIntoView: true,
+            });
+          }
           return true;
         }
         if (completion.placeholder(props.tab)) {
@@ -172,6 +211,7 @@ const keys = Prec.highest(
         if (list.value.length || hint.value) completion.dismiss(props.tab, head());
         else if (completion.placeholder(props.tab)) completion.cancelPlaceholders(props.tab);
         else if (signature.value) completion.dismiss(props.tab, head());
+        else if (inline.ghostFor(props.tab, head())) inline.hide();
         else return false;
         later();
         return true;
@@ -187,7 +227,8 @@ function createState(id: number): EditorState {
   return EditorState.create({
     doc: tab.text,
     extensions: [
-      keys,
+      shortcuts,
+      bindings,
       lineNumbers(),
       history(),
       keymap.of([...defaultKeymap, ...historyKeymap]),
@@ -195,6 +236,7 @@ function createState(id: number): EditorState {
       EditorView.lineWrapping,
       highlighting(highlight),
       marks,
+      ghost,
       EditorView.contentAttributes.of({
         "aria-label": "SQL editor",
         "aria-autocomplete": "list",
@@ -246,11 +288,16 @@ onMounted(() => {
   later();
 });
 onBeforeUnmount(() => {
+  clearTimeout(waiting);
+  // Nothing is asked for an editor that is gone.
+  inline.tick(Date.now(), props.tab, 0, false, false);
   view?.destroy();
   view = null;
 });
 
 watch(() => props.tab, show);
+watch(() => inline.ghost, draw);
+watch(() => inline.settings, suggest);
 watch(() => workspace.tab(props.tab)?.text, sync);
 // The schema arrived, the database changed or a setting did.
 watch(
@@ -314,7 +361,8 @@ const active = computed(() => {
   <div class="editor">
     <div ref="host" class="host" />
     <p id="editor-hint" class="sr-only">
-      Press Control+Space for suggestions. Press Escape, then Tab, to leave the editor.
+      Press {{ keys.hint("autocomplete") }} for suggestions. Press Escape, then Tab, to leave the editor. Tab also
+      accepts an inline suggestion.
     </p>
     <p class="sr-only" aria-live="polite">
       {{ problems.map((d) => d.message).join(". ") }}
@@ -423,6 +471,12 @@ const active = computed(() => {
 .host :deep(.sql-unknown) {
   text-decoration: underline wavy var(--danger);
   text-underline-offset: 3px;
+}
+
+.host :deep(.sql-ghost) {
+  color: var(--text-muted);
+  font-style: italic;
+  white-space: pre-wrap;
 }
 
 .host :deep(.sql-stop) {

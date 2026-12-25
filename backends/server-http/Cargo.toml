@@ -29,7 +29,7 @@ hyper = "1"
 hyper-util = { version = "0.1", features = ["tokio"] }
 # Reading and writing one WebSocket beside each other.
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
-# Constant-time token comparison and the hashes of inline scripts in the served page.
+# Constant-time token comparison.
 sha2 = "0.11"
 
 [dev-dependencies]

@@ -1,6 +1,6 @@
 // CodeMirror marks computed outside it: colours from `sql-wasm`, underlines and snippet stops.
 import { RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
-import { Decoration, EditorView, type DecorationSet } from "@codemirror/view";
+import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 import type { Diagnostic, HighlightSpan } from "@protocol";
 
 export interface Marks {
@@ -66,6 +66,44 @@ export const marks = StateField.define<DecorationSet>({
         found.map((m) => m.mark.range(m.from, m.to)),
         true,
       );
+    }
+    return next;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+
+/** The inline suggestion to draw, after the cursor it was made for. */
+export const setGhost = StateEffect.define<{ at: number; text: string } | null>();
+
+class GhostText extends WidgetType {
+  constructor(readonly text: string) {
+    super();
+  }
+
+  override eq(other: GhostText): boolean {
+    return other.text === this.text;
+  }
+
+  override toDOM(): HTMLElement {
+    const span = document.createElement("span");
+    span.className = "sql-ghost";
+    span.textContent = this.text;
+    return span;
+  }
+}
+
+export const ghost = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(current, tr) {
+    // Typing or moving makes it stale at once.
+    let next = tr.docChanged || tr.selection ? Decoration.none : current;
+    for (const effect of tr.effects) {
+      if (!effect.is(setGhost)) continue;
+      const found = effect.value;
+      next =
+        found && found.at <= tr.newDoc.length
+          ? Decoration.set([Decoration.widget({ widget: new GhostText(found.text), side: 1 }).range(found.at)])
+          : Decoration.none;
     }
     return next;
   },

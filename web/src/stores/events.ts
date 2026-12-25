@@ -3,7 +3,13 @@
 import type { Event, Welcome } from "@protocol";
 import { dispatch } from "@/protocol/frames";
 import type { LinkState } from "@/protocol/link";
+import { useAi } from "./ai";
+import { useBackup } from "./backup";
 import { useConnections } from "./connections";
+import { useInline } from "./inline";
+import { useJobs } from "./jobs";
+import { useScripts } from "./scripts";
+import { useStorage } from "./storage";
 import { useGrid } from "./grid";
 import { useLayout } from "./layout";
 import { useSaved } from "./saved";
@@ -65,7 +71,36 @@ export function handle(event: Event): void {
       else server.error(r.Err);
     },
     SessionClosed: (session) => workspace.onSessionClosed(session),
-    SessionsReopened: (e) => workspace.onSessionsReopened(e.database, e.sessions),
+    SessionsReopened: (e) => useBackup().onSessionsReopened(e.database, e.sessions),
+    Jobs: (list) => useJobs().onJobs(list),
+    ExportStarted: (e) => useJobs().onStarted(e.job, e.holds_session),
+    ExportProgress: (e) => useJobs().onExportProgress(e.job, e.rows, e.bytes),
+    ExportFinished: (e) => useJobs().onExportFinished(e.job, e.outcome),
+    JobRunning: (e) => useJobs().onRunning(e.job),
+    JobProgress: (e) => useJobs().onProgress(e.job, e.phase, e.bytes, e.total),
+    BackupOptions: (e) => useBackup().onBackupOptions(e.connection, e.database, e.result),
+    BackupFinished: (e) => useBackup().onBackupFinished(e.job, e.outcome),
+    RestoreFinished: (e) => useBackup().onRestoreFinished(e.job, e.connection, e.database, e.outcome),
+    Backups: (e) => useBackup().onBackups(e.destination, e.result),
+    RestoreChecked: (e) => useBackup().onRestoreChecked(e.request, e.result),
+    BackupDeleted: (e) => useBackup().onBackupDeleted(e.result),
+    BackupHistory: (r) => useBackup().onHistory(r),
+    ScriptSaved: (r) => useScripts().onSaved(r),
+    Scripts: (e) => useScripts().onScripts(e.destination, e.result),
+    ScriptOpened: (e) => useScripts().onOpened(e.destination, e.path, e.result),
+    ScriptDeleted: (e) => useScripts().onDeleted(e.destination, e.path, e.result),
+    Destinations: (e) => useStorage().onDestinations(e.items, e.problems, e.kinds),
+    StorageSaved: (r) => useStorage().onSaved(r),
+    DestinationTested: (e) => useStorage().onTested(e.name, e.result),
+    AiText: (e) => useAi().onText(e.id, e.text),
+    AiFinished: (e) => useAi().onFinished(e.id, e.result),
+    AiPreview: (p) => useAi().onPreview(p),
+    AiSettings: (r) => useAi().onSettings(r),
+    ApiKeyStatus: (e) => useAi().onKeyStatus(e.provider, e.set),
+    Models: (e) => useAi().onModels(e.provider, e.result),
+    InlineText: (e) => useInline().onText(e.id, e.completion),
+    InlineDone: (e) => useInline().onDone(e.id, e.error),
+    InlineSettings: (r) => useInline().onSettings(r),
   });
 }
 
@@ -75,10 +110,17 @@ function loadEverything(): void {
   server.send("LoadConnections");
   server.send("LoadUiPrefs");
   server.send("LoadSavedQueries");
+  server.send("LoadDestinations");
+  server.send("LoadAiSettings");
+  server.send("LoadInlineSettings");
+  for (const [provider, needsKey] of server.welcome?.llm_providers ?? []) {
+    if (needsKey) server.send({ LoadApiKeyStatus: provider });
+  }
 }
 
 function ready(welcome: Welcome): void {
   useServer().welcome = welcome;
+  useAi().setProviders(welcome.llm_providers);
   loadEverything();
   useWorkspace().connectionBack();
 }
@@ -92,6 +134,12 @@ export function onLinkState(state: LinkState): void {
     connections.connecting.clear();
     connections.testing = false;
     useWorkspace().connectionLost();
+    useJobs().connectionLost();
+    useStorage().connectionLost();
+    useScripts().connectionLost();
+    useBackup().connectionLost();
+    useAi().connectionLost();
+    useInline().connectionLost();
   }
   if (state.kind === "ready") ready(state.welcome);
 }

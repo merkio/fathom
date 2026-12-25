@@ -42,6 +42,7 @@ async fn start() -> SocketAddr {
     let app = router(
         Arc::new(use_cases),
         ServerConfig {
+            keys: Default::default(),
             token: SecretString::from(TOKEN),
             static_dir: None,
         },
@@ -261,6 +262,7 @@ async fn files_are_served_with_their_headers_and_compressed() {
     let app = router(
         use_cases(Arc::new(FakeDriver::new("fake"))),
         ServerConfig {
+            keys: Default::default(),
             token: SecretString::from(TOKEN),
             static_dir: Some(dir.path().to_path_buf()),
         },
@@ -276,12 +278,15 @@ async fn files_are_served_with_their_headers_and_compressed() {
         "x-frame-options: deny",
         "referrer-policy: no-referrer",
         "frame-ancestors 'none'",
-        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-",
+        // Nothing inline runs, not even what the served page holds.
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; ",
     ] {
         assert!(head.contains(header), "{header}: {head}");
     }
     assert!(
-        !head.contains("unsafe-eval'; ") && !head.contains("script-src 'self' 'unsafe-inline'")
+        !head.contains(" 'unsafe-eval'")
+            && !head.contains("script-src 'self' 'unsafe-inline'")
+            && !head.contains("'sha256-")
     );
 
     let (head, body) = get(addr, "/assets/app-Ab12_cd9.js", "Accept-Encoding: gzip\r\n").await;
@@ -344,6 +349,7 @@ async fn a_socket_that_drops_closes_its_database_sessions() {
     let app = router(
         use_cases,
         ServerConfig {
+            keys: Default::default(),
             token: SecretString::from(TOKEN),
             static_dir: None,
         },

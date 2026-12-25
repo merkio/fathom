@@ -27,10 +27,16 @@ export const useUi = defineStore("ui", () => {
   /** The editor cursor last seen, per tab, for the status bar. */
   const cursors = ref(new Map<number, { line: number; column: number }>());
 
+  /** A dialog that belongs to no other store. */
+  const dialog = ref<"shortcuts" | "settings" | null>(null);
+
+  /** Counts the "ask the AI" shortcut, so that the prompt takes the focus. */
+  const askRequested = ref(0);
+
   function resize(panel: keyof Sizes, size: number): void {
     sizes.value[panel] = size;
     storage()?.setItem(KEY, JSON.stringify(sizes.value));
   }
 
-  return { sizes, cursors, resize };
+  return { sizes, cursors, dialog, askRequested, resize };
 });

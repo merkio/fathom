@@ -5,15 +5,19 @@ import type { MenuItem } from "primevue/menuitem";
 import { computed, nextTick, ref, watch } from "vue";
 import Icon from "@/components/Icon.vue";
 import { useVirtual } from "@/lib/virtual";
+import { useBackup } from "@/stores/backup";
 import { useConnections } from "@/stores/connections";
 import { useExplorer, type TreeNode } from "@/stores/explorer";
+import { useExport } from "@/stores/export";
 import { isDeclared } from "@/stores/form";
 import { useLayout } from "@/stores/layout";
 import { useWorkspace } from "@/stores/workspace";
 import SavedList from "./SavedList.vue";
 
 const ROW = 26;
+const backup = useBackup();
 const connections = useConnections();
+const ex = useExport();
 const explorer = useExplorer();
 const layout = useLayout();
 const workspace = useWorkspace();
@@ -67,6 +71,11 @@ function onKey(event: KeyboardEvent): void {
   const node = rows.value[at];
   if (!node || event.ctrlKey || event.metaKey || event.altKey) return;
   const handled = () => event.preventDefault();
+  if (event.key === " " && event.shiftKey && node.kind === "table") {
+    event.preventDefault();
+    ex.togglePicked(node.session!, node.schema!, node.table!.name);
+    return;
+  }
   if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
     handled();
     const element = document.getElementById(rowId(at));
@@ -151,8 +160,12 @@ function actions(node: TreeNode): MenuItem[] {
         : [item("Connect", () => connections.connect(id), connections.connecting.has(id))];
     const edit: MenuItem[] = isDeclared(profile)
       ? [{ label: "Declared in fathom.toml", disabled: true }]
-      : [item("Edit...", () => connections.edit(id)), item("Delete", () => connections.remove(id))];
-    return [...open, { separator: true }, ...edit];
+      : [item("Edit...", () => connections.edit(id)), item("Delete", () => connections.requestDelete(id))];
+    const backups: MenuItem[] = [
+      ...(workspace.isOpen(id) ? [item("Back up...", () => backup.openBackup(id))] : []),
+      item("Restore a backup...", () => backup.openRestore(id)),
+    ];
+    return [...open, { separator: true }, ...backups, { separator: true }, ...edit];
   }
   if (node.kind === "database" && node.database?.accessible) {
     const name = node.database.name;
@@ -160,10 +173,22 @@ function actions(node: TreeNode): MenuItem[] {
       item("New query here", () => workspace.newQueryIn(id, name)),
       item("Refresh", () => workspace.refreshDatabase(id, name)),
       item("Close", () => workspace.closeDatabase(id, name), !node.database.closable),
+      { separator: true },
+      item("Back up...", () => backup.openBackup(id, name)),
+      ...(node.database.system ? [] : [item("Restore into...", () => backup.openRestore(id, name))]),
     ];
   }
   if (node.kind === "table") {
-    return [item("Open", () => explorer.activate(node))];
+    const [session, schema, table] = [node.session!, node.schema!, node.table!.name];
+    const n = ex.tableCount(session, schema, table);
+    return [
+      item("Open", () => explorer.activate(node)),
+      item(n > 1 ? `Export ${n} tables...` : "Export...", () => ex.exportTables(session, schema, table)),
+      item(
+        ex.isPicked(session, schema, table) ? "Remove from the export selection" : "Select for export",
+        () => ex.togglePicked(session, schema, table),
+      ),
+    ];
   }
   return [];
 }
@@ -189,9 +214,17 @@ function onMenuClosed(): void {
 const hasMenu = (node: TreeNode) =>
   node.kind === "instance" || node.kind === "table" || !!(node.kind === "database" && node.database?.accessible);
 
-function click(node: TreeNode): void {
+const picked = (node: TreeNode) =>
+  node.kind === "table" && ex.isPicked(node.session!, node.schema!, node.table!.name);
+
+function click(node: TreeNode, event: MouseEvent): void {
   explorer.selected = node.key;
   tree.value?.focus();
+  // Ctrl+click picks tables to export together.
+  if (node.kind === "table" && (event.ctrlKey || event.metaKey)) {
+    ex.togglePicked(node.session!, node.schema!, node.table!.name);
+    return;
+  }
   // A connected instance has its arrow; clicking the name only selects it.
   if (node.kind === "instance" && node.expanded !== null) return;
   explorer.activate(node);
@@ -290,7 +323,11 @@ function icon(node: TreeNode) {
           :key="node.key"
           role="treeitem"
           class="node"
-          :class="[node.kind, node.tone, { active: index === active, selected: node.key === explorer.selected }]"
+          :class="[
+            node.kind,
+            node.tone,
+            { active: index === active, selected: node.key === explorer.selected, picked: picked(node) },
+          ]"
           :style="{ top: `${index * ROW}px`, paddingLeft: `${(node.level - 1) * 14 + 4}px` }"
           :aria-level="node.level"
           :aria-posinset="node.posinset"
@@ -298,7 +335,7 @@ function icon(node: TreeNode) {
           :aria-expanded="node.expanded === null ? undefined : node.expanded"
           :aria-selected="node.key === explorer.selected"
           :title="tooltip(node)"
-          @click="click(node)"
+          @click="click(node, $event)"
           @contextmenu.prevent="openMenu(node, $event.currentTarget as HTMLElement, tree!)"
         >
           <span
@@ -318,6 +355,9 @@ function icon(node: TreeNode) {
             :class="{ connected: node.kind === 'instance' && node.expanded !== null }"
           />
           <span class="label">{{ node.label }}</span>
+          <span v-if="picked(node)" class="mark" title="Selected for export">
+            <Icon name="check" :size="11" /><span class="sr-only">selected for export</span>
+          </span>
           <span v-if="node.detail" class="detail">{{ node.detail }}</span>
           <span
             v-if="hasMenu(node)"
@@ -441,6 +481,14 @@ function icon(node: TreeNode) {
 
 .tree:focus-visible .node.active {
   outline: 2px solid var(--accent);
+}
+
+.node.picked {
+  background: var(--accent-soft);
+}
+
+.mark {
+  display: inline-flex;
 }
 
 .node.instance .label {

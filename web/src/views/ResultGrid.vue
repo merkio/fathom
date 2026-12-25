@@ -10,12 +10,14 @@ import { hasCommand } from "@/lib/platform";
 import { display, kindOf } from "@/lib/values";
 import { useVirtual } from "@/lib/virtual";
 import { cellKey, useGrid } from "@/stores/grid";
+import { useKeys } from "@/stores/keys";
 import { useServer } from "@/stores/server";
 import { useWorkspace } from "@/stores/workspace";
 import CellViewer from "./CellViewer.vue";
 
 const props = defineProps<{ tab: number; result: QueryResult }>();
 const grid = useGrid();
+const shortcuts = useKeys();
 const server = useServer();
 const workspace = useWorkspace();
 
@@ -200,7 +202,13 @@ function onKey(event: KeyboardEvent): void {
     move(...to);
     return;
   }
-  if (r === undefined || command) return;
+  if (r === undefined) return;
+  if (shortcuts.matches("stage_deletion", event)) {
+    done();
+    grid.stageDeleteSelected(props.tab);
+    return;
+  }
+  if (command) return;
   if (event.key === " ") {
     done();
     grid.toggleSelected(props.tab, r);
@@ -210,9 +218,6 @@ function onKey(event: KeyboardEvent): void {
   } else if (event.key === "Enter" || event.key === "F2") {
     done();
     open(r, c);
-  } else if (event.key === "Delete" || event.key === "Backspace") {
-    done();
-    grid.stageDeleteSelected(props.tab);
   }
 }
 

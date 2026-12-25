@@ -14,6 +14,8 @@ export const useConnections = defineStore("connections", () => {
   const connecting = ref(new Set<string>());
   const form = ref<ConnectionForm | null>(null);
   const testing = ref(false);
+  /** A connection the user asked to delete and has not confirmed yet. */
+  const deleting = ref<string | null>(null);
   /** Set while a save started by "Connect & choose databases" is in flight. */
   const connectAfterSave = ref(false);
   /** Open the instances dialog once this connection is up. */
@@ -68,10 +70,24 @@ export const useConnections = defineStore("connections", () => {
     testing.value = server.send({ TestConnection: { profile, password } });
   }
 
-  function remove(id: string): void {
+  const deletable = (id: string) => {
     const profile = find(id);
-    if (profile && isDeclared(profile)) return;
-    useServer().send({ DeleteConnection: id });
+    return !!profile && !isDeclared(profile);
+  };
+
+  /** "Delete": asks first; nothing is deleted yet. */
+  function requestDelete(id: string): void {
+    if (deletable(id)) deleting.value = id;
+  }
+
+  function cancelDelete(): void {
+    deleting.value = null;
+  }
+
+  function confirmDelete(): void {
+    const id = deleting.value;
+    deleting.value = null;
+    if (id !== null && deletable(id)) useServer().send({ DeleteConnection: id });
   }
 
   function connect(id: string): void {
@@ -137,7 +153,10 @@ export const useConnections = defineStore("connections", () => {
     saveForm,
     saveFormAndChoose,
     testForm,
-    remove,
+    deleting,
+    requestDelete,
+    cancelDelete,
+    confirmDelete,
     connect,
     onSaved,
     onConnections,

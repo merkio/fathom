@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import Icon from "@/components/Icon.vue";
-import { commandKey } from "@/lib/platform";
+import { useKeys } from "@/stores/keys";
 import { useSaved } from "@/stores/saved";
 import { useWorkspace } from "@/stores/workspace";
 
+const keys = useKeys();
 const saved = useSaved();
 const workspace = useWorkspace();
 const openHere = (id: string) => workspace.tabs.some((t) => t.saved === id);
@@ -12,7 +13,7 @@ const openHere = (id: string) => workspace.tabs.some((t) => t.saved === id);
 <template>
   <section class="saved" aria-labelledby="saved-heading">
     <h2 id="saved-heading" class="section-label">Saved queries</h2>
-    <p v-if="!saved.list.length" class="muted small">Press {{ commandKey }}+S to keep a query</p>
+    <p v-if="!saved.list.length" class="muted small">Press {{ keys.hint("save_query") }} to keep a query</p>
     <ul v-else>
       <li v-for="q in saved.list" :key="q.id">
         <template v-if="saved.confirmDelete === q.id">

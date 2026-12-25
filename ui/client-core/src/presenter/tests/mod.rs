@@ -10,7 +10,6 @@ use application::usecases::AssistReply;
 use application::usecases::SavedTab;
 use application::usecases::{InlineCompletion, InlineSettings};
 use sql_tools::{Suggestion, SuggestionKind, SuggestionSource};
-use web_time::Instant;
 
 fn presenter() -> Presenter {
     let mut p = Presenter::new(vec![(DriverKind::new("postgres"), Dialect::ANSI)], vec![]);
@@ -794,6 +793,7 @@ pub(super) fn saved_cmd(
 
 mod assistant;
 mod backup;
+mod cells;
 mod completion;
 mod databases;
 mod export;
@@ -814,7 +814,9 @@ fn a_declared_connection_cannot_be_edited_deleted_or_given_a_default() {
     p.handle(Event::Connections(Ok(vec![declared])));
     p.take_commands();
     p.edit_connection(id);
-    p.delete_connection(id);
+    p.request_delete_connection(id);
+    assert!(p.deleting_connection.is_none());
+    p.confirm_delete_connection();
     assert!(p.form.is_none());
     assert!(p.take_commands().is_empty());
 }
@@ -884,4 +886,26 @@ fn a_front_end_says_when_typed_passwords_will_not_last() {
     assert_eq!(p.secrets_note(), None);
     p.set_host(info(false));
     assert_eq!(p.secrets_note(), Some(SECRETS_IN_MEMORY));
+}
+
+#[test]
+fn deleting_a_connection_asks_first() {
+    let mut p = presenter();
+    let of = profile();
+    let id = of.id;
+    p.handle(Event::Connections(Ok(vec![of])));
+    p.take_commands();
+    p.request_delete_connection(id);
+    assert_eq!(p.deleting_connection, Some(id));
+    assert!(p.take_commands().is_empty());
+    p.cancel_delete_connection();
+    p.confirm_delete_connection();
+    assert!(p.take_commands().is_empty());
+    p.request_delete_connection(id);
+    p.confirm_delete_connection();
+    assert!(matches!(
+        p.take_commands().as_slice(),
+        [Command::DeleteConnection(deleted)] if *deleted == id
+    ));
+    assert!(p.deleting_connection.is_none());
 }

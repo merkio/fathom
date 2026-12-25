@@ -1,0 +1,22 @@
+# The server's configuration in the compose example. See fathom.example.toml for everything.
+
+[[connection]]
+name = "Shop"
+driver = "postgres"
+host = "postgres"
+port = 5432
+user = "postgres"
+password = { env = "SHOP_DB_PASSWORD" }
+database = "shop"
+
+[export]
+enabled = ["s3"]
+
+[[export.destination]]
+name = "Archive"
+kind = "s3"
+bucket = "fathom"
+endpoint = "http://s3:8333"
+region = "us-east-1"
+access_key_id = { env = "S3_ACCESS_KEY" }
+secret_access_key = { env = "S3_SECRET_KEY" }

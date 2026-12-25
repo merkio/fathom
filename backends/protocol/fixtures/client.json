@@ -1,5 +1,5 @@
 {
-"Hello": {"Hello":{"version":7,"token":"example-token"}},
+"Hello": {"Hello":{"version":8,"token":"example-token"}},
 "LoadConnections": {"Command":"LoadConnections"},
 "SaveConnection": {"Command":{"SaveConnection":{"profile":{"id":"11111111-2222-4333-8444-555555555555","name":"Reporting","driver_kind":"postgres","host":"db.internal","port":5432,"database":"shop","username":"report","secret_ref":"connection/11111111-2222-4333-8444-555555555555","options":{"sslmode":"require"}},"password":"example-password"}}},
 "DeleteConnection": {"Command":{"DeleteConnection":"11111111-2222-4333-8444-555555555555"}},
