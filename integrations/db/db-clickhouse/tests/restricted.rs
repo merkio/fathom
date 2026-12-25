@@ -6,7 +6,7 @@ mod common;
 
 use db_clickhouse::ClickHouseDriver;
 use domain::QueryRequest;
-use ports::{DatabaseDriver, DbSession};
+use ports::{DatabaseDriver, DbSession, IntrospectScope};
 use secrecy::SecretString;
 
 async fn run(session: &dyn DbSession, sql: &str) {
@@ -67,6 +67,17 @@ async fn databases_without_rights_are_not_listed() {
             .all(|d| d.name == GRANTED),
         "{list:?}"
     );
+    run(
+        admin.as_ref(),
+        &format!("CREATE TABLE {GRANTED}.t (id Int32) ENGINE = MergeTree ORDER BY id"),
+    )
+    .await;
+    // Rights on a database are enough to see its tables.
+    let tree = session
+        .introspect(IntrospectScope::All)
+        .await
+        .expect("introspect with few rights");
+    assert!(tree.tables().any(|(s, t)| s == GRANTED && t.name == "t"));
     session.close().await;
 
     for sql in &teardown {

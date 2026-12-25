@@ -104,19 +104,30 @@ pub(crate) async fn load(client: &Client, scope: &IntrospectScope) -> Result<Sch
         bind,
     )
     .await?;
-    let indexes = fetch(
-        client,
-        &format!(
-            "SELECT database, table, name, expr FROM system.data_skipping_indices \
+    let indexes = optional(
+        fetch(
+            client,
+            &format!(
+                "SELECT database, table, name, expr FROM system.data_skipping_indices \
              WHERE {filter} ORDER BY database, table, name"
-        ),
-        bind,
-    )
-    .await?;
+            ),
+            bind,
+        )
+        .await,
+    )?;
     let current = fetch(client, "SELECT currentDatabase()", None).await?;
     let mut tree = assemble(&tables, &columns, &indexes);
     tree.search_path = current.first().map(|r| s(r, 0)).into_iter().collect();
     Ok(tree)
+}
+
+/// Newer servers ask a grant of its own for some `system` tables, which a user with rights on
+/// a database alone does not have. What only informs is then left out; the schema still loads.
+fn optional(rows: Result<Rows, DbError>) -> Result<Rows, DbError> {
+    match rows {
+        Err(e) if e.to_string().contains("ACCESS_DENIED") => Ok(Vec::new()),
+        other => other,
+    }
 }
 
 pub(crate) fn s(row: &[Json], i: usize) -> String {
