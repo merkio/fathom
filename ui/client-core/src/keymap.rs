@@ -13,7 +13,7 @@
 //! `Ctrl` (also `Cmd`, `Command`, `Mod`) is the platform's command key: Control on Windows and
 //! Linux, Command on macOS. `Alt` (`Option`) and `Shift` are what they say.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A key, named the way the `[keys]` table spells it. Which keys exist is deliberately small and
 /// framework-neutral; each UI frontend maps these names to its own key type.
@@ -287,6 +287,8 @@ impl Action {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Keymap {
     bindings: BTreeMap<Action, Vec<Shortcut>>,
+    /// The actions whose bindings the user's `[keys]` replaced.
+    overridden: BTreeSet<Action>,
     problems: Vec<String>,
 }
 
@@ -294,6 +296,7 @@ impl Default for Keymap {
     fn default() -> Self {
         Self {
             bindings: Action::ALL.into_iter().map(|a| (a, a.defaults())).collect(),
+            overridden: BTreeSet::new(),
             problems: Vec::new(),
         }
     }
@@ -357,6 +360,7 @@ impl Keymap {
             }
             if ok {
                 map.bindings.insert(action, parsed);
+                map.overridden.insert(action);
             }
         }
         map.report_conflicts();
@@ -386,6 +390,12 @@ impl Keymap {
         self.bindings
             .iter()
             .flat_map(|(a, list)| list.iter().map(|s| (*a, *s)))
+    }
+
+    /// What the user's `[keys]` replaced: for a front end that has defaults of its own (a
+    /// browser keeps some combinations for itself).
+    pub fn overrides(&self) -> impl Iterator<Item = (Action, &[Shortcut])> {
+        self.overridden.iter().map(|a| (*a, self.bindings(*a)))
     }
 
     pub fn problems(&self) -> &[String] {
@@ -511,6 +521,18 @@ mod tests {
             map.bindings(Action::FocusMode),
             Keymap::defaults(Action::FocusMode)
         );
+    }
+
+    #[test]
+    fn only_what_the_file_replaced_counts_as_overridden() {
+        let map = Keymap::with_overrides(&overrides(&[
+            ("run_query", &["Ctrl+R"]),
+            ("export_data", &["none"]),
+            ("save_query", &["Ctrl+Banana"]),
+        ]));
+        let replaced: Vec<_> = map.overrides().map(|(a, s)| (a.id(), s.len())).collect();
+        assert_eq!(replaced, [("run_query", 1), ("export_data", 0)]);
+        assert_eq!(Keymap::default().overrides().count(), 0);
     }
 
     #[test]

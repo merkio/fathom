@@ -13,7 +13,7 @@ use eframe::egui::{
     text_edit::TextEditState,
 };
 use sql_tools::{Diagnostic, SignatureHelp, Suggestion, SuggestionKind, SyntaxClass, highlight};
-use web_time::Instant;
+use std::time::Instant;
 
 use client_core::bridge::TabId;
 use client_core::keymap::Action;

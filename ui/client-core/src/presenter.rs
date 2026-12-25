@@ -3,9 +3,7 @@
 //! `handle`. The state lives here; behaviour is split by feature into the child modules.
 
 use std::collections::{HashMap, HashSet};
-use std::time::Duration;
-
-use web_time::Instant;
+use std::time::{Duration, Instant};
 
 use application::ports::HistoryEntry;
 use application::usecases::{
@@ -25,6 +23,7 @@ use crate::form::ConnectionForm;
 use crate::inline::{Ghost, InlineState, Snapshot};
 
 mod backup;
+mod cells;
 mod databases;
 mod export;
 mod grid;
@@ -35,6 +34,7 @@ mod saved_tabs;
 mod scripts;
 pub use crate::bridge::JobKind;
 pub use backup::{BackupDialog, RestoreDialog};
+pub use cells::{CellView, hex_dump};
 pub use completion::{CompletionState, SCHEMA_LOADING};
 pub use databases::{DatabaseNode, DatabaseState};
 pub use export::{ExportJob, ExportUi, JobState, StorageForm, TableRef, TestState};
@@ -175,6 +175,10 @@ pub struct Presenter {
     pub save_dialog: Option<SaveDialog>,
     /// A saved query the user asked to delete and has not confirmed yet.
     pub confirm_delete: Option<domain::SavedQueryId>,
+    /// A connection the user asked to delete and has not confirmed yet.
+    pub deleting_connection: Option<ConnectionId>,
+    /// The result cell shown in full.
+    pub viewer: Option<CellView>,
     /// Things wrong with the export configuration, for the Storage connections dialog.
     pub destination_problems: Vec<String>,
     pub destination_tests: std::collections::HashMap<String, TestState>,
@@ -295,6 +299,8 @@ impl Presenter {
             saved: Vec::new(),
             save_dialog: None,
             confirm_delete: None,
+            deleting_connection: None,
+            viewer: None,
             destination_problems: Vec::new(),
             destination_tests: std::collections::HashMap::new(),
             storage_dialog: None,

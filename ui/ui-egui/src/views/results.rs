@@ -11,11 +11,14 @@ const ROW_HEIGHT: f32 = 30.0;
 enum GridAction {
     SetDraft(String),
     BeginEdit(usize, usize),
+    /// A double-click: edit or look at the whole value.
+    Open(usize, usize),
+    View(usize, usize),
+    CopyCell(usize, usize),
     CommitEdit,
     CancelEdit,
     ToggleRow(usize),
     SelectAll,
-    Unstage(usize),
     Copy,
     EditRow,
     DeleteRows,
@@ -268,12 +271,27 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
                                     let response = ui.add(
                                         egui::Label::new(text).truncate().sense(Sense::click()),
                                     );
-                                    if editable && !key_columns[c] && response.double_clicked() {
-                                        actions.push(GridAction::BeginEdit(r, c));
+                                    if response.double_clicked() {
+                                        actions.push(GridAction::Open(r, c));
                                     }
-                                    if deleted && response.double_clicked() {
-                                        actions.push(GridAction::Unstage(r));
-                                    }
+                                    response.context_menu(|ui| {
+                                        if ui.button("View value").clicked() {
+                                            actions.push(GridAction::View(r, c));
+                                            ui.close();
+                                        }
+                                        if ui.button("Copy cell").clicked() {
+                                            actions.push(GridAction::CopyCell(r, c));
+                                            ui.close();
+                                        }
+                                        let can_edit = editable && !key_columns[c] && !deleted;
+                                        if ui
+                                            .add_enabled(can_edit, egui::Button::new("Edit cell"))
+                                            .clicked()
+                                        {
+                                            actions.push(GridAction::BeginEdit(r, c));
+                                            ui.close();
+                                        }
+                                    });
                                 });
                             }
                         });
@@ -304,11 +322,18 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
         match action {
             GridAction::SetDraft(text) => p.set_draft(tab_id, text),
             GridAction::BeginEdit(r, c) => p.begin_cell_edit(tab_id, r, c),
+            GridAction::Open(r, c) => p.open_cell(tab_id, r, c),
+            GridAction::View(r, c) => p.view_cell(tab_id, r, c),
+            GridAction::CopyCell(r, c) => {
+                if let Some(text) = p.cell_copy_text(tab_id, r, c) {
+                    ui.ctx().copy_text(text);
+                    p.status_info("Copied the cell");
+                }
+            }
             GridAction::CommitEdit => p.commit_cell_edit(tab_id),
             GridAction::CancelEdit => p.cancel_cell_edit(tab_id),
             GridAction::ToggleRow(r) => p.toggle_row_selected(tab_id, r),
             GridAction::SelectAll => p.toggle_select_all(tab_id),
-            GridAction::Unstage(r) => p.unstage_delete(tab_id, r),
             GridAction::Copy => {
                 if let Some(text) = p.copy_selected_text(tab_id) {
                     ui.ctx().copy_text(text);
@@ -326,6 +351,72 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
             GridAction::Refresh => p.refresh_results(tab_id),
             GridAction::Export => p.open_export_dialog(),
         }
+    }
+}
+
+/// One cell's whole value, with a button to copy it.
+pub fn cell_viewer(ctx: &egui::Context, p: &mut Presenter) {
+    let Some(view) = p.viewer.as_ref() else {
+        return;
+    };
+    let pal = *theme::palette_for(ctx.theme());
+    let escape = p.palette.is_none()
+        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+    let (mut copy, mut done) = (false, false);
+    egui::Window::new("cell_viewer")
+        .title_bar(false)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .fixed_size([680.0, 0.0])
+        .frame(
+            Frame::NONE
+                .fill(pal.bg)
+                .stroke(Stroke::new(1.0, pal.border))
+                .corner_radius(egui::CornerRadius::same(12))
+                .shadow(ctx.global_style().visuals.popup_shadow)
+                .inner_margin(Margin::same(20)),
+        )
+        .show(ctx, |ui| {
+            ui.label(RichText::new(&view.column).size(20.0).strong());
+            ui.label(
+                RichText::new(format!("{}, {}", view.data_type, view.size)).color(pal.text_muted),
+            );
+            ui.add_space(8.0);
+            egui::ScrollArea::both()
+                .id_salt("cell_value")
+                .max_height(420.0)
+                .min_scrolled_height(420.0)
+                .show(ui, |ui| {
+                    if view.null {
+                        ui.label(RichText::new(NULL_TEXT).italics().color(pal.text_muted));
+                    } else if view.text.is_empty() {
+                        ui.label(RichText::new("Empty text").color(pal.text_muted));
+                    } else {
+                        let text = RichText::new(&view.text).monospace();
+                        // A hex dump keeps its columns; text wraps.
+                        let label = egui::Label::new(text).selectable(true);
+                        ui.add(if view.binary {
+                            label.extend()
+                        } else {
+                            label.wrap()
+                        });
+                    }
+                });
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    done = ui.add(theme::primary_button("Done")).clicked();
+                    copy = ui.button("Copy").clicked();
+                });
+            });
+        });
+    if copy {
+        ctx.copy_text(view.text.clone());
+        p.status_info("Copied the value");
+    }
+    if done || escape {
+        p.close_viewer();
     }
 }
 

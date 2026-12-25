@@ -131,6 +131,17 @@ impl Presenter {
     }
 
     /// Starts typing in a cell. Key columns cannot be edited (rows are identified by them).
+    /// Whether "Edit cell" does anything: an editable result, not a key column, and the row is
+    /// not marked for deletion.
+    pub fn cell_is_editable(&mut self, tab: TabId, row: usize, col: usize) -> bool {
+        let Some(source) = self.grid_source(tab) else {
+            return false;
+        };
+        let column = self.result_of(tab).and_then(|r| r.columns.get(col));
+        column.is_some_and(|c| !Self::is_key_column(&source, &c.name))
+            && self.grid(tab).is_some_and(|g| !g.deleted.contains(&row))
+    }
+
     pub fn begin_cell_edit(&mut self, tab: TabId, row: usize, col: usize) {
         if self.is_switching(tab) {
             return;

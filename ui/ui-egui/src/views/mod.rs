@@ -74,6 +74,8 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
     connections::show_form(ui.ctx(), p);
     results::review_dialog(ui.ctx(), p);
     switch_dialog(ui.ctx(), p);
+    delete_connection_dialog(ui.ctx(), p);
+    results::cell_viewer(ui.ctx(), p);
     storage::show(ui.ctx(), p);
     export::show(ui.ctx(), p);
     scripts::show(ui.ctx(), p);
@@ -111,6 +113,40 @@ fn switch_dialog(ctx: &egui::Context, p: &mut Presenter) {
         p.confirm_database_switch();
     } else if keep || escape {
         p.cancel_database_switch();
+    }
+}
+
+/// Asks before a saved connection is deleted.
+fn delete_connection_dialog(ctx: &egui::Context, p: &mut Presenter) {
+    let Some(id) = p.deleting_connection else {
+        return;
+    };
+    let name = p
+        .connections
+        .iter()
+        .find(|c| c.id == id)
+        .map_or_else(String::new, |c| c.name.clone());
+    let escape = p.palette.is_none()
+        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+    let (mut delete, mut keep) = (false, false);
+    egui::Window::new("Delete connection?")
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(ctx, |ui| {
+            ui.label(format!(
+                "Delete `{name}` and its saved password? The databases on the server are not touched."
+            ));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                delete = ui.button("Delete connection").clicked();
+                keep = ui.button("Keep it").clicked();
+            });
+        });
+    if delete {
+        p.confirm_delete_connection();
+    } else if keep || escape {
+        p.cancel_delete_connection();
     }
 }
 
