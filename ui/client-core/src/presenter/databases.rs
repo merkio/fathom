@@ -360,7 +360,10 @@ impl Presenter {
                         }
                     }
                 }
-                self.databases.insert(connection, list.databases);
+                let first = self.databases.insert(connection, list.databases).is_none();
+                if first {
+                    self.tick_unlisted_instance(connection);
+                }
                 self.retick_instances(connection);
             }
             Err(e) => self.error(format!("Could not list the databases: {e}")),
@@ -384,6 +387,21 @@ impl Presenter {
                 self.attach(id, session);
             } else if self.selected == Some(id) {
                 self.open_tab_database(id);
+            }
+        }
+    }
+
+    /// The dialog opened while there was nothing to list yet (right after "Connect & choose
+    /// databases"): now that there is, tick what would have been ticked.
+    pub(super) fn tick_unlisted_instance(&mut self, connection: ConnectionId) {
+        if self
+            .instances
+            .as_ref()
+            .is_some_and(|s| s.selected == Some(connection) && s.checked.is_empty())
+        {
+            let checked = self.initial_checked(connection);
+            if let Some(state) = self.instances.as_mut() {
+                state.checked = checked;
             }
         }
     }

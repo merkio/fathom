@@ -55,7 +55,7 @@ describe("frames", () => {
     const events = frames.flatMap(([, f]) => ("Event" in f ? [f.Event] : []));
     expect(events.length).toBeGreaterThan(30);
     const seen: string[] = [];
-    const handlers = new Proxy({} as EventHandlers, {
+    const handlers = new Proxy<EventHandlers>({}, {
       get: (_, name: string) => () => seen.push(name),
     });
     for (const event of events) dispatch(event, handlers);

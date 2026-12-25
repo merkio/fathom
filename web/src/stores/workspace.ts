@@ -264,8 +264,9 @@ export const useWorkspace = defineStore("workspace", () => {
       const database = t.database ?? "";
       openTabDatabase(id);
       // Attaching may have been all it took.
-      if (t.session === null) server().info(`Opening \`${database}\`; run again when it is open.`);
-      return t.session;
+      const attached = tab(id)?.session ?? null;
+      if (attached === null) server().info(`Opening \`${database}\`; run again when it is open.`);
+      return attached;
     }
     const o = openOf(t.session);
     if (!o) return null;

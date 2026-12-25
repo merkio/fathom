@@ -419,6 +419,18 @@ describe("the explorer", () => {
     expect(s.h.layout.instances?.checked.size).toBe(2);
   });
 
+  it("ticks everything in a dialog that was open before the list arrived", () => {
+    const s = server("postgres", "app");
+    s.h.layout.openInstances(s.id);
+    expect(s.h.layout.instances?.checked.size).toBe(0);
+    s.h.handle({ Databases: { session: 1, result: { Ok: list("app") } } });
+    expect(s.h.layout.instances?.checked.size).toBe(3);
+    // Once the list is there, unticking everything stays.
+    for (const name of ["app", "empty", "shop"]) s.h.layout.toggleDatabase(name);
+    s.h.handle({ Databases: { session: 1, result: { Ok: list("app") } } });
+    expect(s.h.layout.instances?.checked.size).toBe(0);
+  });
+
   it("hides everything for an explicitly empty choice", () => {
     const s = ready("postgres");
     s.h.layout.toggle("all_databases");

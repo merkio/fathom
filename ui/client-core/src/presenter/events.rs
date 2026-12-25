@@ -187,14 +187,24 @@ impl Presenter {
             }
             Event::Disconnected(session) => self.on_disconnected(session),
             Event::Schema { session, result } => {
+                let mut single = None;
                 if let Some(open) = self.open.iter_mut().find(|o| o.session == session) {
                     open.schema = match result {
                         Ok(tree) => {
                             open.engine.set_schema(Some(&tree));
+                            // A single database's dialog lists the schemas of the tree.
+                            if open.dialect.databases == DatabaseModel::Single
+                                && matches!(open.schema, Load::Loading)
+                            {
+                                single = Some(open.connection);
+                            }
                             Load::Ready(tree)
                         }
                         Err(e) => Load::Failed(e),
                     };
+                }
+                if let Some(connection) = single {
+                    self.tick_unlisted_instance(connection);
                 }
             }
             Event::QueryFinished { tab, result } => self.on_query_finished(tab, result),

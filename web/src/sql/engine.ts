@@ -38,6 +38,7 @@ export function loadSqlToolsSync(bytes: BufferSource): void {
 
 export function createEngine(dialect: DialectInfo): Engine {
   const engine = new SqlEngine(JSON.stringify(dialect));
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- names what the module returns
   const parsed = <T>(json: string): T => JSON.parse(json) as T;
   return {
     loadSchema: (schema) => engine.loadSchema(JSON.stringify(schema)),

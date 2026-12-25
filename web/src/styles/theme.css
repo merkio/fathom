@@ -1,0 +1,84 @@
+/* The palettes of ui/ui-egui/src/theme.rs. Muted text, warnings and accented text on soft
+   backgrounds are a shade stronger here, so that small text meets 4.5:1 (checked by axe). */
+:root {
+  --bg: #ffffff;
+  --surface: #f6f7f9;
+  --chrome: #f1f2f4;
+  --border: #e4e6eb;
+  --border-strong: #cbd0d8;
+  --text: #20242c;
+  --text-muted: #5f6572;
+  --text-faint: #8a909c;
+  --accent: #4c65d9;
+  --accent-text: #3c54c4;
+  --on-accent: #ffffff;
+  --accent-soft: #eaf0ff;
+  --success: #1d7052;
+  --danger: #a93d3b;
+  --danger-soft: #fff0ef;
+  --warning: #7d5a14;
+  --warning-soft: #fff7e6;
+  --primary: #4c65d9;
+  --primary-hover: #3f55c0;
+  --shadow: 0 10px 30px rgb(20 24 32 / 18%);
+  --sql-keyword: #0000c8;
+  --sql-function: #785000;
+  --sql-string: #a31515;
+  --sql-number: #076e48;
+  --sql-comment: #007000;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #1c1e23;
+    --surface: #23252b;
+    --chrome: #282a30;
+    --border: #34373f;
+    --border-strong: #555c69;
+    --text: #e6e8ed;
+    --text-muted: #a9afbb;
+    --text-faint: #7b8392;
+    --accent: #8498ff;
+    --accent-text: #a0b0ff;
+    --accent-soft: #2a3555;
+    --success: #6dc5a3;
+    --danger: #e99793;
+    --danger-soft: #3b292d;
+    --warning: #e2b967;
+    --warning-soft: #433a27;
+    --shadow: 0 10px 30px rgb(0 0 0 / 50%);
+    --sql-keyword: #6cb0e8;
+    --sql-function: #dcdcaa;
+    --sql-string: #d89d85;
+    --sql-number: #b5cea8;
+    --sql-comment: #86b36f;
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme="dark"] {
+  --bg: #1c1e23;
+  --surface: #23252b;
+  --chrome: #282a30;
+  --border: #34373f;
+  --border-strong: #555c69;
+  --text: #e6e8ed;
+  --text-muted: #a9afbb;
+  --text-faint: #7b8392;
+  --accent: #8498ff;
+  --accent-text: #a0b0ff;
+  --accent-soft: #2a3555;
+  --success: #6dc5a3;
+  --danger: #e99793;
+  --danger-soft: #3b292d;
+  --warning: #e2b967;
+  --warning-soft: #433a27;
+  --shadow: 0 10px 30px rgb(0 0 0 / 50%);
+  --sql-keyword: #6cb0e8;
+  --sql-function: #dcdcaa;
+  --sql-string: #d89d85;
+  --sql-number: #b5cea8;
+  --sql-comment: #86b36f;
+  color-scheme: dark;
+}

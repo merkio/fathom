@@ -36,13 +36,23 @@ export function handle(event: Event): void {
     DatabaseOpened: (e) => workspace.onDatabaseOpened(e.connection, e.database, e.result),
     Disconnected: (session) => workspace.onDisconnected(session),
     Databases: (e) => {
-      workspace.onDatabases(e.session, e.result);
       const connection = workspace.openOf(e.session)?.connection;
-      if (connection !== undefined && "Ok" in e.result) layout.retickInstances(connection);
+      const first = connection !== undefined && !workspace.databases.has(connection);
+      workspace.onDatabases(e.session, e.result);
+      if (connection !== undefined && "Ok" in e.result) {
+        if (first) layout.tickUnlisted(connection);
+        layout.retickInstances(connection);
+      }
     },
     DefaultDatabaseSaved: (r) => workspace.onDefaultSaved(r),
     Tabs: (e) => workspace.onTabs(e.connection, e.result),
-    Schema: (e) => workspace.onSchema(e.session, e.result),
+    Schema: (e) => {
+      const o = workspace.openOf(e.session);
+      // A single database's dialog lists the schemas of the tree.
+      const single = o?.dialect.databases === "Single" && o.schema.kind === "loading";
+      workspace.onSchema(e.session, e.result);
+      if (single && "Ok" in e.result) layout.tickUnlisted(o.connection);
+    },
     QueryFinished: (e) => workspace.onQueryFinished(e.tab, e.result),
     History: (e) => workspace.onHistory(e.connection, e.result),
     ChangesApplied: (e) => useGrid().onApplied(e.tab, e.result),

@@ -5,7 +5,7 @@ import tseslint from "typescript-eslint";
 import vueParser from "vue-eslint-parser";
 
 export default tseslint.config(
-  { ignores: ["dist", "test-results", "playwright-report", "screenshots"] },
+  { ignores: ["dist", "test-results", "playwright-report", "screenshots", "eslint.config.js"] },
   js.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
   ...vue.configs["flat/essential"],
@@ -15,7 +15,7 @@ export default tseslint.config(
       globals: { ...globals.browser },
       parserOptions: {
         parser: tseslint.parser,
-        projectService: { allowDefaultProject: ["eslint.config.js"] },
+        project: ["./tsconfig.json", "./tsconfig.node.json"],
         tsconfigRootDir: import.meta.dirname,
         extraFileExtensions: [".vue"],
       },
@@ -29,9 +29,5 @@ export default tseslint.config(
       // Components only draw and forward; state is changed by the stores.
       "vue/no-mutating-props": "error",
     },
-  },
-  {
-    files: ["eslint.config.js"],
-    ...tseslint.configs.disableTypeChecked,
   },
 );

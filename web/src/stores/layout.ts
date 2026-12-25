@@ -191,6 +191,17 @@ export const useLayout = defineStore("layout", () => {
   }
 
   /**
+   * The dialog opened while there was nothing to list yet (right after "Connect & choose
+   * databases"): now that there is, tick what would have been ticked.
+   */
+  function tickUnlisted(connection: string): void {
+    const state = instances.value;
+    if (state?.selected === connection && !state.checked.size) {
+      state.checked = initialChecked(connection);
+    }
+  }
+
+  /**
    * The dialog opened before the list arrived, ticking a saved choice that turns out not to
    * apply: tick everything, unless the user has changed the ticks meanwhile.
    */
@@ -268,6 +279,7 @@ export const useLayout = defineStore("layout", () => {
     closeInstances,
     selectInstance,
     retickInstances,
+    tickUnlisted,
     visibleRows,
     toggleDatabase,
     selectAllDatabases,
