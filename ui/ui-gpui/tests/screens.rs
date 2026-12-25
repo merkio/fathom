@@ -200,8 +200,9 @@ mod screens {
             h.loaded(profiles());
             themed(h, theme, false);
             shot(h, "25-disconnected");
+            let first = h.presenter(|p| p.connections[0].id);
             h.event(Event::Connected {
-                connection: h.presenter(|p| p.connections[0].id),
+                connection: first,
                 result: Err("could not connect: connection refused".into()),
             });
             shot(h, "27-failed-connection");
