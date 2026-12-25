@@ -29,7 +29,9 @@ use domain::{
     SavedQuery, SavedQueryId, Schema, SchemaTree, SecretRef, Table, TableChanges, TableKind,
     TableName, Value,
 };
-use protocol::{ClientFrame, DialectInfo, ServerFrame, VERSION, Welcome};
+use protocol::{
+    ClientFrame, DialectInfo, KeyCombo, KeyOverride, ServerFrame, ServerKeys, VERSION, Welcome,
+};
 use secrecy::SecretString;
 use sql_tools::{Suggestion, SuggestionKind, SuggestionSource};
 
@@ -936,6 +938,18 @@ fn welcome() -> Welcome {
                     choices: vec![],
                 }],
             }],
+        },
+        keys: ServerKeys {
+            overrides: vec![KeyOverride {
+                action: text("run_query"),
+                shortcuts: vec![KeyCombo {
+                    command: true,
+                    alt: false,
+                    shift: false,
+                    key: text("R"),
+                }],
+            }],
+            problems: vec![text("keys.x: no such action.")],
         },
     }
 }

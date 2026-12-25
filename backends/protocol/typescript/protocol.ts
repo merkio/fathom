@@ -23,7 +23,7 @@ export type Duration = { secs: number; nanos: number };
 /** An instant, counted from 1970-01-01T00:00:00Z. */
 export type SystemTime = { secs_since_epoch: number; nanos_since_epoch: number };
 
-export const PROTOCOL_VERSION = 7;
+export const PROTOCOL_VERSION = 8;
 
 /** What the front end sends. */
 export type ClientFrame =
@@ -112,6 +112,8 @@ export type SqlClassification = {
    * exports use, so running the text again changes nothing.
    */
   read_only: boolean;
+  /** Whether an export may run the text again. */
+  rerun: Rerun;
   /** Temporary tables the text makes (introspection does not list them). */
   temporary_tables: string[];
 };
@@ -321,6 +323,8 @@ export type Welcome = {
   llm_providers: ([ProviderId, boolean])[];
   /** What the server allows, so that a front end offers only what works. */
   host: HostInfo;
+  /** The keyboard shortcuts of the server's `fathom.toml`. */
+  keys: ServerKeys;
 };
 
 /** Backend to UI. */
@@ -572,6 +576,15 @@ export type SessionEffectKind =
   /** May change how later statements see the database. */
   | "Settings";
 
+/** Whether an export may run a statement again. */
+export type Rerun =
+  /** A plain read. */
+  | "Allowed"
+  /** It does more than read: never. The text says why and what to do instead. */
+  | { Refused: string }
+  /** It could not be understood: only after the user confirmed that it is executed again. */
+  | { NeedsConfirmation: string };
+
 export type ConnectionProfile = {
   id: ConnectionId;
   name: string;
@@ -761,6 +774,13 @@ export type HostInfo = {
   secrets_persist: boolean;
   /** The storage kinds a front end may add, each with its form. */
   storage_kinds: StorageKindForm[];
+};
+
+/** What a front end applies over its own default shortcuts. */
+export type ServerKeys = {
+  overrides: KeyOverride[];
+  /** What was wrong with `[keys]`. */
+  problems: string[];
 };
 
 /**
@@ -1093,6 +1113,13 @@ export type StorageKindForm = {
   fields: FormField[];
 };
 
+/** An action whose shortcuts the server's `[keys]` replaced (none: it has no shortcut). */
+export type KeyOverride = {
+  /** The action's name in `fathom.toml`, such as `run_query`. */
+  action: string;
+  shortcuts: KeyCombo[];
+};
+
 /** What a job does. */
 export type JobKind =
   | "Export"
@@ -1276,6 +1303,17 @@ export type FormField = {
   hint: string;
   /** The only values allowed (empty: free text). `""` stands for "not set". */
   choices: string[];
+};
+
+/**
+ * A key with its modifiers, by the names `[keys]` uses. `command` is Control, or Command on
+ * macOS.
+ */
+export type KeyCombo = {
+  command: boolean;
+  alt: boolean;
+  shift: boolean;
+  key: string;
 };
 
 export type Schema = {

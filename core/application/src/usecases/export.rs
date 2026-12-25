@@ -21,10 +21,10 @@ use async_trait::async_trait;
 use domain::{ConnectionId, Dialect, QueryRequest, QueryResult, ResultColumn, Value};
 use futures::future::{Either, poll_fn, select};
 use futures::task::AtomicWaker;
+use sql_tools::safety::{Rerun, rerun_of};
 
 use crate::error::UseCaseError;
 use crate::export::{Encoders, ExportFormat, RowEncoder, SqlOptions, encoder};
-use crate::llm::SqlSafetyGuard;
 use crate::ports::{BATCH_ROWS, DbSession, FileStorage, FileStorageError, FileWriter, RowSink};
 use crate::usecases::ExecuteQuery;
 
@@ -101,38 +101,6 @@ pub struct Exported {
     pub bytes: u64,
     /// More rows existed than the row cap allowed.
     pub truncated: bool,
-}
-
-/// Whether an export may run a statement again.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub enum Rerun {
-    /// A plain read.
-    #[default]
-    Allowed,
-    /// It does more than read: never. The text says why and what to do instead.
-    Refused(String),
-    /// It could not be understood: only after the user confirmed that it is executed again.
-    NeedsConfirmation(String),
-}
-
-/// What an export of this statement's result may do.
-pub fn rerun_of(sql: &str, dialect: &Dialect) -> Rerun {
-    let report = SqlSafetyGuard.classify(sql, dialect);
-    if report.is_read_only() {
-        Rerun::Allowed
-    } else if report.parse_error.is_some() {
-        Rerun::NeedsConfirmation(
-            "Fathom cannot tell what this statement does. Exporting it executes it again; \
-             confirm that, or export the rows on screen instead."
-                .into(),
-        )
-    } else {
-        let kind = report.overall().map_or("empty", |k| k.label());
-        Rerun::Refused(format!(
-            "This statement does more than read (`{kind}`): exporting it would execute it a \
-             second time. Export the rows on screen instead."
-        ))
-    }
 }
 
 /// Where the rows come from.

@@ -43,6 +43,7 @@ async fn start_with(driver: FakeDriver) -> SocketAddr {
     let app = router(
         Arc::new(use_cases),
         ServerConfig {
+            keys: Default::default(),
             token: SecretString::from(TOKEN),
             static_dir: None,
         },

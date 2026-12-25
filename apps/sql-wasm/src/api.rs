@@ -5,7 +5,7 @@ use std::ops::Range;
 use domain::Dialect;
 use serde::{Deserialize, Serialize};
 use sql_tools::changes::editable_source_in;
-use sql_tools::safety::SqlSafetyGuard;
+use sql_tools::safety::{Rerun, SqlSafetyGuard, rerun_of};
 use sql_tools::{
     CompletionRequest, DialectInfo, Engine, SessionEffect, SyntaxClass, changes_databases,
     changes_schema, changes_search_path, highlight, session_effect, temporary_tables, use_database,
@@ -60,6 +60,8 @@ pub struct SqlClassification {
     /// Every statement is a plain read by the guard that read-only connections and query
     /// exports use, so running the text again changes nothing.
     pub read_only: bool,
+    /// Whether an export may run the text again.
+    pub rerun: Rerun,
     /// Temporary tables the text makes (introspection does not list them).
     pub temporary_tables: Vec<String>,
 }
@@ -228,6 +230,7 @@ impl SqlEngine {
             },
             read_only: SqlSafetyGuard.classify(sql, dialect).is_read_only(),
             temporary_tables: temporary_tables(sql, dialect),
+            rerun: rerun_of(sql, dialect),
         })
     }
 }

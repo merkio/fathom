@@ -11,14 +11,14 @@
 
 use application::secret_wire;
 use application::usecases::HostInfo;
-use client_core::{Command, Event};
+use client_core::{Command, Event, Keymap};
 use domain::ProviderId;
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 pub use sql_tools::{DialectInfo, FunctionInfo};
 
 /// Bumped on any incompatible change to a message. Client and server must match exactly.
-pub const VERSION: u32 = 7;
+pub const VERSION: u32 = 8;
 
 /// What the front end sends.
 #[derive(Debug, Serialize, Deserialize)]
@@ -131,6 +131,57 @@ pub struct Welcome {
     pub llm_providers: Vec<(ProviderId, bool)>,
     /// What the server allows, so that a front end offers only what works.
     pub host: HostInfo,
+    /// The keyboard shortcuts of the server's `fathom.toml`.
+    pub keys: ServerKeys,
+}
+
+/// A key with its modifiers, by the names `[keys]` uses. `command` is Control, or Command on
+/// macOS.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyCombo {
+    pub command: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub key: String,
+}
+
+/// An action whose shortcuts the server's `[keys]` replaced (none: it has no shortcut).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyOverride {
+    /// The action's name in `fathom.toml`, such as `run_query`.
+    pub action: String,
+    pub shortcuts: Vec<KeyCombo>,
+}
+
+/// What a front end applies over its own default shortcuts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServerKeys {
+    pub overrides: Vec<KeyOverride>,
+    /// What was wrong with `[keys]`.
+    pub problems: Vec<String>,
+}
+
+impl From<&Keymap> for ServerKeys {
+    fn from(keymap: &Keymap) -> Self {
+        Self {
+            overrides: keymap
+                .overrides()
+                .map(|(action, shortcuts)| KeyOverride {
+                    action: action.id().to_owned(),
+                    shortcuts: shortcuts
+                        .iter()
+                        .map(|s| KeyCombo {
+                            command: s.command,
+                            alt: s.alt,
+                            shift: s.shift,
+                            key: s.key.name().to_owned(),
+                        })
+                        .collect(),
+                })
+                .collect(),
+            problems: keymap.problems().to_vec(),
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -293,6 +344,7 @@ mod tests {
             dialects: vec![info.clone()],
             llm_providers: vec![(ProviderId::new("ollama"), false)],
             host: HostInfo::default(),
+            keys: ServerKeys::default(),
         };
         let back: Welcome = decode(&encode(&welcome).expect("encode")).expect("decode");
         assert_eq!(back, welcome);

@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use anyhow::{Context, bail};
 use application::policy::Policy;
 use secrecy::SecretString;
-use server_http::{Host, ServerConfig, router_for};
+use server_http::{Host, ServerConfig, ServerKeys, router_for};
 
 const DEFAULT_BIND: &str = "127.0.0.1:8787";
 
@@ -50,6 +50,11 @@ async fn main() -> anyhow::Result<()> {
         eprintln!("warning: listening on {addr}; traffic is not encrypted unless a proxy adds TLS");
     }
 
+    let keymap = client_core::Keymap::with_overrides(&wired.config.keys);
+    for problem in keymap.problems() {
+        tracing::warn!(problem = %problem, "keyboard shortcut configuration");
+    }
+
     let token = token();
     let static_dir = std::env::var_os("FATHOM_WEB_DIR").map(PathBuf::from);
     let host = Host::new(wired.use_cases, tokio::runtime::Handle::current());
@@ -58,6 +63,7 @@ async fn main() -> anyhow::Result<()> {
         ServerConfig {
             token: SecretString::from(token.clone()),
             static_dir,
+            keys: ServerKeys::from(&keymap),
         },
     );
     let listener = tokio::net::TcpListener::bind(addr)
