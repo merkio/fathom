@@ -179,7 +179,7 @@ fn backup_dialog(ctx: &egui::Context, p: &mut Presenter) {
         );
         ui.add(
             egui::TextEdit::singleline(&mut folder)
-                .hint_text("backups/")
+                .hint_text("Optional, e.g. backups/")
                 .desired_width(360.0),
         );
         small(ui, BACKUP_LAYOUT, pal.text_muted);

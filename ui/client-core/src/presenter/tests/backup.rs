@@ -285,6 +285,40 @@ fn overwriting_is_sent_only_with_the_name_typed_and_refreshes_the_databases() {
 }
 
 #[test]
+fn a_database_made_by_a_restore_joins_the_explorer_choice() {
+    let restored = |p: &mut Presenter, id, database: &str| {
+        p.take_commands();
+        p.handle(Event::RestoreFinished {
+            job: crate::bridge::JobId(99),
+            connection: id,
+            database: database.into(),
+            outcome: RestoreOutcome::Done(RestoreDone {
+                warnings: Vec::new(),
+            }),
+        });
+        p.take_commands()
+            .into_iter()
+            .filter_map(|c| match c {
+                Command::SaveVisibility { visible, .. } => Some(visible),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let (mut p, id) = ready();
+    assert!(restored(&mut p, id, "copy").is_empty(), "nothing was chosen");
+
+    p.visibility.insert(id, vec!["shop".into()]);
+    assert_eq!(restored(&mut p, id, "copy"), [["shop", "copy"]]);
+    assert!(p.is_database_visible(id, "copy"));
+    // One that was there keeps what was chosen about it.
+    assert!(restored(&mut p, id, "app").is_empty());
+    assert!(!p.is_database_visible(id, "app"));
+
+    p.visibility.insert(id, Vec::new());
+    assert!(restored(&mut p, id, "other").is_empty(), "hide everything stays");
+}
+
+#[test]
 fn a_failed_restore_stays_in_the_dialog_with_what_was_left_behind() {
     let (mut p, id) = restoring();
     p.review_restore();

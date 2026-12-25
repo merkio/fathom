@@ -427,6 +427,7 @@ export const useBackup = defineStore("backup", () => {
     const done = "Done" in outcome;
     let failed: string | null = null;
     if ("Done" in outcome) {
+      useLayout().showNewDatabase(connection, database);
       if (job) {
         const bytes = job.total ?? job.bytes;
         job.bytes = bytes;

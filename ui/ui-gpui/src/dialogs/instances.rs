@@ -1,6 +1,6 @@
 //! "Database instances": which databases of each instance the explorer shows.
 
-use client_core::presenter::{InstanceTab, Presenter};
+use client_core::presenter::{InstanceTab, Presenter, instances_heading};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -196,7 +196,7 @@ impl Render for Instances {
             .pr_3()
             .border_r_1()
             .border_color(p.border)
-            .child(section_label(&format!("{count} instances"), cx))
+            .child(section_label(&instances_heading(count), cx))
             .child(
                 div()
                     .id("instance-list")

@@ -60,7 +60,7 @@ const details = computed(() => {
     </template>
     <div class="columns">
       <div class="instances">
-        <h2 class="section-label">{{ connections.list.length }} instances</h2>
+        <h2 class="section-label">{{ connections.list.length }} {{ connections.list.length === 1 ? "instance" : "instances" }}</h2>
         <button
           v-for="c in connections.list"
           :key="c.id"

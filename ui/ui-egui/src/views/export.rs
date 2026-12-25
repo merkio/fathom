@@ -209,7 +209,7 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
                     );
                     ui.add(
                         egui::TextEdit::singleline(&mut folder)
-                            .hint_text("exports/customers/2026-11-27/")
+                            .hint_text("Optional, e.g. exports/customers/")
                             .desired_width(330.0),
                     );
                 });

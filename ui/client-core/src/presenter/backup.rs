@@ -639,6 +639,9 @@ impl Presenter {
         database: &str,
         outcome: RestoreOutcome,
     ) {
+        if matches!(outcome, RestoreOutcome::Done(_)) {
+            self.show_new_database(connection, database);
+        }
         let (state, note, status) = match outcome {
             RestoreOutcome::Done(done) => {
                 let note = (!done.warnings.is_empty()).then(|| done.warnings.join("\n"));

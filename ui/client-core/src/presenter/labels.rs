@@ -101,6 +101,11 @@ pub struct ReviewSummary {
     pub apply: String,
 }
 
+/// The heading over the list of saved connections in the instances dialog.
+pub fn instances_heading(count: usize) -> String {
+    plural(count, "instance")
+}
+
 impl Presenter {
     /// `connection / database / tab`, for the header.
     pub fn breadcrumb(&self) -> Option<String> {

@@ -3,7 +3,7 @@ use eframe::egui::{self, Frame, Margin, RichText, Stroke};
 use domain::ConnectionId;
 
 use crate::theme;
-use client_core::presenter::{Dialog, InstanceTab, Presenter};
+use client_core::presenter::{Dialog, InstanceTab, Presenter, instances_heading};
 
 /// The "Database instances" dialog. Draws nothing while closed.
 pub fn show(ctx: &egui::Context, p: &mut Presenter) {
@@ -49,7 +49,7 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
                 ui.vertical(|ui| {
                     ui.set_width(250.0);
                     ui.set_min_height(360.0);
-                    theme::section_label(ui, &format!("{} instances", p.connections.len()));
+                    theme::section_label(ui, &instances_heading(p.connections.len()));
                     for c in &p.connections {
                         let selected = state.selected == Some(c.id);
                         let connected = p.open.iter().any(|o| o.connection == c.id);
