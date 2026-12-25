@@ -219,10 +219,16 @@ mod tests {
         );
         assert!(hosted.front_end_profile(&fine).is_ok());
         for host in ["::1", "[::1]", "10.0.0.1", "bücher.example", "fe80::1%eth0"] {
-            assert!(hosted.front_end_profile(&profile(host, &[])).is_ok(), "{host}");
+            assert!(
+                hosted.front_end_profile(&profile(host, &[])).is_ok(),
+                "{host}"
+            );
         }
         for host in ["/tmp", "\\\\.\\pipe\\x", "a/b", "h?x=1", "user@h", "a,b"] {
-            assert!(hosted.front_end_profile(&profile(host, &[])).is_err(), "{host}");
+            assert!(
+                hosted.front_end_profile(&profile(host, &[])).is_err(),
+                "{host}"
+            );
         }
         assert!(hosted.driver(&DriverKind::new("sqlite")).is_err());
     }

@@ -19,6 +19,7 @@ use ports::{
     RestoreSpec, ServerAccess, ServerInfo, ToolCommand, ToolError, ToolInvocation, ToolRunner,
     Tools,
 };
+use secrecy::{ExposeSecret, SecretString};
 use sqlx::mysql::MySqlConnection;
 use sqlx::{AssertSqlSafe, Connection, Executor, Row};
 
@@ -171,6 +172,14 @@ fn invocation(command: ToolCommand, access: &ServerAccess, mariadb: bool) -> Too
         .map(str::to_owned)
         .into();
     if let Some(password) = &access.password {
+        // An empty one means "none, and do not look for one": the client would go on to the
+        // login file (`.mylogin.cnf`), which `--no-defaults` does not turn off.
+        if password.expose_secret().is_empty() {
+            invocation.secrets.push((
+                "MYSQL_TEST_LOGIN_FILE".into(),
+                SecretString::from("/dev/null"),
+            ));
+        }
         invocation
             .secrets
             .push(("MYSQL_PWD".into(), password.clone()));

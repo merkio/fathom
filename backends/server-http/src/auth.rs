@@ -161,12 +161,17 @@ mod tests {
             let gate = gate.clone();
             attempts.spawn(async move {
                 let patience = Duration::from_secs(10);
-                gate.check(from, &token("no"), &token("right"), patience).await
+                gate.check(from, &token("no"), &token("right"), patience)
+                    .await
             });
         }
         let verdicts = attempts.join_all().await;
         let looked_at = verdicts.iter().filter(|v| **v == Verdict::Wrong).count();
-        assert!(looked_at <= 8, "{looked_at} tokens tried in {:?}", start.elapsed());
+        assert!(
+            looked_at <= 8,
+            "{looked_at} tokens tried in {:?}",
+            start.elapsed()
+        );
         assert!(verdicts.contains(&Verdict::TooMany));
     }
 }

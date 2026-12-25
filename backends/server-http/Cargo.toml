@@ -29,6 +29,7 @@ sha2 = "0.11"
 
 [dev-dependencies]
 test-support = { path = "../../testing/test-support" }
+tempfile = "3"
 # A WebSocket client for the tests.
 tokio-tungstenite = "0.29"
 futures = "0.3"

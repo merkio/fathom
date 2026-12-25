@@ -804,3 +804,84 @@ mod palette;
 mod row_editing;
 mod saved;
 mod scripts;
+
+#[test]
+fn a_declared_connection_cannot_be_edited_deleted_or_given_a_default() {
+    let mut p = presenter();
+    let mut declared = profile();
+    declared.set_declared(true);
+    let id = declared.id;
+    p.handle(Event::Connections(Ok(vec![declared])));
+    p.take_commands();
+    p.edit_connection(id);
+    p.delete_connection(id);
+    assert!(p.form.is_none());
+    assert!(p.take_commands().is_empty());
+}
+
+#[test]
+fn problems_of_declared_connections_are_kept_and_shown() {
+    let mut p = presenter();
+    p.handle(Event::ConnectionProblems(vec!["`a`: broken".into()]));
+    assert_eq!(p.connection_problems, ["`a`: broken"]);
+    assert_eq!(p.status, Some(Status::Error("`a`: broken".into())));
+}
+
+#[test]
+fn jobs_of_an_earlier_page_are_listed_and_follow_their_events() {
+    use crate::bridge::{JobInfo, JobStatus};
+    let info = |job, status| JobInfo {
+        job: JobId(job),
+        kind: JobKind::Export,
+        connection: ConnectionId::new(),
+        database: None,
+        destination: "Archive".into(),
+        label: "a.csv".into(),
+        status,
+        rows: 10,
+        bytes: 20,
+        total: None,
+        phase: None,
+    };
+    let running = JobStatus::Running {
+        holds_session: false,
+    };
+    let mut p = presenter();
+    p.handle(Event::Jobs(vec![
+        info(1, running.clone()),
+        info(2, JobStatus::Exported(ExportOutcome::Failed("no".into()))),
+    ]));
+    assert_eq!(p.jobs.len(), 2);
+    assert_eq!(p.jobs[0].state, JobState::Running);
+    assert_eq!((p.jobs[0].rows, p.jobs[0].file.as_str()), (10, "a.csv"));
+    assert_eq!(p.jobs[1].state, JobState::Failed("no".into()));
+    p.handle(Event::ExportProgress {
+        job: JobId(1),
+        rows: 30,
+        bytes: 40,
+    });
+    // Told again (another page started one): what is listed is not repeated or set back.
+    p.handle(Event::Jobs(vec![info(1, running)]));
+    assert_eq!((p.jobs.len(), p.jobs[0].rows), (2, 30));
+    p.cancel_job(JobId(1));
+    assert!(
+        p.take_commands()
+            .iter()
+            .any(|c| matches!(c, Command::CancelExport(JobId(1))))
+    );
+}
+
+#[test]
+fn a_front_end_says_when_typed_passwords_will_not_last() {
+    let mut p = presenter();
+    assert_eq!(p.secrets_note(), None);
+    let info = |secrets_persist| application::usecases::HostInfo {
+        hosted: true,
+        secrets_persist,
+        storage_kinds: Vec::new(),
+    };
+    p.set_host(info(true));
+    assert_eq!(p.secrets_note(), None);
+    p.set_host(info(false));
+    assert_eq!(p.secrets_note(), Some(SECRETS_IN_MEMORY));
+}

@@ -2447,7 +2447,10 @@ async fn an_export_goes_on_after_its_front_end_and_the_next_one_sees_it() {
     else {
         unreachable!()
     };
-    assert!(matches!(&outcome, ExportOutcome::Done(d) if d.rows == 5000), "{outcome:?}");
+    assert!(
+        matches!(&outcome, ExportOutcome::Done(d) if d.rows == 5000),
+        "{outcome:?}"
+    );
     assert!(e.files.text("41.csv").is_some());
     eventually("the job's session closes", || e.driver.open_sessions() == 0).await;
     // A later one still finds how it ended.
@@ -2603,4 +2606,20 @@ async fn a_front_end_that_leaves_while_connecting_leaves_no_session() {
     through.add_permits(10);
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(inner.open_sessions(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_export_asked_for_just_before_its_front_end_leaves_still_runs() {
+    let e = host_env().await;
+    e.gate.open();
+    for job in 1..=20 {
+        let (first, session) = e.front_end().await;
+        first.send(e.export(job, session, None, ""));
+        drop(first);
+    }
+    eventually("every file is written", || {
+        (1..=20).all(|job| e.files.text(&format!("{job}.csv")).is_some())
+    })
+    .await;
+    eventually("no session is left", || e.driver.open_sessions() == 0).await;
 }

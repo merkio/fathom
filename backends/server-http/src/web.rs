@@ -35,7 +35,8 @@ pub(crate) fn content_security_policy(static_dir: Option<&Path>) -> HeaderValue 
          connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; \
          frame-ancestors 'none'"
     );
-    HeaderValue::from_str(&policy).unwrap_or_else(|_| HeaderValue::from_static("default-src 'none'"))
+    HeaderValue::from_str(&policy)
+        .unwrap_or_else(|_| HeaderValue::from_static("default-src 'none'"))
 }
 
 /// The contents of the `<script>` elements that have no `src`.
@@ -68,12 +69,16 @@ fn inline_scripts(html: &str) -> Vec<&str> {
 fn is_hashed(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or_default();
     path.starts_with("/assets/")
-        || name.split(['-', '_', '.']).any(|part| {
-            part.len() == 16 && part.bytes().all(|b| b.is_ascii_hexdigit())
-        })
+        || name
+            .split(['-', '_', '.'])
+            .any(|part| part.len() == 16 && part.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
-fn cache_control(path: &str, status: StatusCode, content_type: Option<&HeaderValue>) -> &'static str {
+fn cache_control(
+    path: &str,
+    status: StatusCode,
+    content_type: Option<&HeaderValue>,
+) -> &'static str {
     let found = status.is_success() || status == StatusCode::NOT_MODIFIED;
     let html = path == "/"
         || path.ends_with(".html")
@@ -146,7 +151,10 @@ mod tests {
             "/fathom-web-1a2b3c4d5e6f7a8b.js",
             "/fathom-web-1a2b3c4d5e6f7a8b_bg.wasm",
         ] {
-            assert!(cache_control(path, ok, None).contains("immutable"), "{path}");
+            assert!(
+                cache_control(path, ok, None).contains("immutable"),
+                "{path}"
+            );
         }
         for path in ["/app.js", "/favicon.ico", "/my-component.js"] {
             assert_eq!(cache_control(path, ok, None), "no-cache", "{path}");

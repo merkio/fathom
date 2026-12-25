@@ -33,7 +33,10 @@ enum Outgoing {
 fn outgoing(event: Event) -> Option<Outgoing> {
     let urgent = protocol::may_overtake(&event);
     let pieces = protocol::encode_event(event).ok()?;
-    let mut messages: Vec<Message> = pieces.into_iter().map(|t| Message::Text(t.into())).collect();
+    let mut messages: Vec<Message> = pieces
+        .into_iter()
+        .map(|t| Message::Text(t.into()))
+        .collect();
     match messages.pop() {
         Some(only) if urgent && messages.is_empty() => Some(Outgoing::Urgent(only)),
         Some(last) => {

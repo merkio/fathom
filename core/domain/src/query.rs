@@ -51,9 +51,8 @@ pub enum Value {
     Decimal(String),
     Text(String),
     Bytes(#[serde(with = "crate::wire::base64")] Vec<u8>),
-    /// Date, time or timestamp in ISO-8601 text form, as the database gives it: with or
-    /// without a zone, and with its range (years past 9999, `infinity`), so never assume it
-    /// parses as a JavaScript `Date`.
+    /// Date, time or timestamp in ISO-8601 text form: with or without a zone, with up to
+    /// nanoseconds and a range wider than a JavaScript `Date`'s precision, so show it as text.
     Temporal(String),
     /// JSON document as text.
     Json(String),

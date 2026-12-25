@@ -156,8 +156,8 @@ fn connection_tab(
         egui::RichText::new(
             secrets_note.unwrap_or("Saved in the system keychain, never in the settings file."),
         )
-            .size(11.0)
-            .color(pal.text_muted),
+        .size(11.0)
+        .color(pal.text_muted),
     );
     ui.add_space(4.0);
     ui.checkbox(

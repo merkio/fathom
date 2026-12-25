@@ -18,7 +18,8 @@ use crate::usecases::{
     AiSettingsStore, ApiKeys, ApplyChanges, Assistant, Backups, BrowseSchema, CloseSession,
     DeleteConnection, ExecuteOptions, ExecuteQuery, ExplorerVisibilityStore, ListConnections,
     ListModels, NoBackupHistory, OpenSession, QueryHistory, SaveConnection, SavedQueries,
-    SetDefaultDatabase, StorageConnections, StorageKindForm, SuggestInline, TabsStore, TestConnection, UiPrefsStore,
+    SetDefaultDatabase, StorageConnections, StorageKindForm, SuggestInline, TabsStore,
+    TestConnection, UiPrefsStore,
 };
 
 /// The adapters (as ports) the use cases need.

@@ -278,12 +278,7 @@ pub fn build(policy: Policy) -> anyhow::Result<Wired> {
             secrets.clone(),
             export_factories(),
             config.enabled.clone(),
-            config::build_registry_under(
-                policy,
-                &config,
-                &export_factories(),
-                &export_dir(&data),
-            ),
+            config::build_registry_under(policy, &config, &export_factories(), &export_dir(&data)),
         )
         .with_policy(policy),
     );

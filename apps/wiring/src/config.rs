@@ -235,9 +235,9 @@ fn parse_connection(
     profile.username = text("user").map_err(named)?.unwrap_or_default();
     profile.database = text("database").map_err(named)?.filter(|d| !d.is_empty());
     if let Some(options) = entry.get("options") {
-        let table = options
-            .as_table()
-            .ok_or_else(|| named("`options` must be a table such as { sslmode = \"require\" }".into()))?;
+        let table = options.as_table().ok_or_else(|| {
+            named("`options` must be a table such as { sslmode = \"require\" }".into())
+        })?;
         for (key, value) in table {
             if matches!(key.as_str(), "read_only" | "declared") {
                 return Err(named(format!("`{key}` does not belong in `options`")));
@@ -820,5 +820,161 @@ path = "/tmp/mine"
             Box::new(export_local::FolderFactory::nfs()),
             Box::new(export_s3::S3Factory),
         ]
+    }
+
+    // ---- declared connections ----------------------------------------------------------------
+
+    #[test]
+    fn a_declared_connection_reads_every_setting_and_keeps_its_id() {
+        let text = r#"
+[[connection]]
+name = "Reporting"
+driver = "Postgres"
+host = "db.internal"
+port = 5433
+user = { env = "DB_USER" }
+password = { env = "DB_PASSWORD" }
+database = "reports"
+read_only = true
+options = { sslmode = "verify-full", sslrootcert = "/etc/ca.pem" }
+"#;
+        let vars = &[("DB_USER", "report"), ("DB_PASSWORD", "s3cr3t")];
+        let c = parse_with(text, vars);
+        assert!(
+            c.connection_problems.is_empty(),
+            "{:?}",
+            c.connection_problems
+        );
+        let DeclaredConnection { profile, password } = &c.connections[0];
+        assert_eq!(profile.driver_kind.as_str(), "postgres");
+        assert_eq!(
+            (profile.host.as_str(), profile.port),
+            ("db.internal", Some(5433))
+        );
+        assert_eq!(profile.username, "report");
+        assert_eq!(profile.database.as_deref(), Some("reports"));
+        assert!(profile.read_only());
+        assert_eq!(profile.options["sslrootcert"], "/etc/ca.pem");
+        assert_eq!(password.as_ref().unwrap().expose_secret(), "s3cr3t");
+        assert!(!format!("{c:?}").contains("s3cr3t"));
+        // The same after a restart; another name, another id; or one given.
+        assert_eq!(parse_with(text, vars).connections[0].profile.id, profile.id);
+        let other = parse_with(&text.replace("Reporting", "Other"), vars);
+        assert_ne!(other.connections[0].profile.id, profile.id);
+        let given = text.replace(
+            "[[connection]]",
+            "[[connection]]\nid = \"11111111-2222-4333-8444-555555555555\"",
+        );
+        assert_eq!(
+            parse_with(&given, vars).connections[0]
+                .profile
+                .id
+                .0
+                .to_string(),
+            "11111111-2222-4333-8444-555555555555"
+        );
+    }
+
+    #[test]
+    fn mistakes_in_a_connection_are_explained_and_leave_it_out() {
+        let good = "[[connection]]\nname = \"ok\"\ndriver = \"postgres\"\nhost = \"h\"\n";
+        for (bad, why) in [
+            ("driver = \"postgres\"\nhost = \"h\"", "no `name`"),
+            ("name = \"x\"\nhost = \"h\"", "`driver` is missing"),
+            ("name = \"x\"\ndriver = \"mysql\"", "`host` is missing"),
+            // A typo must not leave the connection writable.
+            (
+                "name = \"x\"\ndriver = \"mysql\"\nhost = \"h\"\nreadonly = true",
+                "`readonly`",
+            ),
+            (
+                "name = \"x\"\ndriver = \"mysql\"\nhost = \"h\"\nread_only = \"yes\"",
+                "true or false",
+            ),
+            (
+                "name = \"x\"\ndriver = \"mysql\"\nhost = \"h\"\nport = 70000",
+                "`port`",
+            ),
+            (
+                "name = \"x\"\ndriver = \"mysql\"\nhost = \"h\"\npassword = { env = \"NOPE\" }",
+                "NOPE",
+            ),
+            (
+                "name = \"x\"\ndriver = \"mysql\"\nhost = \"h\"\nid = \"7\"",
+                "UUID",
+            ),
+            (
+                "name = \"x\"\ndriver = \"mysql\"\nhost = \"h\"\noptions = { read_only = true }",
+                "options",
+            ),
+            (
+                "name = \"ok\"\ndriver = \"mysql\"\nhost = \"h\"",
+                "two connections",
+            ),
+        ] {
+            let c = parse_with(&format!("{good}[[connection]]\n{bad}\n"), &[]);
+            assert_eq!(c.connections.len(), 1, "{bad}");
+            assert_eq!(c.connection_problems.len(), 1, "{bad}");
+            assert!(
+                c.connection_problems[0].contains(why),
+                "{why}: {:?}",
+                c.connection_problems
+            );
+        }
+        let table = parse_with("[connection]\nname = \"x\"", &[]);
+        assert!(table.connection_problems[0].contains("[[connection]]"));
+    }
+
+    #[test]
+    fn a_syntax_error_does_not_quote_the_line_that_may_hold_a_password() {
+        let text = "[[connection]]\npassword = \"hunter2\" x\n";
+        let message = parse(text, &env(&[]), &no_files, None).unwrap_err();
+        assert!(message.contains("line 2"), "{message}");
+        assert!(!message.contains("hunter2"), "{message}");
+    }
+
+    #[test]
+    fn a_hosted_server_registers_no_local_folder() {
+        let text = "[[export.destination]]\nname = \"Mine\"\nkind = \"local\"\npath = \"/tmp/x\"\n";
+        let registry = build_registry_under(
+            Policy::Hosted,
+            &parse_with(text, &[]),
+            &factories(),
+            Path::new("/d"),
+        );
+        assert!(registry.list().is_empty(), "not even the default folder");
+        assert!(registry.problems()[0].contains("Mine"));
+    }
+
+    #[test]
+    fn the_commented_example_connections_are_valid_when_uncommented() {
+        let example = include_str!("../../../fathom.example.toml");
+        let mut lines = Vec::new();
+        let mut in_block = false;
+        for line in example.lines() {
+            if line.starts_with("# [[connection]]") {
+                in_block = true;
+            }
+            match line.strip_prefix("# ").filter(|_| in_block) {
+                Some(rest) => lines.push(rest.to_owned()),
+                None => {
+                    in_block = false;
+                    lines.push(line.to_owned());
+                }
+            }
+        }
+        let config = parse(
+            &lines.join("\n"),
+            &env(&[("REPORTING_DB_PASSWORD", "x")]),
+            &|_| Some("from a file".into()),
+            None,
+        )
+        .expect("valid");
+        assert!(
+            config.connection_problems.is_empty(),
+            "{:?}",
+            config.connection_problems
+        );
+        assert_eq!(config.connections.len(), 2);
     }
 }

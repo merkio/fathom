@@ -187,8 +187,24 @@ pub(super) struct Request {
     pub table: Option<String>,
 }
 
+/// What the export needs to know of the session it was started from.
+#[derive(Clone, Copy)]
+struct FromSession {
+    dialect: domain::Dialect,
+    read_only: bool,
+    /// It could hold state a new session lacks when the export was asked for.
+    differed: bool,
+}
+
 /// Registers the job and starts it. Returns at once.
-pub(super) fn start(sh: &Arc<Shared>, job: JobId, request: Request) {
+pub(super) async fn start(sh: &Arc<Shared>, job: JobId, request: Request) {
+    // Looked at now, while the front end is certainly still there: it may be gone by the time
+    // the job runs, and the job goes on without it.
+    let from = sh.session(request.session).await.map(|open| FromSession {
+        dialect: open.dialect,
+        read_only: open.read_only,
+        differed: open.state.may_differ(),
+    });
     let registered = sh.jobs.register(
         sh.client,
         job,
@@ -226,16 +242,18 @@ pub(super) fn start(sh: &Arc<Shared>, job: JobId, request: Request) {
     let sh = sh.clone();
     tokio::spawn(async move {
         let started = Instant::now();
-        let outcome = match run(&sh, job, request, &cancel).await {
+        let ran = match from {
+            Ok(from) => run(&sh, job, request, from, &cancel).await,
+            Err(why) => Err(UseCaseError::Blocked(why)),
+        };
+        let outcome = match ran {
             Ok(done) => ExportOutcome::Done(ExportDone {
                 location: done.location,
                 rows: done.rows,
                 bytes: done.bytes,
                 truncated: done.truncated,
             }),
-            Err(_) if sh.jobs.is_abandoned(job) => {
-                ExportOutcome::Failed(ENDED_WITH_SESSION.into())
-            }
+            Err(_) if sh.jobs.is_abandoned(job) => ExportOutcome::Failed(ENDED_WITH_SESSION.into()),
             Err(UseCaseError::Cancelled) => ExportOutcome::Cancelled,
             // The message of an error that the cancel caused is noise.
             Err(_) if cancel.is_cancelled() => ExportOutcome::Cancelled,
@@ -347,18 +365,16 @@ async fn run(
     sh: &Arc<Shared>,
     job: JobId,
     request: Request,
+    from: FromSession,
     cancel: &CancelSignal,
 ) -> Result<Exported, UseCaseError> {
     let uc = &sh.use_cases;
-    // Looked up before waiting for a slot: the tab's session says how to quote names. Not kept,
-    // so that closing the session closes it.
-    let (tab_dialect, tab_read_only, differed) = {
-        let open = sh
-            .session(request.session)
-            .await
-            .map_err(UseCaseError::Blocked)?;
-        (open.dialect, open.read_only, open.state.may_differ())
-    };
+    // The session itself is not kept, so that closing it closes it.
+    let FromSession {
+        dialect: tab_dialect,
+        read_only: tab_read_only,
+        differed,
+    } = from;
     let _slot = unless_cancelled(cancel, sh.export_slots.acquire())
         .await?
         .map_err(|_| UseCaseError::Cancelled)?;
@@ -434,7 +450,13 @@ async fn run(
     };
 
     if in_tab {
-        let open = open.ok_or(UseCaseError::Cancelled)?;
+        let open = open.ok_or_else(|| {
+            if sh.is_gone() {
+                UseCaseError::Blocked(ENDED_WITH_SESSION.into())
+            } else {
+                UseCaseError::Cancelled
+            }
+        })?;
         let result = {
             // Waits for what runs in the session now. A cancel while waiting stops only this.
             let _turn = unless_cancelled(cancel, open.state.turn.write()).await?;

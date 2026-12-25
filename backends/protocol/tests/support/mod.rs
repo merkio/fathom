@@ -181,7 +181,11 @@ fn docs(attributes: &[Attribute], indent: &str) -> String {
         many => {
             let mut out = format!("{indent}/**\n");
             for line in many {
-                let _ = writeln!(out, "{indent} *{}{line}", if line.is_empty() { "" } else { " " });
+                let _ = writeln!(
+                    out,
+                    "{indent} *{}{line}",
+                    if line.is_empty() { "" } else { " " }
+                );
             }
             let _ = writeln!(out, "{indent} */");
             out
@@ -208,8 +212,7 @@ impl Writer<'_> {
         match ty {
             Type::Tuple(t) if t.elems.is_empty() => "null".into(),
             Type::Tuple(t) => {
-                let parts: Vec<String> =
-                    t.elems.iter().map(|e| self.type_of(e, owner)).collect();
+                let parts: Vec<String> = t.elems.iter().map(|e| self.type_of(e, owner)).collect();
                 format!("[{}]", parts.join(", "))
             }
             Type::Path(p) => {

@@ -16,6 +16,7 @@ use ports::{
     BackupEngine, BackupError, BackupSummary, ByteSink, ByteSource, Cancellation, DbError,
     RestoreSpec, ServerAccess, ServerInfo, ToolError, ToolInvocation, ToolRunner, Tools,
 };
+use secrecy::{ExposeSecret, SecretString};
 use sqlx::postgres::{PgConnectOptions, PgConnection};
 use sqlx::{AssertSqlSafe, ConnectOptions, Connection, Row};
 
@@ -245,6 +246,13 @@ impl PostgresBackup {
             .map(str::to_owned)
             .into();
         if let Some(password) = &access.password {
+            // An empty one means "none, and do not look for one": libpq would go on to the
+            // password file of whoever runs Fathom.
+            if password.expose_secret().is_empty() {
+                invocation
+                    .secrets
+                    .push(("PGPASSFILE".into(), SecretString::from("/dev/null")));
+            }
             invocation
                 .secrets
                 .push(("PGPASSWORD".into(), password.clone()));

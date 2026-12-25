@@ -8,7 +8,11 @@ impl Presenter {
     }
 
     pub fn edit_connection(&mut self, id: ConnectionId) {
-        if let Some(p) = self.connections.iter().find(|p| p.id == id && !p.declared()) {
+        if let Some(p) = self
+            .connections
+            .iter()
+            .find(|p| p.id == id && !p.declared())
+        {
             self.form = Some(ConnectionForm::from_profile(p));
         }
     }

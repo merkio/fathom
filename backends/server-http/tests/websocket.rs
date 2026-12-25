@@ -192,3 +192,180 @@ async fn a_foreign_browser_origin_is_refused() {
         .insert("Origin", format!("http://{addr}").parse().unwrap());
     assert!(tokio_tungstenite::connect_async(own).await.is_ok());
 }
+
+// ---- HTTP ----------------------------------------------------------------------------------
+
+use std::time::Instant;
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+fn use_cases(driver: Arc<dyn application::ports::DatabaseDriver>) -> Arc<UseCases> {
+    let mut drivers = DriverRegistry::new();
+    drivers.register(driver);
+    Arc::new(UseCases::new(
+        Ports {
+            connections: Arc::new(InMemoryConnections::default()),
+            history: Arc::new(InMemoryHistory::default()),
+            secrets: Arc::new(InMemorySecrets::default()),
+            clock: Arc::new(SystemClock),
+            drivers: Arc::new(drivers),
+            providers: Arc::new(LlmRegistry::new()),
+            settings: Arc::new(InMemorySettings::default()),
+            saved_queries: Arc::new(InMemorySavedQueries::default()),
+        },
+        ExecuteOptions::default(),
+    ))
+}
+
+async fn serve(app: axum::Router) -> SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.ok();
+    });
+    addr
+}
+
+/// The head of the answer to a `GET`, lower-cased, and the body.
+async fn get(addr: SocketAddr, path: &str, extra: &str) -> (String, Vec<u8>) {
+    let mut stream = tokio::net::TcpStream::connect(addr).await.expect("connect");
+    let request =
+        format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n{extra}\r\n");
+    stream.write_all(request.as_bytes()).await.expect("send");
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer).await.expect("read");
+    let end = answer
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .expect("a head");
+    let head = String::from_utf8_lossy(&answer[..end]).to_ascii_lowercase();
+    (head, answer[end + 4..].to_vec())
+}
+
+#[tokio::test]
+async fn files_are_served_with_their_headers_and_compressed() {
+    let dir = tempfile::tempdir().expect("dir");
+    std::fs::create_dir(dir.path().join("assets")).expect("assets");
+    std::fs::write(
+        dir.path().join("index.html"),
+        "<!doctype html><script>boot()</script>",
+    )
+    .expect("index");
+    std::fs::write(
+        dir.path().join("assets/app-Ab12_cd9.js"),
+        "x();\n".repeat(500),
+    )
+    .expect("js");
+    let app = router(
+        use_cases(Arc::new(FakeDriver::new("fake"))),
+        ServerConfig {
+            token: SecretString::from(TOKEN),
+            static_dir: Some(dir.path().to_path_buf()),
+        },
+    );
+    let addr = serve(app).await;
+
+    let (head, body) = get(addr, "/", "").await;
+    assert!(head.starts_with("http/1.1 200"), "{head}");
+    assert!(body.starts_with(b"<!doctype"));
+    for header in [
+        "cache-control: no-store",
+        "x-content-type-options: nosniff",
+        "x-frame-options: deny",
+        "referrer-policy: no-referrer",
+        "frame-ancestors 'none'",
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-",
+    ] {
+        assert!(head.contains(header), "{header}: {head}");
+    }
+    assert!(
+        !head.contains("unsafe-eval'; ") && !head.contains("script-src 'self' 'unsafe-inline'")
+    );
+
+    let (head, body) = get(addr, "/assets/app-Ab12_cd9.js", "Accept-Encoding: gzip\r\n").await;
+    assert!(
+        head.contains("cache-control: public, max-age=31536000, immutable"),
+        "{head}"
+    );
+    assert!(head.contains("content-encoding: gzip"), "{head}");
+    assert!(body.len() < 500, "{}", body.len());
+    let (head, _) = get(addr, "/assets/app-Ab12_cd9.js", "Accept-Encoding: br\r\n").await;
+    assert!(head.contains("content-encoding: br"), "{head}");
+
+    let (head, _) = get(addr, "/assets/missing-Ab12_cd9.js", "").await;
+    assert!(
+        head.starts_with("http/1.1 404") && head.contains("no-store"),
+        "{head}"
+    );
+    let (head, _) = get(addr, "/../Cargo.toml", "").await;
+    assert!(!head.starts_with("http/1.1 200"), "{head}");
+
+    let (head, body) = get(addr, "/healthz", "").await;
+    assert!(head.starts_with("http/1.1 200"), "{head}");
+    assert_eq!(body, b"ok");
+    assert!(head.contains("x-content-type-options: nosniff"), "{head}");
+}
+
+#[tokio::test]
+async fn repeated_wrong_tokens_are_answered_ever_more_slowly() {
+    let addr = start().await;
+    let started = Instant::now();
+    for attempt in 1..=5 {
+        let mut ws = connect(addr).await;
+        say(&mut ws, &hello(VERSION, "guess")).await;
+        assert!(matches!(
+            hear(&mut ws).await,
+            Some(ServerFrame::Rejected { .. })
+        ));
+        if attempt == 3 {
+            assert!(
+                started.elapsed() < Duration::from_millis(500),
+                "the first are free"
+            );
+        }
+    }
+    // Half a second before the fourth, a second before the fifth.
+    assert!(started.elapsed() >= Duration::from_millis(1400));
+}
+
+#[tokio::test]
+async fn a_socket_that_drops_closes_its_database_sessions() {
+    let driver = test_support::GeneratedDriver::new(10, 4);
+    let use_cases = use_cases(Arc::new(driver.clone()));
+    let profile = domain::ConnectionProfile::new("g", domain::DriverKind::new("generated"), "h");
+    let id = profile.id;
+    use_cases
+        .save_connection
+        .execute(profile, None)
+        .await
+        .expect("save");
+    let app = router(
+        use_cases,
+        ServerConfig {
+            token: SecretString::from(TOKEN),
+            static_dir: None,
+        },
+    );
+    let addr = serve(app).await;
+    let mut ws = connect(addr).await;
+    say(&mut ws, &hello(VERSION, TOKEN)).await;
+    assert!(matches!(hear(&mut ws).await, Some(ServerFrame::Welcome(_))));
+    say(
+        &mut ws,
+        &ClientFrame::Command(Box::new(Command::Connect(id))),
+    )
+    .await;
+    assert!(matches!(hear(&mut ws).await, Some(ServerFrame::Event(_))));
+    assert_eq!(driver.open_sessions(), 1);
+    // No goodbye: the connection is just gone.
+    drop(ws);
+    for _ in 0..500 {
+        if driver.open_sessions() == 0 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the session is still open");
+}

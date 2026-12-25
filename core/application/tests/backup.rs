@@ -436,6 +436,11 @@ fn a_backup_lies_in_its_own_folder_with_a_manifest_that_names_no_host_or_user() 
     assert_ne!(first, second, "two in the same second");
     assert!(first.starts_with("nightly/prod_eu/shop/20"), "{first}");
     let manifest = w.manifest(&first);
+    // In the file the size stays a number, as every version of Fathom reads it.
+    let file: serde_json::Value =
+        serde_json::from_slice(&w.storage.files.lock().unwrap()[&format!("{first}/manifest.json")])
+            .unwrap();
+    assert_eq!(file["size"].as_u64(), Some(manifest.size));
     assert_eq!(manifest.database, "shop");
     assert_eq!(manifest.engine, "fake");
     assert_eq!(manifest.data_file, "dump.gz");

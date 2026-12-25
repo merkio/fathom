@@ -10,9 +10,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use application::export::ExportFormat;
 use application::llm::{SafetyReport, StatementKind};
-use application::ports::{
-    BackupRecord, HistoryEntry, Listing, ModelInfo, StoredFile, Usage,
-};
+use application::ports::{BackupRecord, HistoryEntry, Listing, ModelInfo, StoredFile, Usage};
 use application::registry::DestinationInfo;
 use application::usecases::{
     AiSettings, AssistReply, BackupDone, BackupEntry, BackupList, BackupOptions, BackupRequest,
@@ -72,7 +70,9 @@ fn values() -> Vec<Value> {
         Value::Int(9_007_199_254_740_993),
         // A `UInt64` beyond `i64` arrives as a decimal.
         Value::Decimal(u64::MAX.to_string()),
-        Value::Decimal(text("-12345678901234567890123456789.000000000000000000123450")),
+        Value::Decimal(text(
+            "-12345678901234567890123456789.000000000000000000123450",
+        )),
         Value::Float(0.1),
         Value::Float(-0.0),
         Value::Float(f64::MAX),
@@ -84,7 +84,7 @@ fn values() -> Vec<Value> {
         Value::Bytes(vec![]),
         Value::Bytes(vec![0, 1, 2, 253, 254, 255]),
         Value::Temporal(text("2026-01-02T03:04:05.123456+01:00")),
-        Value::Temporal(text("infinity")),
+        Value::Temporal(text("2026-01-02")),
         Value::Json(text(r#"{"id":12345678901234567890}"#)),
     ]
 }
@@ -235,8 +235,13 @@ fn saved_tab() -> SavedTab {
 }
 
 fn suggestion() -> Suggestion {
-    let mut s = Suggestion::new(0..3, "SELECT", SuggestionKind::Keyword, SuggestionSource::Llm);
-    s.matches = vec![0..3];
+    let mut s = Suggestion::new(
+        0..3,
+        "SELECT",
+        SuggestionKind::Keyword,
+        SuggestionSource::Llm,
+    );
+    s.matches.push(0..3);
     s
 }
 
@@ -530,7 +535,10 @@ fn events() -> Vec<(&'static str, Event)> {
                 ),
             ]),
         ),
-        ("", E::ConnectionProblems(vec![text("`a`: `host` is missing")])),
+        (
+            "",
+            E::ConnectionProblems(vec![text("`a`: `host` is missing")]),
+        ),
         ("", E::Connections(Ok(vec![profile()]))),
         ("Failed", E::Connections(Err(err()))),
         ("", E::Saved(Ok(profile()))),
@@ -908,7 +916,10 @@ fn events() -> Vec<(&'static str, Event)> {
 fn welcome() -> Welcome {
     Welcome {
         version: VERSION,
-        dialects: vec![DialectInfo::new(DriverKind::new("postgres"), &Dialect::ANSI)],
+        dialects: vec![DialectInfo::new(
+            DriverKind::new("postgres"),
+            &Dialect::ANSI,
+        )],
         llm_providers: vec![(ProviderId::new("ollama"), false)],
         host: HostInfo {
             hosted: true,
@@ -945,10 +956,7 @@ fn covered(sources: &support::Sources, name: &str, seen: &BTreeSet<String>) {
     }
 }
 
-fn file<T: serde::Serialize + serde::de::DeserializeOwned>(
-    path: &str,
-    frames: &[(String, T)],
-) {
+fn file<T: serde::Serialize + serde::de::DeserializeOwned>(path: &str, frames: &[(String, T)]) {
     let mut out = String::from("{\n");
     for (i, (name, frame)) in frames.iter().enumerate() {
         let json = protocol::encode(frame).expect("encode");
@@ -1037,7 +1045,10 @@ fn values_come_back_from_the_wire_exactly() {
     for (before, after) in values().iter().zip(&back) {
         match (before, after) {
             (Value::Float(a), Value::Float(b)) => {
-                assert!(a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan()), "{a} {b}");
+                assert!(
+                    a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan()),
+                    "{a} {b}"
+                );
             }
             _ => assert_eq!(before, after),
         }

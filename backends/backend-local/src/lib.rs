@@ -88,10 +88,7 @@ impl HostState {
     }
 
     /// Attaches a front end and gives it the channel its events arrive on.
-    fn attach(
-        self: &Arc<Self>,
-        notify: Notify,
-    ) -> (Arc<Shared>, Receiver<Event>) {
+    fn attach(self: &Arc<Self>, notify: Notify) -> (Arc<Shared>, Receiver<Event>) {
         let (events, event_rx) = channel();
         let client = ClientId(self.next_client.fetch_add(1, Ordering::Relaxed));
         self.board.attach(client, events, notify);
@@ -369,9 +366,11 @@ async fn handle(sh: Arc<Shared>, command: Command) {
             sh.emit(Event::Saved(result));
         }
         Command::DeleteConnection(id) => {
-            let declared = uc.list_connections.execute().await.is_ok_and(|all| {
-                all.iter().any(|p| p.id == id && p.declared())
-            });
+            let declared = uc
+                .list_connections
+                .execute()
+                .await
+                .is_ok_and(|all| all.iter().any(|p| p.id == id && p.declared()));
             // A declared connection is not deleted, so nothing of it stops.
             if !declared {
                 sh.jobs.cancel_deleted(id);
@@ -697,10 +696,8 @@ async fn handle(sh: Arc<Shared>, command: Command) {
             name,
             format,
             table,
-        } => exports::start(
-            &sh,
-            job,
-            exports::Request {
+        } => {
+            let request = exports::Request {
                 session,
                 tab,
                 confirmed,
@@ -712,8 +709,9 @@ async fn handle(sh: Arc<Shared>, command: Command) {
                 name,
                 format,
                 table,
-            },
-        ),
+            };
+            exports::start(&sh, job, request).await;
+        }
         Command::CancelExport(job) => exports::cancel(&sh, job),
         Command::LoadJobs => sh.reply(Event::Jobs(sh.board.jobs())),
         Command::LoadBackupOptions {

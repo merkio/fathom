@@ -357,3 +357,42 @@ mod tests {
         }
     }
 }
+#[cfg(test)]
+mod chunk_tests {
+    use super::*;
+
+    #[test]
+    fn a_large_frame_goes_in_pieces_that_join_up_again() {
+        // Multi-byte characters and quotes right across the cuts.
+        let text = "é\u{1F600}\"\\".repeat(CHUNK_BYTES / 3);
+        let event = Event::Notice(Ok(text.clone()));
+        let pieces = encode_event(event).expect("encode");
+        assert!(pieces.len() > 3, "{}", pieces.len());
+        let mut joiner = Joiner::default();
+        let (last, first) = pieces.split_last().expect("pieces");
+        for piece in first {
+            assert!(piece.len() < 3 * CHUNK_BYTES);
+            assert!(joiner.push(piece).expect("piece").is_none());
+        }
+        // Another frame in between does not disturb them.
+        let between = encode(&ServerFrame::Rejected { reason: "x".into() }).expect("encode");
+        assert!(matches!(
+            joiner.push(&between),
+            Ok(Some(ServerFrame::Rejected { .. }))
+        ));
+        let Ok(Some(ServerFrame::Event(event))) = joiner.push(last) else {
+            panic!("no frame");
+        };
+        assert!(matches!(*event, Event::Notice(Ok(back)) if back == text));
+    }
+
+    #[test]
+    fn a_small_frame_is_one_message() {
+        let pieces = encode_event(Event::Notice(Ok("hi".into()))).expect("encode");
+        assert_eq!(pieces.len(), 1);
+        assert!(matches!(
+            Joiner::default().push(&pieces[0]),
+            Ok(Some(ServerFrame::Event(_)))
+        ));
+    }
+}

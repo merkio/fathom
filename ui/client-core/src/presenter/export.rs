@@ -15,8 +15,8 @@ use domain::QueryResult;
 
 use super::{Presenter, Status, TabState};
 use crate::bridge::{
-    BackupOutcome, Command, ExportDone, ExportOutcome, ExportSource, JobId, JobInfo, JobKind, JobStatus,
-    RestoreOutcome, SessionId, TabId,
+    BackupOutcome, Command, ExportDone, ExportOutcome, ExportSource, JobId, JobInfo, JobKind,
+    JobStatus, RestoreOutcome, SessionId, TabId,
 };
 use domain::ConnectionId;
 

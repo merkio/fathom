@@ -63,6 +63,8 @@ async fn main() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .with_context(|| format!("listening on {addr}"))?;
+    // With port 0 the system chose one.
+    let addr = listener.local_addr().context("reading the address")?;
     // Not logged: the token is a credential. Printed once for the person who started the server.
     eprintln!("Fathom server: http://{addr}/#token={token}");
     tracing::info!(%addr, "server listening");
