@@ -132,7 +132,10 @@ pub(super) fn delete_storage(model: Entity<Model>, cx: &mut App) -> Built {
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(said("delete-storage-question", question.unwrap_or_default()))
+                .child(said(
+                    "delete-storage-question",
+                    question.unwrap_or_default(),
+                ))
                 .child(
                     footer()
                         .child(tell(
@@ -215,6 +218,7 @@ pub(super) fn preview(model: Entity<Model>, cx: &mut App) -> Built {
                 .child(
                     div()
                         .id("preview-text")
+                        .flex_shrink_0()
                         .max_h(px(420.))
                         .overflow_y_scroll()
                         .flex()
@@ -236,14 +240,12 @@ pub(super) fn preview(model: Entity<Model>, cx: &mut App) -> Built {
                             )
                         })),
                 )
-                .child(
-                    footer().child(tell(
-                        Button::new("close-preview").outline().label("Close"),
-                        &this.model,
-                        cx,
-                        |p| p.ai.preview = None,
-                    )),
-                )
+                .child(footer().child(tell(
+                    Button::new("close-preview").outline().label("Close"),
+                    &this.model,
+                    cx,
+                    |p| p.ai.preview = None,
+                )))
                 .into_any_element()
         },
         cx,
@@ -479,6 +481,7 @@ pub(super) fn shortcuts(model: Entity<Model>, cx: &mut App) -> Built {
                 .child(
                     div()
                         .id("shortcut-rows")
+                        .flex_shrink_0()
                         .max_h(px(400.))
                         .overflow_y_scroll()
                         .children(rows),

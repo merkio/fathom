@@ -48,11 +48,7 @@ pub fn job_row(ui: &mut egui::Ui, job: &ExportJob) -> Option<JobId> {
         ui.label(RichText::new(note).size(11.0).color(pal.warning));
     }
     if job.holds_session && job.state.is_active() {
-        ui.label(
-            RichText::new(HOLDS_SESSION)
-            .size(11.0)
-            .color(pal.warning),
-        );
+        ui.label(RichText::new(HOLDS_SESSION).size(11.0).color(pal.warning));
     }
     cancel
 }

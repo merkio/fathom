@@ -429,7 +429,10 @@ mod dialog_tests {
 
         click(&ctx, &mut p, "Delete");
         assert!(p.take_commands().is_empty(), "asked first");
-        assert!(shown(&draw(&ctx, &mut p), "Delete the storage connection `Archive`"));
+        assert!(shown(
+            &draw(&ctx, &mut p),
+            "Delete the storage connection `Archive`"
+        ));
         click(&ctx, &mut p, "Keep it");
         assert_eq!(p.deleting_storage, None);
         assert!(p.take_commands().is_empty());
@@ -508,8 +511,7 @@ mod dialog_tests {
         };
         let tables = (0..tables)
             .map(|n| {
-                let mut table =
-                    domain::Table::new(format!("t{n:05}"), domain::TableKind::Table);
+                let mut table = domain::Table::new(format!("t{n:05}"), domain::TableKind::Table);
                 table.columns = vec![
                     column("ident", "integer", false),
                     column("body", "text", true),
@@ -537,7 +539,10 @@ mod dialog_tests {
     #[test]
     fn a_table_unfolds_to_its_columns_also_among_thousands() {
         let ctx = context();
-        let mut p = Presenter::new(vec![(DriverKind::new("sqlite"), domain::Dialect::ANSI)], Vec::new());
+        let mut p = Presenter::new(
+            vec![(DriverKind::new("sqlite"), domain::Dialect::ANSI)],
+            Vec::new(),
+        );
         with_table(&mut p, 3000);
         let drawn = draw(&ctx, &mut p);
         assert!(shown(&drawn, "t00000"));

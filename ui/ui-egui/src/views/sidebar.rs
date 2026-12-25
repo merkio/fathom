@@ -667,4 +667,3 @@ fn table_row(
     });
     click
 }
-

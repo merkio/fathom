@@ -192,7 +192,11 @@ impl Presenter {
             Dialog::Export => self.close_export_dialog(),
             // Inside these, Escape first takes back the question or form on top.
             Dialog::Scripts => {
-                if self.scripts.as_ref().is_some_and(|d| d.confirm_delete.is_some()) {
+                if self
+                    .scripts
+                    .as_ref()
+                    .is_some_and(|d| d.confirm_delete.is_some())
+                {
                     self.cancel_delete_script();
                 } else {
                     self.close_scripts();
@@ -200,7 +204,11 @@ impl Presenter {
             }
             Dialog::Backup => self.close_backup_dialog(),
             Dialog::Restore => {
-                if self.restore_dialog.as_ref().is_some_and(|d| d.confirm_delete) {
+                if self
+                    .restore_dialog
+                    .as_ref()
+                    .is_some_and(|d| d.confirm_delete)
+                {
                     self.cancel_delete_backup();
                 } else {
                     self.close_restore_dialog();

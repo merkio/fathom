@@ -204,3 +204,58 @@ fn a_database_is_closed_and_queried_from_its_menu(cx: &mut TestAppContext) {
         "{sent:?}"
     );
 }
+
+#[gpui_kit::test]
+fn a_table_unfolds_to_its_columns_by_arrow_and_keyboard(cx: &mut TestAppContext) {
+    let mut h = Harness::new(cx);
+    h.connected();
+    assert!(!h.shows("customer_id, int4 not null"));
+    let text = h.text();
+    h.press_on("Columns of customers");
+    assert!(h.shows("id, int4 not null, primary key"));
+    assert!(h.shows("name, text not null"));
+    assert!(h.shows("plan, text"));
+    assert_eq!(h.text(), text, "unfolding opens nothing");
+    h.press_on("Columns of customers");
+    assert!(!h.shows("plan, text"));
+
+    // Clicking the name opens the table and leaves it folded; Right then unfolds it.
+    h.press_on("orders");
+    assert!(h.text().contains("orders"), "{}", h.text());
+    assert!(!h.shows("customer_id, int4 not null"));
+    h.press_on("Columns of orders");
+    h.press_on("Columns of orders");
+    h.key("right");
+    assert!(h.shows("customer_id, int4 not null"));
+    h.key("left");
+    assert!(!h.shows("customer_id, int4 not null"));
+}
+
+#[gpui_kit::test]
+fn thousands_of_tables_are_listed_and_unfolded_without_drawing_them_all(cx: &mut TestAppContext) {
+    let mut h = Harness::new(cx);
+    h.connected();
+    let mut schema = shop();
+    let like = schema.catalogs[0].schemas[0].tables[0].clone();
+    schema.catalogs[0].schemas[0].tables = (0..5000)
+        .map(|n| {
+            let mut table = like.clone();
+            table.name = format!("t{n:05}");
+            table
+        })
+        .collect();
+    h.event(Event::Schema {
+        session: SessionId(1),
+        result: Ok(schema),
+    });
+    assert!(h.shows("t00000") && !h.shows("t04999"));
+    assert!(h.labels().len() < 300, "only the rows in view are drawn");
+    let started = std::time::Instant::now();
+    h.press_on("Columns of t00000");
+    assert!(h.shows("plan, text"));
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+}

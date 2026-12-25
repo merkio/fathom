@@ -11,8 +11,8 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Selectable as _, Sizable as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Div, ElementId, Entity, IntoElement, Role, SharedString, Subscription, Window,
-    div,
+    AnyElement, App, Context, Div, ElementId, Entity, IntoElement, Role, SharedString,
+    Subscription, Window, div,
 };
 
 use crate::model::Model;
@@ -108,8 +108,9 @@ impl Bound {
         });
         let model = model.clone();
         let enter = spec.enter;
-        let subscription = cx.subscribe(&state, move |_, state, event: &InputEvent, cx| {
-            match event {
+        let subscription = cx.subscribe(
+            &state,
+            move |_, state, event: &InputEvent, cx| match event {
                 InputEvent::Change => {
                     let text = state.read(cx).value().to_string();
                     tell(&model, cx, |p| set(p, text));
@@ -120,8 +121,8 @@ impl Bound {
                     }
                 }
                 InputEvent::Focus | InputEvent::Blur => {}
-            }
-        });
+            },
+        );
         Self {
             state,
             seen,

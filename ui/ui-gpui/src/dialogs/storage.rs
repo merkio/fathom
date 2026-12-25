@@ -7,8 +7,8 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _, StyledExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, IntoElement, Render, SharedString, Subscription,
-    Window, div, px,
+    AnyElement, App, Context, Entity, IntoElement, Render, SharedString, Subscription, Window, div,
+    px,
 };
 
 use super::{Built, footer, subtitle};
@@ -182,6 +182,7 @@ impl Storage {
             .child(
                 div()
                     .id("storage-list")
+                    .flex_shrink_0()
                     .max_h(px(260.))
                     .overflow_y_scroll()
                     .children(items),
@@ -194,13 +195,9 @@ impl Storage {
         let p = palette(cx);
         let presenter = self.model.read(cx).presenter();
         let selected = presenter.storage_dialog.clone().flatten();
-        let Some(d) = selected.and_then(|n| {
-            presenter
-                .destinations
-                .iter()
-                .find(|d| d.name == n)
-                .cloned()
-        }) else {
+        let Some(d) =
+            selected.and_then(|n| presenter.destinations.iter().find(|d| d.name == n).cloned())
+        else {
             return muted("No storage connections yet. Add one.", cx).into_any_element();
         };
         let test = presenter.destination_tests.get(&d.name).cloned();
@@ -387,7 +384,9 @@ impl Storage {
                         .clone()
                         .map(|e| said("storage-error", e).text_color(p.danger)),
                 )
-                .children(tested.map(|(text, color)| said("storage-tested", text).text_color(color)))
+                .children(
+                    tested.map(|(text, color)| said("storage-tested", text).text_color(color)),
+                )
                 .child(
                     div()
                         .flex()

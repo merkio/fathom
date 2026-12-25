@@ -93,7 +93,10 @@ fn a_new_bucket_is_typed_in_tested_and_saved(cx: &mut TestAppContext) {
     let [Command::TestStorageDraft(draft)] = sent.as_slice() else {
         panic!("{sent:?}");
     };
-    assert_eq!((draft.name.as_str(), draft.kind.as_str()), ("Reports", "s3"));
+    assert_eq!(
+        (draft.name.as_str(), draft.kind.as_str()),
+        ("Reports", "s3")
+    );
     assert_eq!(draft.settings["bucket"], "reports");
     assert_eq!(draft.settings["sse"], "AES256");
     assert_eq!(draft.secrets["secret_access_key"].expose_secret(), "s3cret");
@@ -129,20 +132,29 @@ fn a_script_is_saved_and_opened_without_being_run(cx: &mut TestAppContext) {
     h.type_text("reports");
     h.key("enter");
     let sent = h.asked();
-    let [Command::SaveScript {
-        destination,
-        folder,
-        name,
-        text,
-    }] = sent.as_slice()
+    let [
+        Command::SaveScript {
+            destination,
+            folder,
+            name,
+            text,
+        },
+    ] = sent.as_slice()
     else {
         panic!("{sent:?}");
     };
     assert_eq!(
-        (destination.as_str(), folder.as_str(), name.as_str(), text.as_str()),
+        (
+            destination.as_str(),
+            folder.as_str(),
+            name.as_str(),
+            text.as_str()
+        ),
         ("Archive", "reports", "one", "select 1")
     );
-    h.event(Event::ScriptSaved(Ok("s3://archive/reports/one.sql".into())));
+    h.event(Event::ScriptSaved(
+        Ok("s3://archive/reports/one.sql".into()),
+    ));
     assert_eq!(h.dialog(), None);
     assert!(h.shows("Saved the script to s3://archive/reports/one.sql"));
 
@@ -165,7 +177,10 @@ fn a_script_is_saved_and_opened_without_being_run(cx: &mut TestAppContext) {
         }),
     });
     h.type_text("two");
-    assert!(h.shows("old/two.sql") && !h.shows("reports/one.sql"), "filtered");
+    assert!(
+        h.shows("old/two.sql") && !h.shows("reports/one.sql"),
+        "filtered"
+    );
 
     // Deleting a file asks first.
     h.press_on("Delete old/two.sql");
@@ -191,7 +206,9 @@ fn a_script_is_saved_and_opened_without_being_run(cx: &mut TestAppContext) {
     assert_eq!(h.text(), "drop table customers");
     assert!(h.shows("Opened `old/two.sql`; it was not run."));
     assert!(
-        !h.asked().iter().any(|c| matches!(c, Command::Execute { .. })),
+        !h.asked()
+            .iter()
+            .any(|c| matches!(c, Command::Execute { .. })),
         "a script is never run by opening it"
     );
 }

@@ -49,7 +49,11 @@ pub(super) fn job_row(ix: usize, job: &ExportJob, model: &Entity<Model>, cx: &Ap
                 .gap_2()
                 .when(running, |d| d.child(Spinner::new().small()))
                 .child(div().min_w_0().truncate().font_bold().child(title.clone()))
-                .child(div().text_color(p.text_muted).child(job.destination.clone()))
+                .child(
+                    div()
+                        .text_color(p.text_muted)
+                        .child(job.destination.clone()),
+                )
                 .child(div().flex_1())
                 .when(job.state.is_active(), |d| {
                     d.child(

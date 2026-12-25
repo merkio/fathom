@@ -9,8 +9,8 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, IntoElement, Render, SharedString, Subscription, Window,
-    div, px,
+    AnyElement, App, Context, Entity, IntoElement, Render, SharedString, Subscription, Window, div,
+    px,
 };
 
 use super::jobs::job_row;
@@ -122,9 +122,7 @@ impl Export {
             div()
                 .flex()
                 .gap_2()
-                .child(
-                    labelled("Folder path", self.folder.input("Folder path"), cx).flex_1(),
-                )
+                .child(labelled("Folder path", self.folder.input("Folder path"), cx).flex_1())
                 .when(tables.is_empty(), |d| {
                     d.child(labelled("File name", self.name.input("File name"), cx).flex_1())
                 })
@@ -136,11 +134,11 @@ impl Export {
                     "One file per table",
                     div()
                         .id("export-files")
+                        .flex_shrink_0()
                         .max_h(px(110.))
                         .overflow_y_scroll()
                         .children(tables.iter().enumerate().map(|(ix, file)| {
-                            said(("export-file", ix), file.clone())
-                                .text_size(px(theme::SMALL))
+                            said(("export-file", ix), file.clone()).text_size(px(theme::SMALL))
                         })),
                     cx,
                 )
@@ -243,11 +241,13 @@ impl Export {
                 .rounded(px(6.))
                 .bg(p.surface)
                 .child(said("export-what", what))
-                .child(small(
-                    "Pending edits are not included. Existing files are never overwritten."
-                        .to_owned(),
+                .child(
+                    small(
+                        "Pending edits are not included. Existing files are never overwritten."
+                            .to_owned(),
+                    )
+                    .text_color(p.text_muted),
                 )
-                .text_color(p.text_muted))
                 .when(format == ExportFormat::Sql, |d| {
                     d.child(
                         small("SQL files hold INSERT statements; Fathom never runs them.".into())
@@ -287,7 +287,7 @@ impl Render for Export {
                 .enumerate()
                 .map(|(ix, job)| job_row(ix, job, &self.model, cx))
                 .chain([
-                    note("Closing this window does not stop the export.", cx).into_any_element(),
+                    note("Closing this window does not stop the export.", cx).into_any_element()
                 ])
                 .collect()
         } else {

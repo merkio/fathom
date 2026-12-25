@@ -163,10 +163,7 @@ fn a_statement_that_writes_is_not_run_again_by_an_export(cx: &mut TestAppContext
     assert!(!h.shows("All (3+)"));
     assert!(h.shows("On screen (3)"));
     assert!(h.shows("Exports the rows on screen; nothing is executed."));
-    assert!(h.presenter(|p| matches!(
-        p.export.rerun,
-        application::usecases::Rerun::Refused(_)
-    )));
+    assert!(h.presenter(|p| matches!(p.export.rerun, application::usecases::Rerun::Refused(_))));
     h.click("start-export");
     let (_, source, ..) = started(&mut h);
     assert!(
@@ -181,7 +178,10 @@ fn a_statement_fathom_cannot_read_runs_again_only_when_confirmed(cx: &mut TestAp
     with_result(&mut h, "frobnicate the customers");
     h.press_on("Export...");
     h.click("start-export");
-    assert!(h.asked().is_empty(), "the button waits for the confirmation");
+    assert!(
+        h.asked().is_empty(),
+        "the button waits for the confirmation"
+    );
     h.key("enter");
     assert!(h.asked().is_empty());
     h.press_on("Execute this statement again");

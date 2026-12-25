@@ -44,16 +44,17 @@ pub use completion::{CompletionState, SCHEMA_LOADING};
 pub use databases::{DatabaseNode, DatabaseState};
 pub use editor_keys::{EditorEffect, EditorKey, kind_tag};
 pub use explorer::{
-    DECLARED, ColumnRow, ExplorerCommand, ExplorerItem, ExplorerKey, ExplorerKind, GroupKind, MenuEntry,
-    database_matches, group_open_by_default, instance_title, schema_open_by_default, table_matches,
+    ColumnRow, DECLARED, ExplorerCommand, ExplorerItem, ExplorerKey, ExplorerKind, GroupKind,
+    MenuEntry, database_matches, group_open_by_default, instance_title, schema_open_by_default,
+    table_matches,
 };
 pub use export::{ExportJob, ExportUi, JobState, StorageForm, TableRef, TestState};
 pub use grid::{GridState, NULL_TEXT, ReviewKind, ReviewLine};
 pub use instances::{DatabaseRow, InstanceTab, InstancesState};
 pub use labels::{
-    BACKUP_LAYOUT, BACKUP_NOT_ENCRYPTED, RESTORE_WARNING, HOLDS_SESSION, OPTIONS_HELP, ResultsFooter, ReviewSummary, SECRETS_SAVED, StatusLine, Tone,
-    age_label, cursor_position, database_label, engine_name, kind_label, manifest_label,
-    place_label, size_label,
+    BACKUP_LAYOUT, BACKUP_NOT_ENCRYPTED, HOLDS_SESSION, OPTIONS_HELP, RESTORE_WARNING,
+    ResultsFooter, ReviewSummary, SECRETS_SAVED, StatusLine, Tone, age_label, cursor_position,
+    database_label, engine_name, kind_label, manifest_label, place_label, size_label,
 };
 pub use palette::{PaletteAction, PaletteItem, PaletteState};
 pub use saved::SaveDialog;

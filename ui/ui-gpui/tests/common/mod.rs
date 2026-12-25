@@ -13,8 +13,8 @@ use client_core::presenter::Dialog;
 use client_core::{Client, Command, Event, Gateway, Notify, Presenter, SessionId, TabId};
 use domain::{
     Catalog, Column, ConnectionId, ConnectionProfile, DataType, DatabaseInfo, DatabaseList,
-    DatabaseModel, Dialect, DriverKind, ProviderId, QueryResult, ResultColumn, Schema, SchemaTree, Table,
-    TableKind, Value,
+    DatabaseModel, Dialect, DriverKind, ProviderId, QueryResult, ResultColumn, Schema, SchemaTree,
+    Table, TableKind, Value,
 };
 use gpui_kit::test::{ElementSnapshot, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{

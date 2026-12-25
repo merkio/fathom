@@ -44,9 +44,10 @@ impl Scripts {
                 Some(("There are more files than are shown.".to_owned(), p.warning)),
                 false,
             ),
-            Load::Ready(l) if l.files.is_empty() => {
-                (Some(("No .sql files here.".to_owned(), p.text_muted)), false)
-            }
+            Load::Ready(l) if l.files.is_empty() => (
+                Some(("No .sql files here.".to_owned(), p.text_muted)),
+                false,
+            ),
             Load::Ready(_) => (None, false),
         };
         let files = presenter.script_files();
@@ -119,11 +120,7 @@ impl Scripts {
                 div()
                     .flex()
                     .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .child(self.filter.input("Filter by name")),
-                    )
+                    .child(div().flex_1().child(self.filter.input("Filter by name")))
                     .child(
                         Button::new("refresh-scripts")
                             .outline()
@@ -136,13 +133,12 @@ impl Scripts {
             .child(
                 div()
                     .id("script-files")
+                    .flex_shrink_0()
                     .h(px(240.))
                     .overflow_y_scroll()
                     .children(rows),
             )
-            .children(listing_note.map(|(text, color)| {
-                said("script-note", text).text_color(color)
-            }))
+            .children(listing_note.map(|(text, color)| said("script-note", text).text_color(color)))
             .into_any_element()
     }
 }
@@ -238,7 +234,8 @@ impl Render for Scripts {
 pub(super) fn build(model: Entity<Model>, window: &mut Window, cx: &mut App) -> Built {
     let dialog = model.read(cx).presenter().scripts.as_ref();
     let mode = dialog.map_or(ScriptMode::Open, |d| d.mode);
-    let (folder, name) = dialog.map_or_else(Default::default, |d| (d.folder.clone(), d.name.clone()));
+    let (folder, name) =
+        dialog.map_or_else(Default::default, |d| (d.folder.clone(), d.name.clone()));
     let view = cx.new(|cx| {
         let folder = Bound::new(
             &model,

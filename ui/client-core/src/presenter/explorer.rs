@@ -459,9 +459,10 @@ impl Presenter {
     }
 
     fn table_item(&self, session: SessionId, schema: &str, table: &Table) -> ExplorerItem {
-        let selected = self.explorer_selected.as_ref().is_some_and(|(s, sc, t)| {
-            *s == session && sc == schema && *t == table.name
-        });
+        let selected = self
+            .explorer_selected
+            .as_ref()
+            .is_some_and(|(s, sc, t)| *s == session && sc == schema && *t == table.name);
         let key = ExplorerKey::Table(session, schema.to_owned(), table.name.clone());
         let expandable = !table.columns.is_empty();
         let expanded = expandable && self.is_expanded(&key, false);

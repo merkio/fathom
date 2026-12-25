@@ -3,7 +3,6 @@ use eframe::egui::{self, Frame, Margin, RichText, Stroke};
 use crate::theme;
 use client_core::presenter::{Presenter, StorageForm, TestState, kind_label};
 
-
 /// The "Storage connections" dialog: the destinations from the configuration file, with a
 /// connection test. They are edited in the file, not here (credentials stay out of the app).
 pub fn show(ctx: &egui::Context, p: &mut Presenter) {

@@ -60,7 +60,8 @@ pub const SHARE_ROWS: &str = "Also share up to 5 result rows with this request";
 /// Said once they will be.
 pub const ROWS_WILL_BE_SENT: &str = "Rows from the current result will be sent to the provider.";
 /// What a request holds when no rows are shared.
-pub const WHAT_IS_SENT: &str = "Sent: the dialect, your schema (names and types only) and your text.";
+pub const WHAT_IS_SENT: &str =
+    "Sent: the dialect, your schema (names and types only) and your text.";
 
 /// The word for what a statement of a reply does.
 pub fn statement_label(kind: StatementKind) -> &'static str {

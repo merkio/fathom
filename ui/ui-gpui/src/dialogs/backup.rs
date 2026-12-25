@@ -13,8 +13,8 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _, StyledExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, IntoElement, Render, SharedString, Subscription, Window,
-    div, px, uniform_list,
+    AnyElement, App, Context, Entity, IntoElement, Render, SharedString, Subscription, Window, div,
+    px, uniform_list,
 };
 
 use super::{Built, footer, scrolling, subtitle};
@@ -85,7 +85,9 @@ impl Render for Backup {
         let folder = dialog.folder.clone();
         let mut options_views: Vec<AnyElement> = Vec::new();
         match &dialog.options {
-            Load::Loading => options_views.push(busy("Asking the server...", cx).into_any_element()),
+            Load::Loading => {
+                options_views.push(busy("Asking the server...", cx).into_any_element())
+            }
             Load::Failed(e) => options_views.push(
                 said("backup-options-error", e.clone())
                     .text_color(p.danger)
@@ -461,6 +463,7 @@ impl Render for Restore {
                     list.push(
                         div()
                             .id("backup-list")
+                            .flex_shrink_0()
                             .max_h(px(140.))
                             .overflow_y_scroll()
                             .children(rows)
@@ -751,6 +754,7 @@ impl Render for History {
             }
             Load::Ready(records) => div()
                 .id("backup-history-list")
+                .flex_shrink_0()
                 .max_h(px(340.))
                 .overflow_y_scroll()
                 .children(records.iter().enumerate().map(|(ix, r)| {

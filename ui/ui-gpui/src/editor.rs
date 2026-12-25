@@ -7,8 +7,8 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 
-use client_core::TabId;
 use application::llm::StatementKind;
+use client_core::TabId;
 use client_core::presenter::{EditorEffect, EditorKey, Presenter, kind_tag};
 use gpui_kit::base::input::{TextDecoration, TextDecorationCollection};
 use gpui_kit::component::ActiveTheme as _;
@@ -19,9 +19,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     Action, Anchor, App, Context, Entity, Focusable as _, HighlightStyle, IntoElement,
     MouseMoveEvent, Pixels, Point, Render, Role, ScrollStrategy, StatefulInteractiveElement,
-    StyledText, Subscription, Task, TestSupportExt as _, TextRun, UnderlineStyle, UniformListScrollHandle,
-    Window,
-    anchored, deferred, div, point, px, uniform_list,
+    StyledText, Subscription, Task, TestSupportExt as _, TextRun, UnderlineStyle,
+    UniformListScrollHandle, Window, anchored, deferred, div, point, px, uniform_list,
 };
 use sql_tools::{Diagnostic, SignatureHelp, Suggestion};
 
@@ -499,11 +498,7 @@ impl EditorPane {
         }
         let s = state.read(cx);
         let cursor = s.cursor();
-        let ghost = self
-            .model
-            .read(cx)
-            .presenter()
-            .inline_ghost(tab, cursor)?;
+        let ghost = self.model.read(cx).presenter().inline_ghost(tab, cursor)?;
         let text = s.value();
         let line = text.get(..cursor)?.rfind('\n').map_or(0, |at| at + 1);
         let left = s.range_to_bounds(&(line..line))?.left();
@@ -548,7 +543,12 @@ impl EditorPane {
         })
     }
 
-    fn popup(&self, over: &Over, window: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+    fn popup(
+        &self,
+        over: &Over,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
         if over.popup.is_empty() && over.hint.is_none() {
             return None;
         }

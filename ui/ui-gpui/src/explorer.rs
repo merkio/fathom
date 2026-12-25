@@ -362,13 +362,9 @@ fn row(
                     .items_center()
                     .gap_1p5()
                     .child(mark.small())
-                    .child(
-                        text(&item.label)
-                            .flex_1()
-                            .when(*selected || *picked, |d| {
-                                d.text_color(p.accent_text).font_semibold()
-                            }),
-                    )
+                    .child(text(&item.label).flex_1().when(*selected || *picked, |d| {
+                        d.text_color(p.accent_text).font_semibold()
+                    }))
                     .on_click(move |event, _, cx| {
                         cx.stop_propagation();
                         let pick = keys::command(&event.modifiers());

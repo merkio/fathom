@@ -3,9 +3,9 @@
 
 use application::usecases::ThemePreference;
 use client_core::presenter::Presenter;
+use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::Sizable as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Context, Entity, IntoElement, Render, SharedString, Subscription, Window, div, px,
@@ -115,41 +115,36 @@ impl Render for Settings {
                     .child(section_label("Inline suggestions", cx))
                     .child(self.inline.clone()),
             );
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(body)
-            .child(
-                footer()
-                    .justify_between()
-                    .child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(
-                                Button::new("settings-shortcuts")
-                                    .outline()
-                                    .small()
-                                    .label("Keyboard shortcuts...")
-                                    .on_click(telling(&self.model, |p| p.shortcuts_dialog = true)),
-                            )
-                            .child(
-                                Button::new("settings-storage")
-                                    .outline()
-                                    .small()
-                                    .label("Storage connections...")
-                                    .on_click(telling(&self.model, Presenter::open_storage_dialog)),
-                            ),
-                    )
-                    .child(
-                        Button::new("close-settings")
-                            .primary()
-                            .small()
-                            .label("Done")
-                            .on_click(telling(&self.model, |p| p.settings_open = false)),
-                    ),
-            )
+        div().flex().flex_col().gap_3().child(body).child(
+            footer()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(
+                            Button::new("settings-shortcuts")
+                                .outline()
+                                .small()
+                                .label("Keyboard shortcuts...")
+                                .on_click(telling(&self.model, |p| p.shortcuts_dialog = true)),
+                        )
+                        .child(
+                            Button::new("settings-storage")
+                                .outline()
+                                .small()
+                                .label("Storage connections...")
+                                .on_click(telling(&self.model, Presenter::open_storage_dialog)),
+                        ),
+                )
+                .child(
+                    Button::new("close-settings")
+                        .primary()
+                        .small()
+                        .label("Done")
+                        .on_click(telling(&self.model, |p| p.settings_open = false)),
+                ),
+        )
     }
 }
 

@@ -447,7 +447,10 @@ fn storage_form_adds_edits_and_deletes_connections() {
     p.edit_storage_form("Analytics archive");
     assert!(p.storage_form.as_ref().is_some_and(|f| f.stored_secrets));
     p.request_delete_storage("Local exports");
-    assert_eq!(p.deleting_storage, None, "a file's connection is not offered");
+    assert_eq!(
+        p.deleting_storage, None,
+        "a file's connection is not offered"
+    );
     assert!(p.take_commands().is_empty());
 
     // Asked first: nothing is sent until the question is answered with yes.

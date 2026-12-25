@@ -285,9 +285,12 @@ impl Render for InlineSettings {
             ))
             .when(incomplete, |d| {
                 d.child(
-                    said("inline-incomplete", "Choose a provider and model for it to work.")
-                        .text_size(px(theme::SMALL))
-                        .text_color(p.warning),
+                    said(
+                        "inline-incomplete",
+                        "Choose a provider and model for it to work.",
+                    )
+                    .text_size(px(theme::SMALL))
+                    .text_color(p.warning),
                 )
             })
             .children(error.map(|e| {
@@ -353,7 +356,7 @@ impl AiPanel {
                 div()
                     .flex()
                     .justify_between()
-                    .child(div().font_bold().child("Conversation"))
+                    .child(said("conversation", "Conversation").font_bold())
                     .child(
                         Button::new("clear-chat")
                             .link()
@@ -762,7 +765,12 @@ impl Render for AiBar {
                         .child(run.prompt.clone()),
                 )
                 .when(streaming, |d| d.child(Spinner::new().small()))
-                .child(said("ai-bar-state", line).min_w_0().truncate().text_color(color)),
+                .child(
+                    said("ai-bar-state", line)
+                        .min_w_0()
+                        .truncate()
+                        .text_color(color),
+                ),
         )
         .when(streaming, |d| {
             d.child(
