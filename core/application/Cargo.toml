@@ -21,7 +21,6 @@ serde_json = "1"
 # manifest.
 flate2 = "1"
 sha2 = "0.11"
-sqlparser = "0.64"
 # Offline SQL helpers (lexer, completion, row-edit statements); pure, depends on `domain` only.
 sql-tools = { path = "../sql-tools" }
 thiserror = "2"
@@ -30,5 +29,4 @@ thiserror = "2"
 test-support = { path = "../../testing/test-support" }
 sql-tools = { path = "../sql-tools" }
 insta = "1"
-bytes = "1"
 tokio = { version = "1", features = ["macros", "rt"] }

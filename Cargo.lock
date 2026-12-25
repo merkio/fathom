@@ -442,7 +442,6 @@ name = "application"
 version = "0.2.0"
 dependencies = [
  "async-trait",
- "bytes",
  "domain",
  "flate2",
  "futures",
@@ -453,7 +452,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "sql-tools",
- "sqlparser",
  "test-support",
  "thiserror 2.0.21",
  "tokio",
@@ -1426,7 +1424,6 @@ dependencies = [
  "futures",
  "secrecy",
  "sql-tools",
- "tempfile",
  "test-support",
  "tokio",
  "tracing",
@@ -2123,7 +2120,6 @@ dependencies = [
  "secrecy",
  "serde",
  "sql-tools",
- "test-support",
 ]
 
 [[package]]
@@ -10123,9 +10119,7 @@ dependencies = [
  "futures",
  "ports",
  "rusqlite",
- "secrecy",
  "tempfile",
- "test-support",
  "uuid",
 ]
 
