@@ -12,6 +12,8 @@ const EXPLORER_KEY: &str = "ui.panel.explorer";
 const RESULTS_KEY: &str = "ui.panel.results";
 const SIDE_PANEL_KEY: &str = "ui.panel.side";
 const ALL_DATABASES_KEY: &str = "ui.explorer.all_databases";
+const TABLE_ALIASES_KEY: &str = "ui.editor.table_aliases";
+const DIAGNOSTICS_KEY: &str = "ui.editor.diagnostics";
 
 /// Which colour scheme to use. `System` follows the operating system.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -52,6 +54,16 @@ pub struct UiPrefs {
     /// List system databases and ones the user may not open.
     #[serde(default)]
     pub all_databases: bool,
+    /// Completion adds an alias to a table suggested after `FROM` or `JOIN`.
+    #[serde(default = "on")]
+    pub table_aliases: bool,
+    /// Names that do not exist are underlined in the editor.
+    #[serde(default = "on")]
+    pub diagnostics: bool,
+}
+
+fn on() -> bool {
+    true
 }
 
 impl Default for UiPrefs {
@@ -62,6 +74,8 @@ impl Default for UiPrefs {
             results: true,
             side_panel: false,
             all_databases: false,
+            table_aliases: true,
+            diagnostics: true,
         }
     }
 }
@@ -94,6 +108,8 @@ impl UiPrefsStore {
             results: flag(self.settings.get(RESULTS_KEY).await?, d.results),
             side_panel: flag(self.settings.get(SIDE_PANEL_KEY).await?, d.side_panel),
             all_databases: flag(self.settings.get(ALL_DATABASES_KEY).await?, d.all_databases),
+            table_aliases: flag(self.settings.get(TABLE_ALIASES_KEY).await?, d.table_aliases),
+            diagnostics: flag(self.settings.get(DIAGNOSTICS_KEY).await?, d.diagnostics),
         })
     }
 
@@ -107,6 +123,12 @@ impl UiPrefsStore {
             .await?;
         self.settings
             .set(ALL_DATABASES_KEY, b(prefs.all_databases))
+            .await?;
+        self.settings
+            .set(TABLE_ALIASES_KEY, b(prefs.table_aliases))
+            .await?;
+        self.settings
+            .set(DIAGNOSTICS_KEY, b(prefs.diagnostics))
             .await?;
         Ok(())
     }
@@ -151,9 +173,21 @@ mod tests {
             results: false,
             side_panel: true,
             all_databases: true,
+            table_aliases: false,
+            diagnostics: false,
         };
         block_on(store.save(&prefs)).unwrap();
         assert_eq!(block_on(store.load()).unwrap(), prefs);
+    }
+
+    #[test]
+    fn settings_saved_by_an_older_version_get_the_new_ones_on() {
+        let settings = Arc::new(MemorySettings::default());
+        for (key, value) in [(THEME_KEY, "dark"), (EXPLORER_KEY, "false")] {
+            block_on(settings.set(key, value)).unwrap();
+        }
+        let prefs = block_on(UiPrefsStore::new(settings).load()).unwrap();
+        assert!(prefs.table_aliases && prefs.diagnostics && !prefs.explorer);
     }
 
     #[test]

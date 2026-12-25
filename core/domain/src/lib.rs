@@ -13,7 +13,7 @@ pub mod schema;
 pub use backup::{BackupCapabilities, BackupContent, DumpFormat, Manifest, TableName};
 pub use changes::{ApplyOutcome, RowChange, TableChanges};
 pub use connection::{ConnectionId, ConnectionProfile, DriverKind, SecretRef};
-pub use dialect::{DatabaseModel, Dialect, LimitStyle};
+pub use dialect::{DatabaseModel, Dialect, Function, LimitStyle};
 pub use error::DomainError;
 pub use llm::{ChatMessage, ModelId, ProviderId, Role};
 pub use query::{QueryLanguage, QueryRequest, QueryResult, ResultColumn, Value};

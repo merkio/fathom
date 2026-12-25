@@ -4,6 +4,7 @@
 //! The suite panics on failure (it is meant to be called from a test). It is runtime-agnostic:
 //! the caller supplies a `sleep` function for the cancel scenario.
 
+use sql_tools::{CompletionRequest, Engine, Options};
 use std::fmt::Debug;
 use std::ops::ControlFlow;
 use std::sync::Arc;
@@ -126,6 +127,7 @@ pub async fn run_database_driver_contract(
     values(session.as_ref()).await;
     errors(session.as_ref()).await;
     introspection(session.as_ref(), f).await;
+    completion(driver, session.as_ref()).await;
     databases(driver, session.as_ref(), f).await;
     writes_and_limits(session.as_ref(), f).await;
     row_changes(session.as_ref(), f).await;
@@ -208,6 +210,40 @@ async fn errors(session: &dyn DbSession) {
     }
     // The session survives a failed statement.
     run(session, "SELECT 1").await;
+}
+
+/// What the adapter introspects is enough for completion and diagnostics.
+async fn completion(driver: &dyn DatabaseDriver, session: &dyn DbSession) {
+    let tree = must(session.introspect(IntrospectScope::All).await, "introspect");
+    let home = tree.tables().find(|(_, t)| t.name == "contract_parent");
+    assert!(
+        home.is_some_and(|(schema, _)| tree.search_path.iter().any(|s| s == schema)),
+        "contract: the search path {:?} misses the session's own schema",
+        tree.search_path
+    );
+
+    let engine = Engine::new(Some(&tree), driver.dialect());
+    let ask = |sql: &str| CompletionRequest {
+        sql: sql.to_owned(),
+        cursor: sql.len(),
+        options: Options::default(),
+    };
+    let offered = engine
+        .complete(&ask("SELECT * FROM contract_par"))
+        .suggestions;
+    assert_eq!(
+        offered.first().map(|s| s.text.as_str()),
+        Some("contract_parent"),
+        "contract: the table needs no qualification"
+    );
+    let marks = |sql: &str| {
+        let mut request = ask(&format!("{sql}\n"));
+        request.cursor = sql.len() + 1;
+        engine.diagnose(&request).len()
+    };
+    assert_eq!(marks("SELECT id, name FROM contract_parent"), 0);
+    assert_eq!(marks("SELECT nme FROM contract_parent"), 1);
+    assert_eq!(marks("SELECT * FROM contract_nothing"), 1);
 }
 
 async fn introspection(session: &dyn DbSession, f: &DriverFixture) {

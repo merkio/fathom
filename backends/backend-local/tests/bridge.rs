@@ -21,6 +21,7 @@ use test_support::{
 
 fn setup() -> (Backend, Receiver<Event>, FakeDriver) {
     let schema = SchemaTree {
+        search_path: Vec::new(),
         catalogs: vec![Catalog {
             name: "db".into(),
             schemas: vec![Schema {
@@ -598,6 +599,7 @@ fn inline_env(chunks: &[&str]) -> InlineEnv {
         default: None,
     });
     let schema = SchemaTree {
+        search_path: Vec::new(),
         catalogs: vec![domain::Catalog {
             name: "d".into(),
             schemas: vec![domain::Schema {
@@ -953,6 +955,8 @@ fn ui_prefs_round_trip_through_the_backend() {
         results: true,
         side_panel: false,
         all_databases: true,
+        table_aliases: false,
+        diagnostics: false,
     };
     e.backend.send(Command::SaveUiPrefs(saved));
     e.backend.send(Command::LoadUiPrefs);

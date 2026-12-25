@@ -26,6 +26,19 @@ impl Presenter {
         self.save_prefs();
     }
 
+    /// Whether completion adds aliases to tables.
+    pub fn toggle_table_aliases(&mut self) {
+        self.prefs.table_aliases = !self.prefs.table_aliases;
+        self.completion_generation += 1;
+        self.save_prefs();
+    }
+
+    /// Whether unknown names are underlined.
+    pub fn toggle_diagnostics(&mut self) {
+        self.prefs.diagnostics = !self.prefs.diagnostics;
+        self.save_prefs();
+    }
+
     pub(super) fn save_prefs(&mut self) {
         self.outbox.push(Command::SaveUiPrefs(self.prefs));
     }

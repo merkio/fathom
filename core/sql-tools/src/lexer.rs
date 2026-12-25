@@ -128,6 +128,20 @@ fn is_word_char(c: char) -> bool {
 }
 
 pub fn tokenize(sql: &str, dialect: &Dialect) -> Vec<Token> {
+    lex(sql, dialect, false)
+}
+
+/// [`tokenize`] that also knows the engine's own literal and comment forms: dollar-quoted strings
+/// (PostgreSQL), backslash escapes in strings (MySQL, ClickHouse) and `#` comments (MySQL).
+/// Completion and diagnostics use it; what decides how a statement is run does not.
+pub(crate) fn tokenize_editor(sql: &str, dialect: &Dialect) -> Vec<Token> {
+    lex(sql, dialect, true)
+}
+
+fn lex(sql: &str, dialect: &Dialect, extended: bool) -> Vec<Token> {
+    let dollar_quotes = extended && dialect.name.starts_with("postgres");
+    let mysql = extended && dialect.name.starts_with("mysql");
+    let backslashes = mysql || (extended && dialect.name.starts_with("clickhouse"));
     let chars: Vec<(usize, char)> = sql.char_indices().collect();
     let byte_at = |i: usize| chars.get(i).map_or(sql.len(), |(b, _)| *b);
     let quote = dialect.identifier_quote;
@@ -136,8 +150,13 @@ pub fn tokenize(sql: &str, dialect: &Dialect) -> Vec<Token> {
 
     // Scans a quoted run starting at `i` (the opening quote). Returns (next index, terminated).
     let scan_quoted = |start: usize, q: char| -> (usize, bool) {
+        let escapes = backslashes && q != quote;
         let mut j = start + 1;
         while j < chars.len() {
+            if escapes && chars[j].1 == '\\' {
+                j += 2;
+                continue;
+            }
             if chars[j].1 == q {
                 if chars.get(j + 1).is_some_and(|(_, c)| *c == q) {
                     j += 2;
@@ -159,7 +178,7 @@ pub fn tokenize(sql: &str, dialect: &Dialect) -> Vec<Token> {
                 j += 1;
             }
             (TokenKind::Whitespace, j, true)
-        } else if c == '-' && next == Some('-') {
+        } else if (c == '-' && next == Some('-')) || (mysql && c == '#') {
             let mut j = i;
             while j < chars.len() && chars[j].1 != '\n' {
                 j += 1;
@@ -177,6 +196,11 @@ pub fn tokenize(sql: &str, dialect: &Dialect) -> Vec<Token> {
                 j += 1;
             }
             (TokenKind::Comment, j, closed)
+        } else if dollar_quotes
+            && c == '$'
+            && let Some((j, t)) = dollar_quoted(&chars, i)
+        {
+            (TokenKind::String, j, t)
         } else if c == '\'' {
             let (j, t) = scan_quoted(i, '\'');
             (TokenKind::String, j, t)
@@ -210,6 +234,28 @@ pub fn tokenize(sql: &str, dialect: &Dialect) -> Vec<Token> {
         i = end;
     }
     tokens
+}
+
+/// A `$$...$$` or `$tag$...$tag$` string starting at `start`: (next index, terminated).
+fn dollar_quoted(chars: &[(usize, char)], start: usize) -> Option<(usize, bool)> {
+    let mut j = start + 1;
+    while j < chars.len() && (chars[j].1 == '_' || chars[j].1.is_alphanumeric()) {
+        j += 1;
+    }
+    if chars.get(j).map(|c| c.1) != Some('$')
+        || chars.get(start + 1).is_some_and(|c| c.1.is_ascii_digit())
+    {
+        return None;
+    }
+    let tag_len = j + 1 - start;
+    let mut at = j + 1;
+    while at + tag_len <= chars.len() {
+        if (0..tag_len).all(|k| chars[at + k].1 == chars[start + k].1) {
+            return Some((at + tag_len, true));
+        }
+        at += 1;
+    }
+    Some((chars.len(), false))
 }
 
 /// Text of an identifier token without its quotes, with doubled quotes collapsed.
@@ -301,6 +347,31 @@ mod tests {
             .map(|t| t.kind)
             .collect();
         assert_eq!(sig, vec![TokenKind::QuotedIdent, TokenKind::String]);
+    }
+
+    #[test]
+    fn the_editor_also_knows_each_engines_literals_and_comments() {
+        let named = |name| Dialect {
+            name,
+            ..Dialect::ANSI
+        };
+        let strings = |sql: &str, name| -> Vec<String> {
+            tokenize_editor(sql, &named(name))
+                .iter()
+                .filter(|t| matches!(t.kind, TokenKind::String | TokenKind::Comment))
+                .map(|t| t.text(sql).to_owned())
+                .collect()
+        };
+        assert_eq!(
+            strings("$$a;b$$ $x$ '$$ $x$ $1", "postgres"),
+            ["$$a;b$$", "$x$ '$$ $x$"]
+        );
+        assert_eq!(strings("$$open", "postgres"), ["$$open"]);
+        assert_eq!(strings("'it\\'s' # c", "mysql"), ["'it\\'s'", "# c"]);
+        assert_eq!(strings("'a\\'b'", "clickhouse"), ["'a\\'b'"]);
+        // What decides how a statement runs reads them as before.
+        let plain = tokenize("$$a$$", &named("postgres"));
+        assert!(plain.iter().all(|t| t.kind != TokenKind::String));
     }
 
     #[test]

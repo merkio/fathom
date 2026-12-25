@@ -21,6 +21,8 @@ pub enum PaletteAction {
     ToggleResults,
     ToggleInlineAi,
     ToggleSidePanel,
+    ToggleTableAliases,
+    ToggleDiagnostics,
     Theme(ThemePreference),
     NewQuery,
     ManageInstances,
@@ -158,6 +160,22 @@ impl Presenter {
                 "The panel with history and the AI assistant",
                 self.keymap.hint(Action::ToggleSidePanel),
                 Some(self.prefs.side_panel),
+            ),
+            item(
+                PaletteAction::ToggleTableAliases,
+                "Editor",
+                "Table aliases in completion",
+                "Add an alias to a table suggested after FROM or JOIN",
+                None,
+                Some(self.prefs.table_aliases),
+            ),
+            item(
+                PaletteAction::ToggleDiagnostics,
+                "Editor",
+                "Underline unknown names",
+                "Mark tables and columns that do not exist, and ambiguous ones",
+                None,
+                Some(self.prefs.diagnostics),
             ),
             item(
                 PaletteAction::NewQuery,
@@ -396,6 +414,8 @@ impl Presenter {
                 self.inline_set_enabled(on);
             }
             PaletteAction::ToggleSidePanel => self.toggle_side_panel(),
+            PaletteAction::ToggleTableAliases => self.toggle_table_aliases(),
+            PaletteAction::ToggleDiagnostics => self.toggle_diagnostics(),
             PaletteAction::Theme(theme) => self.set_theme(theme),
             PaletteAction::ManageInstances => self.open_instances(None),
             PaletteAction::ExportResults => self.open_export_dialog(),
@@ -428,6 +448,9 @@ impl Presenter {
             theme: self.prefs.theme,
             // Which databases are listed is not part of the layout.
             all_databases: self.prefs.all_databases,
+            // Nor is how the editor behaves.
+            table_aliases: self.prefs.table_aliases,
+            diagnostics: self.prefs.diagnostics,
             ..application::usecases::UiPrefs::default()
         };
         if fresh != self.prefs {

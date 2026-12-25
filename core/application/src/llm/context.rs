@@ -237,6 +237,7 @@ mod tests {
 
     fn tree(tables: Vec<Table>) -> SchemaTree {
         SchemaTree {
+            search_path: Vec::new(),
             catalogs: vec![Catalog {
                 name: "d".into(),
                 schemas: vec![Schema {

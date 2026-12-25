@@ -281,6 +281,7 @@ fn schema() -> SchemaTree {
         default: None,
     });
     SchemaTree {
+        search_path: Vec::new(),
         catalogs: vec![Catalog {
             name: "db".into(),
             schemas: vec![Schema {
@@ -313,7 +314,8 @@ fn suggestions_need_the_schema_and_use_it_offline() {
     let s = p.suggestions(tab, 16);
     assert_eq!(
         s.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(),
-        ["customers"]
+        // With an alias, unless that setting is off.
+        ["customers c"]
     );
     assert!(
         p.take_commands().is_empty(),
@@ -340,22 +342,22 @@ fn accepting_a_suggestion_replaces_the_prefix_and_returns_the_cursor() {
     let cursor = p.accept_suggestion(tab, &s);
     assert_eq!(
         p.selected_tab().map(|t| t.text.as_str()),
-        Some("SELECT * FROM customers WHERE 1=1")
+        Some("SELECT * FROM customers c WHERE 1=1")
     );
-    assert_eq!(cursor, Some("SELECT * FROM customers".len()));
+    assert_eq!(cursor, Some("SELECT * FROM customers c".len()));
 }
 
 #[test]
 fn stale_suggestions_are_rejected_not_applied() {
     let (mut p, _, tab) = with_schema();
     p.tab_mut(tab).expect("tab").text = "é".into();
-    let bad = Suggestion {
-        range: 1..2, // inside the two-byte character
-        text: "x".into(),
-        kind: sql_tools::SuggestionKind::Keyword,
-        source: sql_tools::SuggestionSource::Local,
-        detail: None,
-    };
+    // The range is inside the two-byte character.
+    let bad = Suggestion::new(
+        1..2,
+        "x",
+        sql_tools::SuggestionKind::Keyword,
+        sql_tools::SuggestionSource::Local,
+    );
     assert_eq!(p.accept_suggestion(tab, &bad), None);
     assert_eq!(p.selected_tab().map(|t| t.text.as_str()), Some("é"));
 }
@@ -568,6 +570,7 @@ pub(super) fn two_schemas() -> SchemaTree {
     use domain::{Catalog, Schema, Table, TableKind};
     let t = |n: &str| Table::new(n, TableKind::Table);
     SchemaTree {
+        search_path: Vec::new(),
         catalogs: vec![Catalog {
             name: "db".into(),
             schemas: vec![
@@ -666,13 +669,7 @@ const T: fn(u64) -> Duration = Duration::from_millis;
 
 pub(super) fn completion(text: &str, safety: Option<StatementKind>) -> InlineCompletion {
     InlineCompletion {
-        suggestion: Suggestion {
-            range: 0..0,
-            text: text.into(),
-            kind: SuggestionKind::Inline,
-            source: SuggestionSource::Llm,
-            detail: None,
-        },
+        suggestion: Suggestion::new(0..0, text, SuggestionKind::Inline, SuggestionSource::Llm),
         safety,
     }
 }
@@ -693,6 +690,7 @@ pub(super) fn keyed_schema() -> SchemaTree {
     ];
     customers.primary_key = vec!["id".into()];
     SchemaTree {
+        search_path: Vec::new(),
         catalogs: vec![Catalog {
             name: "db".into(),
             schemas: vec![Schema {
@@ -796,6 +794,7 @@ pub(super) fn saved_cmd(
 
 mod assistant;
 mod backup;
+mod completion;
 mod databases;
 mod export;
 mod grid;

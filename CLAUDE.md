@@ -25,7 +25,7 @@ Directory layout (checked by the architecture test): `core/` (domain, ports, sql
 - Never block the UI thread. A front end talks to use cases only through `client-core`'s `Gateway` (command/event messages).
 - Secrets (DB passwords, API keys) only through `SecretStore`. Never log or persist them. Use `secrecy::SecretString`.
 - LLM-generated SQL is never executed automatically. It must go through `SqlSafetyGuard` and the user's explicit action.
-- Local autocomplete (`CompleteSql`) must stay offline and synchronous. LLM inline suggestions are off by default and must send nothing while disabled.
+- Local autocomplete (`CompleteSql`, over `sql_tools::Engine`) must stay offline and synchronous, and `sql-tools` compiles to WebAssembly: no I/O, threads or platform code. The schema is indexed once per load, never per keystroke. LLM inline suggestions are off by default and must send nothing while disabled.
 - Send schema metadata to LLMs only. Row data only when the user opts in per request.
 - Every new adapter must pass the shared contract suite in `testing/test-support`.
 - Rows leave a database through `DbSession::stream` and files through `FileStorage`, both in pieces: nothing on the export path may hold a whole result or file in memory.

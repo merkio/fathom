@@ -10,6 +10,11 @@ as the feature. "-" means not built yet.
 | Tabs come back on reconnect | yes | - | - |
 | Explorer, visibility, filter | yes | - | - |
 | Editor, completion, inline suggestions | yes | - | - |
+| Completion popup: kinds, highlighted matches, details, loading hint, Enter/Tab/Esc rules | yes | - | - |
+| Joins, `*` expansion, aliases, `INSERT` skeleton, snippets with placeholders | yes | - | - |
+| Signature help | yes | - | - |
+| Unknown and ambiguous names underlined, with hover | yes | - | - |
+| Settings: table aliases, underlines | yes | - | - |
 | Results grid, row editing (also inside your own transaction), refresh of plain reads | yes | - | - |
 | Saved queries, history, command palette | yes | - | - |
 | AI assistant | yes | - | - |

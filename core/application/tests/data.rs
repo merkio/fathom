@@ -151,6 +151,7 @@ fn default_limits_apply_only_when_the_request_has_none() {
 #[test]
 fn browse_schema_returns_the_session_schema() {
     let tree = SchemaTree {
+        search_path: Vec::new(),
         catalogs: vec![Catalog {
             name: "db".into(),
             schemas: vec![Schema {

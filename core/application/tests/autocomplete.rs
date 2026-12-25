@@ -3,9 +3,18 @@
 
 use application::usecases::CompleteSql;
 use domain::{
-    Catalog, Column, DataType, Dialect, ForeignKey, Schema, SchemaTree, Table, TableKind,
+    Catalog, Column, DataType, Dialect, ForeignKey, Function, Schema, SchemaTree, Table, TableKind,
 };
-use sql_tools::{CompletionRequest, Suggestion, SuggestionKind, SuggestionSource, changes_schema};
+use sql_tools::{
+    CompletionRequest, Engine, Options, Suggestion, SuggestionKind, SuggestionSource,
+    changes_schema,
+};
+
+const FUNCTIONS: &[Function] = &[
+    Function::new("COUNT", &["expression"], "integer"),
+    Function::new("SUM", &["expression"], "numeric"),
+    Function::new("COALESCE", &["value..."], "value"),
+];
 
 fn pg() -> Dialect {
     Dialect {
@@ -20,7 +29,7 @@ fn pg() -> Dialect {
             "LEFT JOIN",
             "LIMIT",
         ],
-        functions: &["COUNT", "SUM", "COALESCE"],
+        functions: FUNCTIONS,
         ..Dialect::ANSI
     }
 }
@@ -86,6 +95,7 @@ fn tree() -> SchemaTree {
     let user_data = table("UserData", &[("id", "integer"), ("FirstName", "text")]);
     let events = table("events", &[("id", "integer"), ("payload", "jsonb")]);
     SchemaTree {
+        search_path: Vec::new(),
         catalogs: vec![Catalog {
             name: "app".into(),
             schemas: vec![
@@ -111,13 +121,25 @@ fn suggestions(
     let cursor = marked.find('|').expect("cursor marker");
     let sql = marked.replacen('|', "", 1);
     let recent: Vec<String> = recent.iter().map(|s| (*s).to_owned()).collect();
-    CompleteSql.execute(&CompletionRequest {
-        sql: &sql,
+    complete_at(dialect, schema, &sql, cursor, &recent)
+}
+
+/// Aliases and snippets are off: these cases are about what is suggested without them.
+fn complete_at(
+    dialect: &Dialect,
+    schema: &SchemaTree,
+    sql: &str,
+    cursor: usize,
+    recent: &[String],
+) -> Vec<Suggestion> {
+    let mut engine = Engine::new(Some(schema), *dialect);
+    engine.set_recent(recent);
+    let request = CompletionRequest {
+        sql: sql.to_owned(),
         cursor,
-        schema,
-        dialect,
-        recent_queries: &recent,
-    })
+        options: Options::default(),
+    };
+    CompleteSql.execute(&engine, &request).suggestions
 }
 
 fn texts(dialect: &Dialect, marked: &str) -> Vec<String> {
@@ -175,11 +197,21 @@ fn comma_in_from_list_expects_another_table() {
 
 #[test]
 fn join_prefers_tables_linked_by_foreign_key() {
+    // Linked tables come complete with their condition first, then on their own.
     let r = texts(&pg(), "SELECT * FROM customers c JOIN |");
-    assert_eq!(r[0], "orders", "{r:?}");
+    assert_eq!(r[0], "orders ON orders.customer_id = c.id", "{r:?}");
+    assert_eq!(r[1], "orders", "{r:?}");
     let r = texts(&pg(), "SELECT * FROM orders o JOIN |");
     assert_eq!(
         sorted(r[..2].to_vec()),
+        [
+            "customers ON o.customer_id = customers.id",
+            "order_items ON order_items.order_id = o.id"
+        ],
+        "{r:?}"
+    );
+    assert_eq!(
+        sorted(r[2..4].to_vec()),
         ["customers", "order_items"],
         "{r:?}"
     );
@@ -212,6 +244,7 @@ fn join_condition_without_aliases_uses_table_names_and_chains_multi_column_keys(
     a.foreign_keys.push(fk(&["x", "y"], "b", &["x", "y"]));
     let b = table("b", &[("x", "int"), ("y", "int")]);
     let schema = SchemaTree {
+        search_path: Vec::new(),
         catalogs: vec![Catalog {
             name: "d".into(),
             schemas: vec![Schema {
@@ -319,7 +352,9 @@ fn columns_in_other_clauses() {
 #[test]
 fn columns_that_exist_in_several_tables_are_qualified() {
     let r = texts(&pg(), "SELECT i| FROM customers c JOIN orders o ON 1=1");
-    assert_eq!(sorted(r), ["c.id", "o.id"]);
+    assert_eq!(sorted(r[..2].to_vec()), ["c.id", "o.id"]);
+    // A later word that starts with it matches too, after the names that begin with it.
+    assert_eq!(r[2..], ["customer_id"]);
     let r = texts(&pg(), "SELECT tot| FROM customers c JOIN orders o ON 1=1");
     assert_eq!(r, ["total"]);
 }
@@ -496,13 +531,7 @@ fn works_on_garbage_and_edge_positions() {
     // Cursor past the end or inside a multibyte character is clamped, not a panic.
     let s = tree();
     for cursor in [0, 1, 2, 3, 99] {
-        let _ = CompleteSql.execute(&CompletionRequest {
-            sql: "é é é",
-            cursor,
-            schema: &s,
-            dialect: &pg(),
-            recent_queries: &[],
-        });
+        let _ = complete_at(&pg(), &s, "é é é", cursor, &[]);
     }
     assert!(
         texts(&pg(), "|")

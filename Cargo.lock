@@ -6616,6 +6616,7 @@ dependencies = [
  "ports",
  "secrecy",
  "serde_json",
+ "sql-tools",
 ]
 
 [[package]]
@@ -8289,6 +8290,7 @@ dependencies = [
  "secrets-keyring",
  "secrets-memory",
  "serde_json",
+ "sql-tools",
  "storage-sqlite",
  "tempfile",
  "test-support",

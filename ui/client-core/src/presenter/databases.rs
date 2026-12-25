@@ -313,6 +313,8 @@ impl Presenter {
             database: Some(database.clone()),
             lists_in_flight: 0,
             use_pending: false,
+            engine: Engine::new(None, dialect),
+            temporary_tables: Vec::new(),
         });
         self.outbox.push(Command::LoadSchema(session));
         self.load_databases(session);

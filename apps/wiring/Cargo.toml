@@ -59,5 +59,6 @@ client-core = { path = "../../ui/client-core" }
 test-support = { path = "../../testing/test-support" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 tempfile = "3"
+sql-tools = { path = "../../core/sql-tools" }
 # Peak memory of a large backup and restore.
 cap = { version = "0.1", features = ["stats"] }

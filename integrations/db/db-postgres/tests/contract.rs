@@ -52,3 +52,45 @@ async fn postgres_passes_the_driver_contract() {
     let sleep: Sleeper = Arc::new(|d: Duration| Box::pin(tokio::time::sleep(d)));
     run_database_driver_contract(&PostgresDriver::new(), &fixture, sleep).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn foreign_tables_and_the_search_path_are_introspected() {
+    use ports::{DatabaseDriver, IntrospectScope};
+
+    let s = common::server().await;
+    let (profile, password) = common::profile_for(&s);
+    let session = PostgresDriver::new()
+        .connect(&profile, Some(password))
+        .await
+        .expect("connect");
+    let schema = format!("path_{}", uuid::Uuid::new_v4().simple());
+    let run = async |sql: String| {
+        session
+            .execute(domain::QueryRequest::sql(sql.clone()))
+            .await
+            .unwrap_or_else(|e| panic!("{sql}: {e}"));
+    };
+    run(format!("CREATE SCHEMA {schema}")).await;
+    run("CREATE EXTENSION IF NOT EXISTS postgres_fdw".into()).await;
+    run(format!(
+        "CREATE SERVER {schema} FOREIGN DATA WRAPPER postgres_fdw"
+    ))
+    .await;
+    run(format!(
+        "CREATE FOREIGN TABLE {schema}.far (id int) SERVER {schema}"
+    ))
+    .await;
+    run(format!("SET search_path TO {schema}, public")).await;
+
+    let tree = session
+        .introspect(IntrospectScope::All)
+        .await
+        .expect("introspect");
+    let found = tree.tables().any(|(s, t)| s == schema && t.name == "far");
+
+    run(format!("DROP SERVER {schema} CASCADE")).await;
+    run(format!("DROP SCHEMA {schema} CASCADE")).await;
+    session.close().await;
+    assert!(found, "foreign table missing");
+    assert_eq!(tree.search_path, [schema.as_str(), "public"]);
+}

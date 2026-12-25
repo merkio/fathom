@@ -218,6 +218,17 @@ fn header(ui: &mut egui::Ui, p: &mut Presenter) {
                     p.toggle_side_panel();
                 }
                 ui.separator();
+                let (mut aliases, mut marks) = (p.prefs.table_aliases, p.prefs.diagnostics);
+                if ui
+                    .checkbox(&mut aliases, "Table aliases in completion")
+                    .changed()
+                {
+                    p.toggle_table_aliases();
+                }
+                if ui.checkbox(&mut marks, "Underline unknown names").changed() {
+                    p.toggle_diagnostics();
+                }
+                ui.separator();
                 if ui.button("Reset layout").clicked() {
                     p.reset_layout();
                     ui.close();

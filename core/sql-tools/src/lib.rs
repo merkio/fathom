@@ -1,14 +1,16 @@
-//! SQL text helpers shared by autocomplete and the editor: a tolerant lexer, scope detection,
-//! completion and highlighting. Everything here is pure and synchronous (no I/O).
+//! SQL text helpers shared by autocomplete and the editor: a tolerant lexer, completion,
+//! signature help, diagnostics and highlighting. Everything here is pure and synchronous (no I/O).
 
 pub mod changes;
 pub mod complete;
 pub mod highlight;
 pub mod lexer;
-pub mod scope;
 pub mod session;
 
-pub use complete::{CompletionRequest, Suggestion, SuggestionKind, SuggestionSource, complete};
+pub use complete::{
+    Completion, CompletionRequest, Diagnostic, DiagnosticKind, Engine, Options, SignatureHelp,
+    Suggestion, SuggestionKind, SuggestionSource,
+};
 pub use highlight::{Span, SyntaxClass, highlight};
 pub use lexer::{KeywordSet, Token, TokenKind, tokenize};
 pub use session::{SessionEffect, session_effect};
@@ -32,6 +34,49 @@ pub fn changes_schema(sql: &str, dialect: &Dialect) -> bool {
         }
     }
     false
+}
+
+/// The temporary tables and views the SQL creates, which schema introspection does not list.
+pub fn temporary_tables(sql: &str, dialect: &Dialect) -> Vec<String> {
+    let mut names = Vec::new();
+    for statement in statements(sql, dialect) {
+        let is = |i: usize, words: &[&str]| {
+            statement
+                .get(i)
+                .is_some_and(|(w, _)| words.iter().any(|k| w.eq_ignore_ascii_case(k)))
+        };
+        let Some(temporary) = (0..statement.len()).find(|&i| is(i, &["TEMP", "TEMPORARY"])) else {
+            continue;
+        };
+        let creates = is(0, &["CREATE"])
+            && (1..temporary).all(|i| is(i, &["OR", "REPLACE", "GLOBAL", "LOCAL"]));
+        let selects_into = is(0, &["SELECT", "WITH"]) && is(temporary.wrapping_sub(1), &["INTO"]);
+        if !creates && !selects_into {
+            continue;
+        }
+        let mut at = temporary + 1;
+        while is(at, &["TABLE", "VIEW", "IF", "NOT", "EXISTS"]) {
+            at += 1;
+        }
+        while statement.get(at + 1).is_some_and(|(w, _)| *w == ".") {
+            at += 2;
+        }
+        if let Some((text, token)) = statement.get(at) {
+            names.push(lexer::identifier_text(text, token, dialect));
+        }
+    }
+    names
+}
+
+/// Whether the SQL changes where unqualified names are looked up (`SET search_path`).
+pub fn changes_search_path(sql: &str, dialect: &Dialect) -> bool {
+    statements(sql, dialect).iter().any(|s| {
+        s.first()
+            .is_some_and(|(w, _)| w.eq_ignore_ascii_case("SET"))
+            && s.iter().take(3).any(|(w, _)| {
+                w.eq_ignore_ascii_case("search_path") || w.eq_ignore_ascii_case("SCHEMA")
+            })
+    })
 }
 
 /// The significant tokens of each statement, as text.
@@ -126,6 +171,25 @@ mod tests {
         for sql in ["USE", "USE a; SELECT 1", "SELECT 1", "USE 'a'", "USE a b"] {
             assert_eq!(use_database(sql, &d), None, "{sql}");
         }
+    }
+
+    #[test]
+    fn temporary_tables_and_search_path_changes_are_recognised() {
+        let d = Dialect::ANSI;
+        let names = temporary_tables(
+            "CREATE TEMP TABLE a (x int); create temporary table if not exists s.\"B\" (x int);
+             SELECT 1 INTO TEMP c FROM t; CREATE TABLE temp (x int); SELECT temp FROM t",
+            &d,
+        );
+        assert_eq!(names, ["a", "B", "c"]);
+        for sql in [
+            "SET search_path TO x",
+            "set session search_path = a, b",
+            "SET SCHEMA 'x'",
+        ] {
+            assert!(changes_search_path(sql, &d), "{sql}");
+        }
+        assert!(!changes_search_path("SET statement_timeout = 0", &d));
     }
 
     #[test]
