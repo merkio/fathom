@@ -10,7 +10,10 @@ use std::path::{Path, PathBuf};
 fn manifests(dir: &Path, found: &mut Vec<PathBuf>) -> std::io::Result<()> {
     for entry in std::fs::read_dir(dir)? {
         let path = entry?.path();
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
         if path.is_dir() && !matches!(name, "target" | "node_modules" | ".git") {
             manifests(&path, found)?;
         } else if name == "Cargo.toml" {

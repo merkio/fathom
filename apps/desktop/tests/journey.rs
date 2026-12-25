@@ -359,7 +359,11 @@ impl S3 {
         let filer = container.get_host_port_ipv4(8888).expect("port");
         until_ready(
             &container,
-            &["sh", "-c", "echo s3.bucket.create -name fathom | weed shell"],
+            &[
+                "sh",
+                "-c",
+                "echo s3.bucket.create -name fathom | weed shell",
+            ],
         );
         Self {
             _container: container,
@@ -424,7 +428,10 @@ fn postgres() -> Server {
         .expect("start PostgreSQL");
     let port = container.get_host_port_ipv4(5432).expect("port");
     // Over TCP, which the server only listens on once it has finished initialising.
-    until_ready(&container, &["pg_isready", "-h", "127.0.0.1", "-U", "postgres"]);
+    until_ready(
+        &container,
+        &["pg_isready", "-h", "127.0.0.1", "-U", "postgres"],
+    );
     let tools = ["pg_dump", "pg_restore", "psql"]
         .map(|p| format!("{p} = {}", tool(image, "PGPASSWORD", p)))
         .join("\n");
@@ -432,7 +439,15 @@ fn postgres() -> Server {
         exec(
             &container,
             &[
-                "psql", "-U", "postgres", "-d", database, "-v", "ON_ERROR_STOP=1", "-Atc", sql,
+                "psql",
+                "-U",
+                "postgres",
+                "-d",
+                database,
+                "-v",
+                "ON_ERROR_STOP=1",
+                "-Atc",
+                sql,
             ],
         )
     };
@@ -466,7 +481,15 @@ fn mysql() -> Server {
     let password = format!("-p{DB_PASSWORD}");
     until_ready(
         &container,
-        &["mysql", "-h", "127.0.0.1", "-uroot", &password, "-e", "select 1"],
+        &[
+            "mysql",
+            "-h",
+            "127.0.0.1",
+            "-uroot",
+            &password,
+            "-e",
+            "select 1",
+        ],
     );
     let tools = ["mysqldump", "mysql"]
         .map(|p| format!("{p} = {}", tool(image, "MYSQL_PWD", p)))
@@ -474,7 +497,9 @@ fn mysql() -> Server {
     let query = move |database: &str, sql: &str| {
         exec(
             &container,
-            &["mysql", "-uroot", &password, "-N", "-B", database, "-e", sql],
+            &[
+                "mysql", "-uroot", &password, "-N", "-B", database, "-e", sql,
+            ],
         )
     };
     query("mysql", "CREATE DATABASE shop");
@@ -519,7 +544,11 @@ fn clickhouse() -> Server {
     let query = move |database: &str, sql: &str| {
         exec(
             &container,
-            &[&client[..], &["--database", database, "--multiquery", "-q", sql]].concat(),
+            &[
+                &client[..],
+                &["--database", database, "--multiquery", "-q", sql],
+            ]
+            .concat(),
         )
     };
     query("default", "CREATE DATABASE shop");
