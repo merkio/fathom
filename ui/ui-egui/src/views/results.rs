@@ -3,7 +3,7 @@ use egui_extras::{Column, TableBuilder};
 
 use crate::theme;
 use client_core::keymap::Action;
-use client_core::presenter::{Dialog, NULL_TEXT, Presenter, ReviewKind, TabState};
+use client_core::presenter::{NULL_TEXT, Presenter, ReviewKind, TabState};
 
 const ROW_HEIGHT: f32 = 30.0;
 
@@ -357,8 +357,6 @@ pub fn cell_viewer(ctx: &egui::Context, p: &mut Presenter) {
         return;
     };
     let pal = *theme::palette_for(ctx.theme());
-    let escape = p.top_dialog() == Some(Dialog::CellViewer)
-        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
     let (mut copy, mut done) = (false, false);
     egui::Window::new("cell_viewer")
         .title_bar(false)
@@ -412,7 +410,7 @@ pub fn cell_viewer(ctx: &egui::Context, p: &mut Presenter) {
         ctx.copy_text(view.text.clone());
         p.status_info("Copied the value");
     }
-    if done || escape {
+    if done {
         p.close_viewer();
     }
 }
@@ -499,8 +497,6 @@ pub fn review_dialog(ctx: &egui::Context, p: &mut Presenter) {
     let summary = p.review_summary(tab);
     let (mut apply, mut cancel) = (false, false);
     let mut unstage_pick: Option<usize> = None;
-    let escape = p.top_dialog() == Some(Dialog::Review)
-        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
 
     egui::Window::new("review_changes")
         .title_bar(false)
@@ -639,7 +635,7 @@ pub fn review_dialog(ctx: &egui::Context, p: &mut Presenter) {
     }
     if apply {
         p.apply_staged(tab);
-    } else if cancel || escape {
+    } else if cancel {
         p.close_review(tab);
     }
 }

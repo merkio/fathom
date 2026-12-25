@@ -1,7 +1,7 @@
 use eframe::egui;
 
 use crate::theme;
-use client_core::presenter::{Dialog, OPTIONS_HELP, Presenter, SECRETS_SAVED};
+use client_core::presenter::{OPTIONS_HELP, Presenter, SECRETS_SAVED};
 
 /// The create/edit dialog: a Connection tab and an Advanced / TLS tab.
 pub fn show_form(ctx: &egui::Context, p: &mut Presenter) {
@@ -16,11 +16,6 @@ pub fn show_form(ctx: &egui::Context, p: &mut Presenter) {
         .collect();
     let testing = p.testing;
     let (mut save, mut test, mut cancel, mut choose) = (false, false, false, false);
-    if p.top_dialog() == Some(Dialog::ConnectionForm)
-        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-    {
-        cancel = true;
-    }
 
     let secrets_note = p.secrets_note();
     if let Some(form) = p.form.as_mut() {

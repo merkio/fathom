@@ -10,9 +10,6 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
         return;
     };
     let pal = *theme::palette_for(ctx.theme());
-    let escape = p.palette.is_none()
-        && p.deleting_storage.is_none()
-        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
     let mut pick: Option<String> = None;
     let mut test: Option<String> = None;
     let mut close = false;
@@ -194,9 +191,7 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
     if let Some(name) = test {
         p.test_destination(&name);
     }
-    if escape && p.storage_form.is_some() {
-        p.cancel_storage_form();
-    } else if close || escape {
+    if close {
         p.close_storage_dialog();
     }
 }

@@ -35,8 +35,6 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
         Load::Ready(_) => (None, false),
     };
     let files = p.script_files();
-    let escape = p.palette.is_none()
-        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
     let (mut close, mut save, mut refresh) = (false, false, false);
     let (mut confirm_delete, mut keep) = (false, false);
     let (mut choose, mut open, mut ask) = (None, None, None);
@@ -226,7 +224,7 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
     if save {
         p.save_script();
     }
-    if close || escape {
+    if close {
         p.close_scripts();
     }
 }
