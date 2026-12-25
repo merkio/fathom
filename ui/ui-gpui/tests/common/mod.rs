@@ -13,7 +13,7 @@ use client_core::presenter::Dialog;
 use client_core::{Client, Command, Event, Gateway, Notify, Presenter, SessionId, TabId};
 use domain::{
     Catalog, Column, ConnectionId, ConnectionProfile, DataType, DatabaseInfo, DatabaseList,
-    DatabaseModel, Dialect, DriverKind, QueryResult, ResultColumn, Schema, SchemaTree, Table,
+    DatabaseModel, Dialect, DriverKind, ProviderId, QueryResult, ResultColumn, Schema, SchemaTree, Table,
     TableKind, Value,
 };
 use gpui_kit::test::{ElementSnapshot, TestQueryExt as _, TestWindowExt as _};
@@ -129,6 +129,8 @@ pub struct Start {
     pub layout: WindowLayout,
     pub size: (f32, f32),
     pub host: Option<HostInfo>,
+    /// The AI providers this machine has, and whether each needs a key.
+    pub providers: Vec<(&'static str, bool)>,
 }
 
 impl Default for Start {
@@ -138,6 +140,7 @@ impl Default for Start {
             layout: WindowLayout::default(),
             size: (1280., 800.),
             host: None,
+            providers: Vec::new(),
         }
     }
 }
@@ -170,6 +173,11 @@ impl<'a, C: Context> Harness<'a, C> {
         layout.width.get_or_insert(start.size.0);
         layout.height.get_or_insert(start.size.1);
         let host = start.host;
+        let providers: Vec<(ProviderId, bool)> = start
+            .providers
+            .iter()
+            .map(|(id, needs_key)| (ProviderId::new(*id), *needs_key))
+            .collect();
         let keys = start
             .keys
             .iter()
@@ -181,7 +189,7 @@ impl<'a, C: Context> Harness<'a, C> {
                 Setup {
                     connect: Box::new(move |notify| {
                         *woken.borrow_mut() = Some(notify);
-                        let mut presenter = Presenter::new(dialects(), Vec::new());
+                        let mut presenter = Presenter::new(dialects(), providers);
                         presenter.set_keymap(Keymap::with_overrides(&keys));
                         if let Some(host) = host {
                             presenter.set_host(host);
@@ -236,6 +244,13 @@ impl<'a, C: Context> Harness<'a, C> {
     /// The commands sent since the last call.
     pub fn sent(&mut self) -> Vec<Command> {
         std::mem::take(&mut *self.backend.sent.borrow_mut())
+    }
+
+    /// [`Self::sent`] without the tabs saved by the way.
+    pub fn asked(&mut self) -> Vec<Command> {
+        let mut sent = self.sent();
+        sent.retain(|c| !matches!(c, Command::SaveTabs { .. }));
+        sent
     }
 
     pub fn presenter<R>(&mut self, f: impl FnOnce(&Presenter) -> R) -> R {
@@ -313,6 +328,40 @@ impl<'a, C: Context> Harness<'a, C> {
 
     pub fn right_click_on(&mut self, label: &str) {
         self.pointer(label, MouseButton::Right, 1);
+    }
+
+    /// Clicks with Control (Command on macOS) held.
+    pub fn command_click_on(&mut self, label: &str) {
+        let at = self.point_of(label);
+        let modifiers = if cfg!(target_os = "macos") {
+            Modifiers::command()
+        } else {
+            Modifiers::control()
+        };
+        self.window_update(|window, cx| {
+            window.render_frame(cx);
+            window.dispatch_event(
+                PlatformInput::MouseDown(gpui_kit::MouseDownEvent {
+                    position: at,
+                    button: MouseButton::Left,
+                    modifiers,
+                    click_count: 1,
+                    first_mouse: false,
+                }),
+                cx,
+            );
+            window.render_frame(cx);
+            window.dispatch_event(
+                PlatformInput::MouseUp(gpui_kit::MouseUpEvent {
+                    position: at,
+                    button: MouseButton::Left,
+                    modifiers,
+                    click_count: 1,
+                }),
+                cx,
+            );
+        });
+        self.draw();
     }
 
     pub fn double_click_on(&mut self, label: &str) {
@@ -546,6 +595,27 @@ pub fn shop() -> SchemaTree {
                 tables: vec![customers, orders, recent],
             }],
         }],
+    }
+}
+
+/// A folder declared in `fathom.toml` and a bucket added in the app.
+pub fn destinations() -> Event {
+    let destination = |name: &str, kind: &str, location: &str, editable: bool| {
+        application::registry::DestinationInfo {
+            name: name.into(),
+            kind: kind.into(),
+            location: location.into(),
+            editable,
+            settings: Default::default(),
+        }
+    };
+    Event::Destinations {
+        items: vec![
+            destination("Archive", "s3", "s3://archive", true),
+            destination("Local exports", "local", "/srv/exports", false),
+        ],
+        problems: Vec::new(),
+        kinds: vec!["local".into(), "s3".into()],
     }
 }
 

@@ -117,6 +117,12 @@ pub fn is_dark(preference: ThemePreference, appearance: WindowAppearance) -> boo
     }
 }
 
+/// The sizes of text, as in the web UI: what is read, what stands beside it and what only
+/// labels it.
+pub const BODY: f32 = 13.;
+pub const SMALL: f32 = 12.;
+pub const TINY: f32 = 11.;
+
 /// Installs one of the two themes and redraws.
 pub fn apply(dark: bool, cx: &mut App) {
     let p = if dark {

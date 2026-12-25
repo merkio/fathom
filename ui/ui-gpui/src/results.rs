@@ -675,6 +675,13 @@ impl Results {
                         )),
                     )
                     .child(
+                        tool("export-rows", "download", "Export...").on_click(Self::on_tab(
+                            &self.model,
+                            tab,
+                            |p, _| p.open_export_dialog(),
+                        )),
+                    )
+                    .child(
                         tool("refresh-rows", "refresh-cw", "Refresh").on_click(Self::on_tab(
                             &self.model,
                             tab,
@@ -829,11 +836,30 @@ impl Render for Results {
             TabState::Running => return message(base, busy("Running...", cx).into_any_element()),
             TabState::Failed(error) => {
                 let error = error.clone();
+                let ai = presenter.features.ai;
+                let fix = ai.then(|| {
+                    Button::new("fix-with-ai")
+                        .outline()
+                        .small()
+                        .label("Fix with AI")
+                        .on_click(crate::forms::telling(
+                            &self.model,
+                            Presenter::ai_fix_last_error,
+                        ))
+                });
                 return message(
                     base,
-                    said("query-error", error)
-                        .text_color(p.danger)
-                        .whitespace_normal()
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .gap_2()
+                        .child(
+                            said("query-error", error)
+                                .text_color(p.danger)
+                                .whitespace_normal(),
+                        )
+                        .children(fix)
                         .into_any_element(),
                 );
             }

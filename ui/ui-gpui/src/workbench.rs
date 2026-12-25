@@ -11,6 +11,7 @@ use gpui_kit::component::dialog::DialogId;
 use gpui_kit::component::input::EditorState;
 use gpui_kit::component::menu::{AppMenuBar, DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
+use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Sizable as _, StyledExt as _, TitleBar, WindowExt as _};
@@ -20,6 +21,7 @@ use gpui_kit::{
     StyleRefinement, Subscription, Task, TestSupportExt as _, Window, div, px, relative,
 };
 
+use crate::ai::{AiBar, AiPanel};
 use crate::editor::EditorPane;
 use crate::model::Model;
 use crate::results::Results;
@@ -40,6 +42,8 @@ pub struct Workbench {
     tabs: Entity<Tabs>,
     editor: Entity<EditorPane>,
     results: Entity<Results>,
+    ai_panel: Entity<AiPanel>,
+    ai_bar: Entity<AiBar>,
     menu_bar: Option<Entity<AppMenuBar>>,
     columns: Entity<ResizableState>,
     rows: Entity<ResizableState>,
@@ -100,6 +104,16 @@ fn menu_actions(model: &Entity<Model>, cx: &mut App) {
         ThemeDark => |p| p.set_theme(ThemePreference::Dark),
         ThemeSystem => |p| p.set_theme(ThemePreference::System),
         KeyboardShortcuts => |p| p.shortcuts_dialog = true,
+        Settings => |p| p.settings_open = true,
+        AiAssistant => Presenter::open_ai_panel,
+        ExportResults => |p| p.perform(Action::ExportData),
+        SaveScript => Presenter::open_save_script,
+        OpenScript => Presenter::open_script_browser,
+        StorageConnections => Presenter::open_storage_dialog,
+        BackupDatabases => |p| p.open_backup_dialog(None, None),
+        RestoreBackup => |p| p.open_restore_dialog(None, None),
+        BackupHistory => Presenter::open_backup_history,
+        Jobs => |p| p.jobs_open = true,
     );
 }
 
@@ -115,6 +129,8 @@ impl Workbench {
         let tabs = cx.new(|cx| Tabs::new(model.clone(), cx));
         let editor = cx.new(|cx| EditorPane::new(model.clone(), window, cx));
         let results = cx.new(|cx| Results::new(model.clone(), window, cx));
+        let ai_panel = cx.new(|cx| AiPanel::new(model.clone(), window, cx));
+        let ai_bar = cx.new(|cx| AiBar::new(model.clone(), window, cx));
         let keymap = model.read(cx).presenter().keymap.clone();
         menus::bind(&keymap, cx);
         menus::install(cx);
@@ -153,6 +169,8 @@ impl Workbench {
             tabs,
             editor,
             results,
+            ai_panel,
+            ai_bar,
             menu_bar,
             columns: cx.new(|_| ResizableState::default()),
             rows: cx.new(|_| ResizableState::default()),
@@ -239,6 +257,17 @@ impl Workbench {
                 }
                 self.editor.update(cx, EditorPane::request_popup);
             }
+            // The bar under the editor, or the panel where it is not asking.
+            Action::AskAi => {
+                if !presenter.dialogs().is_empty() || presenter.selected.is_none() {
+                    return;
+                }
+                if !self.ai_bar.update(cx, |bar, cx| bar.focus(window, cx)) {
+                    act(&self.model, cx, Presenter::open_ai_panel);
+                }
+            }
+            // The list of jobs is a dialog here: nothing runs behind it.
+            Action::RunQuery if presenter.top_dialog() == Some(Dialog::Jobs) => {}
             _ => act(&self.model, cx, |p| p.perform(action)),
         }
         cx.stop_propagation();
@@ -385,6 +414,44 @@ impl Workbench {
         }));
     }
 
+    /// "2 running", or "Jobs" once they ended; nothing before the first job.
+    fn jobs_indicator(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let p = palette(cx);
+        let presenter = self.model.read(cx).presenter();
+        if presenter.jobs.is_empty() {
+            return None;
+        }
+        let active = presenter.active_jobs();
+        let text = if active == 0 {
+            "Jobs".to_owned()
+        } else {
+            format!("{active} running")
+        };
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .when(active > 0, |d| d.child(Spinner::new().small()))
+                .child(
+                    Button::new("jobs")
+                        .ghost()
+                        .small()
+                        .text_color(if active > 0 {
+                            p.accent_text
+                        } else {
+                            p.text_muted
+                        })
+                        .label(text.clone())
+                        .accessibility_label(text)
+                        .tooltip("Running and finished exports, backups and restores")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            act(&this.model, cx, |p| p.jobs_open = true);
+                        })),
+                ),
+        )
+    }
+
     fn header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let p = palette(cx);
         let presenter = self.model.read(cx).presenter();
@@ -480,7 +547,19 @@ impl Workbench {
                     crumb.map(|c| said("breadcrumb", c).truncate().text_color(p.text_muted)),
                 ),
             )
+            .children(self.jobs_indicator(cx))
             .child(layout)
+            .child(
+                Button::new("settings")
+                    .ghost()
+                    .small()
+                    .icon(gpui_kit::component::IconName::Settings)
+                    .accessibility_label("Settings")
+                    .tooltip("Settings")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        act(&this.model, cx, |p| p.settings_open = true);
+                    })),
+            )
             .child(
                 Button::new("theme")
                     .ghost()
@@ -513,10 +592,9 @@ impl Workbench {
             )
     }
 
-    fn history(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn history(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let p = palette(cx);
         let presenter = self.model.read(cx).presenter();
-        debug_assert_ne!(presenter.right_panel, RightPanel::Ai);
         let entries = presenter.history.iter().enumerate().map(|(ix, entry)| {
             let first = entry.text.lines().next().unwrap_or_default().to_owned();
             let secs = entry
@@ -555,15 +633,14 @@ impl Workbench {
         let entries: Vec<_> = entries.collect();
         div()
             .id("history")
-            .role(Role::Complementary)
+            .role(Role::Region)
             .aria_label("Query history")
             .test_support()
-            .size_full()
+            .flex_1()
+            .min_h_0()
             .flex()
             .flex_col()
             .gap_2()
-            .p_2()
-            .bg(p.surface)
             .child(section_label("Query history", cx))
             .child(
                 div()
@@ -574,6 +651,63 @@ impl Workbench {
                     .when(entries.is_empty(), |d| d.child(muted("No queries yet", cx)))
                     .children(entries),
             )
+            .into_any_element()
+    }
+
+    /// The column at the right: the query history, or the AI assistant.
+    fn side_panel(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let p = palette(cx);
+        let shown = self.model.read(cx).presenter().right_panel;
+        let tab = |id: &'static str, label: &'static str, panel: RightPanel| {
+            let on = shown == panel;
+            div()
+                .border_b_2()
+                .border_color(if on {
+                    p.accent
+                } else {
+                    gpui_kit::transparent_black()
+                })
+                .child(
+                    Button::new(id)
+                        .ghost()
+                        .small()
+                        .role(Role::Tab)
+                        .aria_selected(on)
+                        .label(label)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            act(&this.model, cx, |p| p.right_panel = panel);
+                        })),
+                )
+        };
+        let tabs = div()
+            .flex()
+            .flex_shrink_0()
+            .gap_1()
+            .border_b_1()
+            .border_color(p.border)
+            .child(tab("tab-history", "History", RightPanel::History))
+            .child(tab("tab-ai", "AI assistant", RightPanel::Ai));
+        let body = match shown {
+            RightPanel::History => self.history(cx),
+            RightPanel::Ai => div()
+                .flex_1()
+                .min_h_0()
+                .child(self.ai_panel.clone())
+                .into_any_element(),
+        };
+        div()
+            .id("side-panel")
+            .role(Role::Complementary)
+            .aria_label("History and AI assistant")
+            .test_support()
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_2()
+            .bg(p.surface)
+            .child(tabs)
+            .child(body)
     }
 
     fn status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -635,6 +769,7 @@ impl Workbench {
 
     fn center(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let results = self.model.read(cx).presenter().prefs.results;
+        let open = self.model.read(cx).presenter().selected.is_some();
         let height = self
             .layout
             .results_height
@@ -659,7 +794,8 @@ impl Workbench {
                                     .flex_1()
                                     .min_h_0()
                                     .child(AnyView::from(self.editor.clone()).cached(full())),
-                            ),
+                            )
+                            .when(open, |d| d.child(self.ai_bar.clone())),
                     ),
             )
             .child(
@@ -710,7 +846,7 @@ impl Render for Workbench {
                     .size(px(side))
                     .size_range(px(220.)..px(700.))
                     .fixed()
-                    .child(self.history(cx)),
+                    .child(self.side_panel(cx)),
             );
         div()
             .id("workbench")

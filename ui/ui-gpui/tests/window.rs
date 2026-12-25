@@ -47,20 +47,11 @@ fn the_palette_searches_moves_and_runs_commands(cx: &mut TestAppContext) {
     h.click("open-palette");
     assert_eq!(h.dialog(), Some(Dialog::Palette));
     assert!(h.shows("Explorer, Instances and schema tree, On"));
-    // Nothing of the parts that are not built is offered.
-    for absent in [
-        "Export",
-        "Back up",
-        "Restore",
-        "storage",
-        "Storage",
-        "Inline AI",
-    ] {
-        assert!(
-            !h.labels().iter().any(|l| l.starts_with(absent)),
-            "{absent}: {:#?}",
-            h.labels()
-        );
+    // Every part of the application is offered (they were not before part 2 of N6).
+    h.type_text("back up");
+    assert!(h.shows("Back up databases..., Save databases of the server to a storage"));
+    for _ in 0.."back up".len() {
+        h.key("backspace");
     }
     h.type_text("results panel");
     h.key("enter");
@@ -133,7 +124,7 @@ fn configured_shortcuts_replace_the_defaults_and_are_listed(cx: &mut TestAppCont
     h.key("enter");
     assert_eq!(h.dialog(), Some(Dialog::Shortcuts));
     assert!(h.shows("F5") && h.shows("not assigned"));
-    assert!(!h.shows("Ask the AI (focus the prompt)"));
+    assert!(h.presenter(|p| p.actions().any(|a| a == client_core::Action::AskAi)));
     h.click("close-shortcuts");
     assert_eq!(h.dialog(), None);
 }

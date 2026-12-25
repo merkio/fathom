@@ -17,11 +17,12 @@ use gpui_kit::component::{Icon, IconName, Sizable as _, StyledExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Context, Entity, Focusable as _, IntoElement, Render, Role, SharedString, Subscription,
-    Window, div, px,
+    TestSupportExt as _, Window, div, px,
 };
 
+use crate::keys;
 use crate::model::{Changed, Model};
-use crate::theme::palette;
+use crate::theme::{self, palette};
 use crate::widgets::icon;
 
 /// The presenter's rows by the id the tree knows them under.
@@ -47,6 +48,13 @@ fn label_of(item: &ExplorerItem) -> String {
             format!("{}, {detail}", item.label)
         }
         (ExplorerKind::Group { count }, _) => format!("{}, {count}", item.label),
+        (ExplorerKind::Column { primary }, Some(detail)) => {
+            let key = if *primary { ", primary key" } else { "" };
+            format!("{}, {detail}{key}", item.label)
+        }
+        (ExplorerKind::Table { picked: true, .. }, _) => {
+            format!("{}, selected for export", item.label)
+        }
         _ => item.label.clone(),
     }
 }
@@ -60,6 +68,8 @@ fn tree_item(item: &ExplorerItem, rows: &mut HashMap<SharedString, ExplorerItem>
     };
     rows.insert(id.clone(), flat);
     TreeItem::new(id, label_of(item))
+        // A folded table has no children yet, and unfolds all the same.
+        .folder(item.expandable)
         .expanded(item.expanded)
         .children(children)
 }
@@ -144,11 +154,39 @@ impl Explorer {
         }
     }
 
+    /// A click on a table's row, away from its arrow: Ctrl picks it for exporting with
+    /// others, else it is opened.
+    fn click_table(&mut self, id: &SharedString, pick: bool, cx: &mut Context<Self>) {
+        let ix = self.tree.read(cx).index_of(id);
+        self.tree.update(cx, |s, cx| s.set_selected_index(ix, cx));
+        if pick {
+            self.toggle_picked(id, cx);
+        } else {
+            self.activate(id, cx);
+        }
+    }
+
+    fn toggle_picked(&mut self, id: &SharedString, cx: &mut Context<Self>) -> bool {
+        let key = self.rows.borrow().get(id).map(|i| i.key.clone());
+        let Some(ExplorerKey::Table(session, schema, table)) = key else {
+            return false;
+        };
+        self.model.update(cx, |m, cx| {
+            m.act(cx, |p| p.toggle_picked_table(session, &schema, &table));
+        });
+        true
+    }
+
     /// Enter on a row that does not unfold.
     fn enter(&mut self, cx: &mut Context<Self>) -> bool {
         let id = self.tree.read(cx).selected_item().map(|i| i.id.clone());
         let Some(id) = id else { return false };
-        let leaf = self.rows.borrow().get(&id).is_some_and(|i| !i.expandable);
+        // A table opens on Enter; Right unfolds it.
+        let leaf = self
+            .rows
+            .borrow()
+            .get(&id)
+            .is_some_and(|i| !i.expandable || matches!(i.kind, ExplorerKind::Table { .. }));
         if leaf {
             self.activate(&id, cx);
         }
@@ -208,7 +246,18 @@ fn row(
             .text_color(p.text_muted),
         )
     });
-    line = line.child(chevron);
+    // A table's arrow is told apart from its name, which opens it. The click is the tree's.
+    line = match &item.kind {
+        ExplorerKind::Table { .. } if item.expandable => line.child(
+            chevron
+                .id(("explorer-arrow", ix))
+                .role(Role::Button)
+                .aria_label(format!("Columns of {}", item.label))
+                .aria_expanded(open)
+                .test_support(),
+        ),
+        _ => line.child(chevron),
+    };
 
     let text = |label: &str| div().truncate().child(label.to_owned());
     let small = |label: &str| {
@@ -291,15 +340,69 @@ fn row(
         ExplorerKind::Group { count } => line
             .child(text(&item.label).flex_1().text_color(p.text_muted))
             .child(small(&count.to_string()).pr_1()),
-        ExplorerKind::Table { view, selected } => {
-            let name = if *view { "eye" } else { "table" };
-            line.child(icon(name).small().text_color(p.text_muted))
-                .child(
-                    text(&item.label)
-                        .flex_1()
-                        .when(*selected, |d| d.text_color(p.accent_text).font_semibold()),
-                )
+        ExplorerKind::Table {
+            view,
+            selected,
+            picked,
+        } => {
+            let mark = if *picked {
+                Icon::new(IconName::Check).text_color(p.accent_text)
+            } else {
+                icon(if *view { "eye" } else { "table" }).text_color(p.text_muted)
+            };
+            let (this, id) = (this.clone(), id.clone());
+            // The name's own click: the arrow beside it is left to the tree, which unfolds.
+            line.child(
+                div()
+                    .id(("explorer-table", ix))
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .child(mark.small())
+                    .child(
+                        text(&item.label)
+                            .flex_1()
+                            .when(*selected || *picked, |d| {
+                                d.text_color(p.accent_text).font_semibold()
+                            }),
+                    )
+                    .on_click(move |event, _, cx| {
+                        cx.stop_propagation();
+                        let pick = keys::command(&event.modifiers());
+                        this.update(cx, |explorer, cx| explorer.click_table(&id, pick, cx));
+                    }),
+            )
         }
+        ExplorerKind::Column { primary } => line
+            .pl(px(depth as f32 * 14.))
+            .child(
+                div()
+                    .w(px(18.))
+                    .flex_shrink_0()
+                    .text_size(px(theme::TINY))
+                    .font_bold()
+                    .text_color(p.accent_text)
+                    .when(*primary, |d| d.child("PK")),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .max_w(px(160.))
+                    .truncate()
+                    .child(item.label.clone()),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(theme::SMALL))
+                    .text_color(p.text_muted)
+                    .child(item.detail.clone().unwrap_or_default()),
+            ),
         ExplorerKind::Loading => line
             .child(Spinner::new().small())
             .child(text(&item.label).text_color(p.text_muted)),
@@ -340,10 +443,13 @@ fn row(
         let (model, session, schema, table) =
             (model.clone(), *session, schema.clone(), table.clone());
         line = line.tooltip(move |window, cx| {
-            let columns = model
+            let columns: Vec<String> = model
                 .read(cx)
                 .presenter()
-                .table_columns(session, &schema, &table);
+                .table_columns(session, &schema, &table)
+                .iter()
+                .map(client_core::presenter::ColumnRow::spoken)
+                .collect();
             let title = table.clone();
             Tooltip::element(move |_, _| {
                 div()
@@ -360,7 +466,7 @@ fn row(
         let message = item.label.clone();
         line = line.tooltip(move |window, cx| Tooltip::new(message.clone()).build(window, cx));
     }
-    if !item.expandable {
+    if !item.expandable && !matches!(item.kind, ExplorerKind::Table { .. }) {
         let this = this.clone();
         line = line.on_click(move |_, _, cx| {
             this.update(cx, |explorer, cx| explorer.activate(&id, cx));
@@ -408,6 +514,16 @@ impl Render for Explorer {
             .aria_label("Database instances")
             .size_full()
             .capture_key_down(cx.listener(|this, event: &gpui_kit::KeyDownEvent, _, cx| {
+                let m = &event.keystroke.modifiers;
+                let id = this.tree.read(cx).selected_item().map(|i| i.id.clone());
+                if event.keystroke.key == "space"
+                    && m.shift
+                    && !(m.control || m.alt || m.platform)
+                    && id.is_some_and(|id| this.toggle_picked(&id, cx))
+                {
+                    cx.stop_propagation();
+                    return;
+                }
                 if event.keystroke.key == "enter"
                     && !event.keystroke.modifiers.modified()
                     && this.enter(cx)

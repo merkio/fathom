@@ -1,9 +1,11 @@
 //! The GPUI desktop front end. It draws `client-core`'s presenter with `gpui-kit`'s components;
 //! the views hold no rules of their own.
 
+mod ai;
 mod dialogs;
 mod editor;
 mod explorer;
+mod forms;
 mod highlight;
 mod keys;
 mod menus;
@@ -48,14 +50,11 @@ pub struct Setup {
     pub save_layout: SaveLayout,
 }
 
-/// What this front end draws: exports, storage, backups and AI come in the second part of
-/// milestone N6.
+/// What this front end draws: everything, and a dialog of settings.
 fn features() -> Features {
     Features {
-        export: false,
-        storage: false,
-        backup: false,
-        ai: false,
+        settings: true,
+        ..Features::default()
     }
 }
 

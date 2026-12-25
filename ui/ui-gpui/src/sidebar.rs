@@ -286,5 +286,18 @@ impl Render for Sidebar {
                 }
             })
             .child(self.saved_queries(cx))
+            .child(
+                div().flex_shrink_0().child(
+                    Button::new("storage-connections")
+                        .ghost()
+                        .small()
+                        .label("Storage connections...")
+                        .tooltip("Where exports, scripts and backups can be written")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.model
+                                .update(cx, |m, cx| m.act(cx, |p| p.open_storage_dialog()));
+                        })),
+                ),
+            )
     }
 }

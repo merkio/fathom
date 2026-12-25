@@ -30,6 +30,16 @@ pub mod actions {
             ThemeDark,
             ThemeSystem,
             KeyboardShortcuts,
+            Settings,
+            AiAssistant,
+            ExportResults,
+            SaveScript,
+            OpenScript,
+            StorageConnections,
+            BackupDatabases,
+            RestoreBackup,
+            BackupHistory,
+            Jobs,
         ]
     );
 }
@@ -65,7 +75,8 @@ pub(crate) fn bind(keymap: &Keymap, cx: &mut App) {
         ToggleResults => ToggleResults,
         ToggleSidePanel => ToggleHistory,
         FocusMode => FocusMode,
-        ResetLayout => ResetLayout
+        ResetLayout => ResetLayout,
+        ExportData => ExportResults
     );
 }
 
@@ -92,6 +103,13 @@ fn menus() -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action("Save query", SaveQuery),
                 MenuItem::action("Save query as...", SaveQueryAs),
+                MenuItem::separator(),
+                MenuItem::action("Save to storage...", SaveScript),
+                MenuItem::action("Open from storage...", OpenScript),
+                MenuItem::action("Export results...", ExportResults),
+                MenuItem::action("Storage connections...", StorageConnections),
+                MenuItem::separator(),
+                MenuItem::action("Settings...", Settings),
             ]
             .into_iter()
             .chain(
@@ -123,6 +141,16 @@ fn menus() -> Vec<Menu> {
             ],
         ),
         menu(
+            "Backup",
+            vec![
+                MenuItem::action("Back up databases...", BackupDatabases),
+                MenuItem::action("Restore a backup...", RestoreBackup),
+                MenuItem::action("Backup history", BackupHistory),
+                MenuItem::separator(),
+                MenuItem::action("Jobs", Jobs),
+            ],
+        ),
+        menu(
             "View",
             vec![
                 MenuItem::action("Command palette", CommandPalette),
@@ -130,6 +158,7 @@ fn menus() -> Vec<Menu> {
                 MenuItem::action("Explorer", ToggleExplorer),
                 MenuItem::action("Results panel", ToggleResults),
                 MenuItem::action("Query history", ToggleHistory),
+                MenuItem::action("AI assistant", AiAssistant),
                 MenuItem::action("Focus mode", FocusMode),
                 MenuItem::action("Reset layout", ResetLayout),
                 MenuItem::separator(),

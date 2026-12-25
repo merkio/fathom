@@ -90,7 +90,10 @@ gpui_kit::assets::icon_assets!(
         SunMoon,
         Table,
         Trash,
-        ArrowUpRight
+        ArrowUpRight,
+        CloudUpload,
+        CloudDownload,
+        Download
     ]
 );
 

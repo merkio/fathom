@@ -108,6 +108,7 @@ impl Render for Form {
         let editing = form.is_editing();
         let advanced = form.show_advanced;
         let read_only = form.read_only;
+        let inline = form.inline_ai;
         let kind = form.driver_kind.clone();
         let testing = presenter.testing;
         let secrets = presenter.secrets_note().unwrap_or(SECRETS_SAVED);
@@ -215,6 +216,26 @@ impl Render for Form {
                             this.set(cx, |f| f.read_only = on);
                         })),
                 )
+                .child(field(
+                    "AI inline suggestions",
+                    crate::forms::choices(
+                        "inline-override",
+                        [
+                            (None, "Use the global setting"),
+                            (Some(true), "On for this connection"),
+                            (Some(false), "Off for this connection"),
+                        ]
+                        .map(|(v, label)| (v, gpui_kit::SharedString::from(label), true)),
+                        &inline,
+                        &self.model,
+                        |p, choice| {
+                            if let Some(f) = p.form.as_mut() {
+                                f.inline_ai = choice;
+                            }
+                        },
+                    ),
+                    cx,
+                ))
         };
         let primary =
             |label: &'static str, id: &'static str| Button::new(id).primary().label(label);
