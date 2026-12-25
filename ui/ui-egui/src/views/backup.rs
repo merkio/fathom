@@ -5,9 +5,11 @@ use application::usecases::{RestoreCheck, RestoreMode};
 use domain::{BackupContent, ConnectionId, DatabaseModel};
 use eframe::egui::{self, Frame, Margin, RichText, Stroke};
 
-use super::export::size_label;
 use crate::theme;
-use client_core::presenter::{Load, Presenter};
+use client_core::presenter::{
+    BACKUP_LAYOUT, BACKUP_NOT_ENCRYPTED, Load, Presenter, RESTORE_WARNING, age_label,
+    manifest_label, size_label,
+};
 
 pub fn show(ctx: &egui::Context, p: &mut Presenter) {
     backup_dialog(ctx, p);
@@ -180,16 +182,8 @@ fn backup_dialog(ctx: &egui::Context, p: &mut Presenter) {
                 .hint_text("backups/")
                 .desired_width(360.0),
         );
-        small(
-            ui,
-            "Each database goes to <folder>/<connection>/<database>/<UTC time>/.",
-            pal.text_muted,
-        );
-        small(
-            ui,
-            "Fathom does not encrypt backups: protect the storage (S3 can encrypt on the server).",
-            pal.warning,
-        );
+        small(ui, BACKUP_LAYOUT, pal.text_muted);
+        small(ui, BACKUP_NOT_ENCRYPTED, pal.warning);
         if let Some(error) = &dialog.error {
             ui.add_space(6.0);
             ui.label(RichText::new(error).color(pal.danger));
@@ -326,15 +320,7 @@ fn restore_dialog(ctx: &egui::Context, p: &mut Presenter) {
                     for entry in &list.entries {
                         let selected = dialog.selected.as_ref() == Some(&entry.path);
                         let label = match &entry.manifest {
-                            Ok(m) => format!(
-                                "{}   {}   {} {}   {}   {}",
-                                m.created_at,
-                                m.database,
-                                m.engine,
-                                m.server_version,
-                                m.content.label(),
-                                size_label(m.size)
-                            ),
+                            Ok(m) => manifest_label(m),
                             Err(e) => format!("{}: {e}", entry.path),
                         };
                         if ui
@@ -397,11 +383,7 @@ fn restore_dialog(ctx: &egui::Context, p: &mut Presenter) {
 
         ui.add_space(6.0);
         match &dialog.check {
-            None => small(
-                ui,
-                "Restoring runs the SQL stored in the backup. Only restore backups you trust.",
-                pal.warning,
-            ),
+            None => small(ui, RESTORE_WARNING, pal.warning),
             Some(Load::Loading) => {
                 ui.horizontal(|ui| {
                     ui.spinner();
@@ -539,7 +521,7 @@ fn history(ctx: &egui::Context, p: &mut Presenter) {
                     let ago = r
                         .started_at
                         .elapsed()
-                        .map_or_else(|_| String::new(), |d| age(d.as_secs()));
+                        .map_or_else(|_| String::new(), |d| age_label(d.as_secs()));
                     ui.label(
                         RichText::new(format!("{connection} / {}   {ago}", r.database)).strong(),
                     );
@@ -569,14 +551,5 @@ fn history(ctx: &egui::Context, p: &mut Presenter) {
     });
     if close || escape {
         p.close_backup_history();
-    }
-}
-
-fn age(seconds: u64) -> String {
-    match seconds {
-        0..60 => "just now".into(),
-        60..3600 => format!("{} min ago", seconds / 60),
-        3600..86_400 => format!("{} h ago", seconds / 3600),
-        _ => format!("{} days ago", seconds / 86_400),
     }
 }

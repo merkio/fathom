@@ -5,7 +5,10 @@ use application::llm::StatementKind;
 use application::usecases::AssistReply;
 use eframe::egui::{self, Color32, RichText};
 
-use client_core::ai::{AiMode, AiRunState, ModelsState};
+use client_core::ai::{
+    AiMode, AiRunState, ModelsState, ROWS_WILL_BE_SENT, SHARE_ROWS, WHAT_IS_SENT, statement_label,
+};
+use client_core::inline::inline_warning;
 use client_core::presenter::Presenter;
 
 pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
@@ -145,23 +148,7 @@ fn modes(ui: &mut egui::Ui, p: &mut Presenter) {
 
 fn ask_form(ui: &mut egui::Ui, p: &mut Presenter) {
     let mode = p.ai.mode;
-    match mode {
-        AiMode::Generate => {
-            ui.weak("Describe the query you want. SQL already in the editor is sent as context.");
-        }
-        AiMode::Explain => {
-            ui.weak("Explains the SQL in the editor.");
-        }
-        AiMode::Optimize => {
-            ui.weak("Suggests a faster or clearer version of the SQL in the editor.");
-        }
-        AiMode::Fix => {
-            ui.weak("Fixes the last query of this tab if it failed.");
-        }
-        AiMode::Chat => {
-            ui.weak("Ask anything about this database.");
-        }
-    }
+    ui.weak(mode.about());
     if mode.takes_input() {
         ui.add(
             egui::TextEdit::multiline(&mut p.ai.input)
@@ -175,12 +162,12 @@ fn ask_form(ui: &mut egui::Ui, p: &mut Presenter) {
         );
     }
 
-    ui.checkbox(&mut p.ai.include_rows, "Also share up to 5 result rows with this request")
+    ui.checkbox(&mut p.ai.include_rows, SHARE_ROWS)
         .on_hover_text("Off by default. Rows are real data and are sent to the provider. Applies to this request only.");
     if p.ai.include_rows {
         ui.colored_label(
             ui.visuals().warn_fg_color,
-            "Rows from the current result will be sent to the provider.",
+            ROWS_WILL_BE_SENT,
         );
     }
 
@@ -196,7 +183,7 @@ fn ask_form(ui: &mut egui::Ui, p: &mut Presenter) {
             ui.spinner();
         }
     });
-    ui.weak("Sent: the dialect, your schema (names and types only) and your text.");
+    ui.weak(WHAT_IS_SENT);
     if ask {
         p.ai_ask(mode);
     }
@@ -209,13 +196,13 @@ fn ask_form(ui: &mut egui::Ui, p: &mut Presenter) {
 }
 
 fn badge(ui: &mut egui::Ui, kind: StatementKind) {
-    let (text, color) = match kind {
-        StatementKind::Read => ("READ", Color32::from_rgb(46, 160, 67)),
-        StatementKind::Write => ("WRITE", Color32::from_rgb(210, 140, 30)),
-        StatementKind::Ddl => ("DDL", Color32::from_rgb(210, 60, 60)),
-        StatementKind::Admin => ("ADMIN", Color32::from_rgb(210, 60, 60)),
-        StatementKind::Unknown => ("UNPARSEABLE", Color32::from_rgb(140, 140, 140)),
+    let color = match kind {
+        StatementKind::Read => Color32::from_rgb(46, 160, 67),
+        StatementKind::Write => Color32::from_rgb(210, 140, 30),
+        StatementKind::Ddl | StatementKind::Admin => Color32::from_rgb(210, 60, 60),
+        StatementKind::Unknown => Color32::from_rgb(140, 140, 140),
     };
+    let text = statement_label(kind);
     ui.label(
         RichText::new(text)
             .strong()
@@ -382,19 +369,9 @@ fn inline_settings(ui: &mut egui::Ui, p: &mut Presenter) {
         if ui.checkbox(&mut enabled, "Suggest completions as I type (off by default)").changed() {
             p.inline_set_enabled(enabled);
         }
-        let provider_name = p
-            .inline
-            .settings
-            .provider
-            .as_ref()
-            .map_or("the selected provider".to_owned(), |id| id.as_str().to_owned());
         ui.colored_label(
             ui.visuals().warn_fg_color,
-            format!(
-                "While this is on, after each pause in typing the text around your cursor and \
-                 your schema (names and types, never row data) are sent to {provider_name}. \
-                 With a local Ollama model they stay on this machine. A small, fast model works best."
-            ),
+            inline_warning(p.inline.settings.provider.as_ref().map(|id| id.as_str())),
         );
         ui.weak("Tab accepts a suggestion. Each connection can override this in its settings.");
 

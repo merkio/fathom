@@ -2,9 +2,8 @@
 
 use eframe::egui::{self, Frame, Margin, RichText, Stroke};
 
-use super::export::{kind_label, size_label};
 use crate::theme;
-use client_core::presenter::{Load, Presenter, ScriptMode};
+use client_core::presenter::{Load, Presenter, ScriptMode, kind_label, size_label};
 
 pub fn show(ctx: &egui::Context, p: &mut Presenter) {
     let Some(dialog) = &p.scripts else {

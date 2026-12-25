@@ -16,6 +16,16 @@ use crate::bridge::{AiId, TabId};
 /// Quiet time after the last keystroke before a request is sent.
 pub const DEBOUNCE: Duration = Duration::from_millis(400);
 
+/// Said beside the switch for inline suggestions: what turning it on sends, and where.
+pub fn inline_warning(provider: Option<&str>) -> String {
+    format!(
+        "While this is on, after each pause in typing the text around your cursor and your \
+         schema (names and types, never row data) are sent to {}. With a local Ollama model \
+         they stay on this machine. A small, fast model works best.",
+        provider.unwrap_or("the selected provider")
+    )
+}
+
 /// Where the user is: tab, cursor and a hash of the text. Two equal snapshots mean "nothing
 /// changed", so a suggestion made for one is still valid for the other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

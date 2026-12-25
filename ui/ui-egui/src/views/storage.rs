@@ -1,9 +1,8 @@
 use eframe::egui::{self, Frame, Margin, RichText, Stroke};
 
 use crate::theme;
-use client_core::presenter::{Presenter, StorageForm, TestState};
+use client_core::presenter::{Presenter, StorageForm, TestState, kind_label};
 
-use super::export::kind_label;
 
 /// The "Storage connections" dialog: the destinations from the configuration file, with a
 /// connection test. They are edited in the file, not here (credentials stay out of the app).
@@ -13,6 +12,7 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
     };
     let pal = *theme::palette_for(ctx.theme());
     let escape = p.palette.is_none()
+        && p.deleting_storage.is_none()
         && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
     let mut pick: Option<String> = None;
     let mut test: Option<String> = None;
@@ -178,7 +178,7 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
         p.edit_storage_form(&name);
     }
     if let Some(name) = actions.delete {
-        p.delete_storage(&name);
+        p.request_delete_storage(&name);
     }
     if actions.test {
         p.test_storage_form();

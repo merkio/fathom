@@ -18,6 +18,8 @@ pub struct Features {
     pub backup: bool,
     /// The AI assistant and inline suggestions.
     pub ai: bool,
+    /// A dialog that gathers the settings. Without one they are only where they are used.
+    pub settings: bool,
 }
 
 impl Default for Features {
@@ -27,6 +29,7 @@ impl Default for Features {
             storage: true,
             backup: true,
             ai: true,
+            settings: false,
         }
     }
 }
@@ -40,9 +43,19 @@ pub enum Dialog {
     DeleteConnection,
     CellViewer,
     SaveQuery,
+    Settings,
     Shortcuts,
     Instances,
     ConnectionForm,
+    AiPreview,
+    Export,
+    Scripts,
+    Backup,
+    Restore,
+    BackupHistory,
+    Jobs,
+    Storage,
+    DeleteStorage,
     Palette,
 }
 
@@ -77,8 +90,9 @@ impl Presenter {
                 }
             }
             Action::RunQuery => {
-                // A dialog is in front of the editor: its statement is not run unseen.
-                if self.top_dialog().is_none()
+                // A dialog is in front of the editor: its statement is not run unseen. The
+                // list of jobs only reports, and a front end may draw it beside the editor.
+                if self.dialogs().iter().all(|d| *d == Dialog::Jobs)
                     && let Some(tab) = self.selected
                 {
                     self.run(tab);
@@ -110,6 +124,16 @@ impl Presenter {
             Dialog::Shortcuts => self.shortcuts_dialog,
             Dialog::Instances => self.instances.is_some(),
             Dialog::ConnectionForm => self.form.is_some(),
+            Dialog::Settings => self.settings_open,
+            Dialog::AiPreview => self.ai.preview.is_some(),
+            Dialog::Export => self.export.dialog_open,
+            Dialog::Scripts => self.scripts.is_some(),
+            Dialog::Backup => self.backup_dialog.is_some(),
+            Dialog::Restore => self.restore_dialog.is_some(),
+            Dialog::BackupHistory => self.backup_history.is_some(),
+            Dialog::Jobs => self.jobs_open,
+            Dialog::Storage => self.storage_dialog.is_some(),
+            Dialog::DeleteStorage => self.deleting_storage.is_some(),
             Dialog::Palette => self.palette.is_some(),
         }
     }
@@ -123,9 +147,19 @@ impl Presenter {
             DeleteConnection,
             CellViewer,
             SaveQuery,
+            Settings,
             Shortcuts,
             Instances,
             ConnectionForm,
+            AiPreview,
+            Export,
+            Scripts,
+            Backup,
+            Restore,
+            BackupHistory,
+            Jobs,
+            Storage,
+            DeleteStorage,
             Palette,
         ]
         .into_iter()
@@ -153,6 +187,35 @@ impl Presenter {
             Dialog::Shortcuts => self.shortcuts_dialog = false,
             Dialog::Instances => self.close_instances(),
             Dialog::ConnectionForm => self.cancel_form(),
+            Dialog::Settings => self.settings_open = false,
+            Dialog::AiPreview => self.ai.preview = None,
+            Dialog::Export => self.close_export_dialog(),
+            // Inside these, Escape first takes back the question or form on top.
+            Dialog::Scripts => {
+                if self.scripts.as_ref().is_some_and(|d| d.confirm_delete.is_some()) {
+                    self.cancel_delete_script();
+                } else {
+                    self.close_scripts();
+                }
+            }
+            Dialog::Backup => self.close_backup_dialog(),
+            Dialog::Restore => {
+                if self.restore_dialog.as_ref().is_some_and(|d| d.confirm_delete) {
+                    self.cancel_delete_backup();
+                } else {
+                    self.close_restore_dialog();
+                }
+            }
+            Dialog::BackupHistory => self.close_backup_history(),
+            Dialog::Jobs => self.jobs_open = false,
+            Dialog::Storage => {
+                if self.storage_form.is_some() {
+                    self.cancel_storage_form();
+                } else {
+                    self.close_storage_dialog();
+                }
+            }
+            Dialog::DeleteStorage => self.cancel_delete_storage(),
             Dialog::Palette => self.close_palette(),
         }
     }

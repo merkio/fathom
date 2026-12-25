@@ -1,7 +1,7 @@
 //! The explorer: instances, their schemas and tables as one tree, then saved queries and the
 //! link to storage connections (the design's left column).
 
-use eframe::egui::{self, Frame, Margin, Panel, RichText, Sense};
+use eframe::egui::{self, Frame, Panel, RichText, Sense};
 
 use domain::{ConnectionId, DatabaseModel};
 
@@ -9,8 +9,8 @@ use crate::theme;
 use client_core::bridge::SessionId;
 use client_core::keymap::Action;
 use client_core::presenter::{
-    DECLARED, DatabaseNode, DatabaseState, GroupKind, Load, Presenter, database_matches,
-    group_open_by_default, instance_title, schema_open_by_default, table_matches,
+    DECLARED, DatabaseNode, DatabaseState, ExplorerKey, GroupKind, Load, Presenter,
+    database_matches, group_open_by_default, instance_title, schema_open_by_default, table_matches,
 };
 
 use super::saved;
@@ -32,6 +32,7 @@ enum Act {
     Delete(ConnectionId),
     OpenTable(SessionId, String, String),
     PickTable(SessionId, String, String),
+    Expand(ExplorerKey, bool),
     ExportTable(SessionId, String, String),
 }
 
@@ -143,6 +144,7 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
         Some(Act::OpenTable(s, schema, table)) => p.open_table(s, &schema, &table),
         Some(Act::PickTable(s, schema, table)) => p.toggle_picked_table(s, &schema, &table),
         Some(Act::ExportTable(s, schema, table)) => p.export_tables(s, &schema, &table),
+        Some(Act::Expand(key, open)) => p.set_explorer_expanded(&key, open),
         None => {}
     }
 }
@@ -499,6 +501,10 @@ fn group(
             for t in tables {
                 let what = || (session, schema.to_owned(), t.name.clone());
                 match table_row(ui, p, session, schema, t) {
+                    Some(TableClick::Toggle(open)) => {
+                        let (s, schema, table) = what();
+                        *act = Some(Act::Expand(ExplorerKey::Table(s, schema, table), open));
+                    }
                     Some(TableClick::Open) => {
                         let (s, schema, table) = what();
                         *act = Some(Act::OpenTable(s, schema, table));
@@ -513,19 +519,62 @@ fn group(
                     }
                     None => {}
                 }
+                if p.is_table_expanded(session, schema, &t.name) {
+                    columns(ui, p, session, schema, &t.name);
+                }
             }
         });
 }
 
 enum TableClick {
+    Toggle(bool),
     Open,
     Pick,
     Export,
 }
 
+/// The columns of an unfolded table: name, type, whether it may be NULL and whether it is part
+/// of the primary key.
+fn columns(ui: &mut egui::Ui, p: &Presenter, session: SessionId, schema: &str, table: &str) {
+    let pal = *theme::palette(ui);
+    for column in p.table_columns(session, schema, table) {
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 20.0), Sense::hover());
+        if !ui.is_rect_visible(rect) {
+            continue;
+        }
+        let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+        let font = egui::FontId::proportional(12.0);
+        if column.primary {
+            painter.text(
+                rect.left_center() + egui::vec2(22.0, 0.0),
+                egui::Align2::LEFT_CENTER,
+                "PK",
+                egui::FontId::proportional(9.5),
+                pal.accent,
+            );
+        }
+        let name = painter.text(
+            rect.left_center() + egui::vec2(42.0, 0.0),
+            egui::Align2::LEFT_CENTER,
+            &column.name,
+            font.clone(),
+            pal.text,
+        );
+        painter.text(
+            egui::pos2(name.right() + 8.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            column.detail(),
+            font,
+            pal.text_muted,
+        );
+        response.on_hover_text(column.spoken());
+    }
+}
+
 /// One table. A click opens `SELECT * ... LIMIT 100` in the editor (without running it), a
-/// Ctrl+click picks it for exporting with others, the context menu exports; the tooltip lists
-/// the columns.
+/// Ctrl+click picks it for exporting with others, the context menu exports; the arrow unfolds
+/// the columns, which the tooltip lists too.
 fn table_row(
     ui: &mut egui::Ui,
     p: &Presenter,
@@ -539,6 +588,13 @@ fn table_row(
         || p.explorer_selected.as_ref() == Some(&(session, schema.to_owned(), table.name.clone()));
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), Sense::click());
+    // A server may have thousands of tables: only those in view are drawn.
+    if !ui.is_rect_visible(rect) {
+        return None;
+    }
+    let arrow = egui::Rect::from_min_size(rect.min, egui::vec2(18.0, rect.height()));
+    let open = p.is_table_expanded(session, schema, &table.name);
+    let toggle = ui.interact(arrow, response.id.with("arrow"), Sense::click());
     if selected || response.hovered() {
         let fill = if selected {
             pal.accent_soft
@@ -549,15 +605,24 @@ fn table_row(
             .rect_filled(rect, egui::CornerRadius::same(6), fill);
     }
     let color = if selected { pal.accent } else { pal.text };
+    if !table.columns.is_empty() {
+        ui.painter().text(
+            arrow.center(),
+            egui::Align2::CENTER_CENTER,
+            if open { "\u{23F7}" } else { "\u{23F5}" },
+            egui::FontId::proportional(9.0),
+            pal.text_muted,
+        );
+    }
     ui.painter().text(
-        rect.left_center() + egui::vec2(8.0, 0.0),
+        rect.left_center() + egui::vec2(20.0, 0.0),
         egui::Align2::LEFT_CENTER,
         if picked { "\u{2714}" } else { "\u{25A6}" },
         egui::FontId::proportional(13.0),
         pal.text_muted,
     );
     ui.painter().text(
-        rect.left_center() + egui::vec2(30.0, 0.0),
+        rect.left_center() + egui::vec2(40.0, 0.0),
         egui::Align2::LEFT_CENTER,
         &table.name,
         egui::FontId::proportional(13.0),
@@ -570,6 +635,9 @@ fn table_row(
             TableClick::Open
         }
     });
+    if toggle.clicked() && !table.columns.is_empty() {
+        click = Some(TableClick::Toggle(!open));
+    }
     response.context_menu(|ui| {
         let n = p.export_table_count(session, schema, &table.name);
         let label = if n > 1 {
@@ -593,20 +661,10 @@ fn table_row(
     });
     response.on_hover_ui(|ui| {
         ui.label(RichText::new(&table.name).strong());
-        for col in &table.columns {
-            let pk = if table.primary_key.contains(&col.name) {
-                "  PK"
-            } else {
-                ""
-            };
-            let null = if col.nullable { "" } else { "  NOT NULL" };
-            ui.label(format!("{}  {}{pk}{null}", col.name, col.data_type.0));
+        for column in p.table_columns(session, schema, &table.name) {
+            ui.label(column.spoken());
         }
     });
     click
 }
 
-#[allow(dead_code)]
-fn _frame_margin() -> Margin {
-    Margin::ZERO
-}

@@ -7,7 +7,7 @@
 use eframe::egui::{self, Frame, Key, Margin, RichText, Stroke};
 
 use crate::theme;
-use client_core::ai::{AiMode, AiRunState};
+use client_core::ai::{AiMode, AiRunState, draft_summary};
 use client_core::keymap::Action;
 use client_core::presenter::Presenter;
 
@@ -70,17 +70,7 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
                         }
                         Some((prompt, AiRunState::Done(reply))) => {
                             ui.label(RichText::new(prompt).strong());
-                            let first = reply
-                                .explanation
-                                .lines()
-                                .find(|l| !l.trim().is_empty())
-                                .unwrap_or("");
-                            let summary = match (&reply.sql, &reply.warning) {
-                                (_, Some(w)) => format!("Draft ready \u{00B7} {w}"),
-                                (Some(_), None) if first.is_empty() => "Draft ready.".to_owned(),
-                                (Some(_), None) => format!("Draft ready \u{00B7} {first}"),
-                                (None, None) => first.to_owned(),
-                            };
+                            let summary = draft_summary(reply);
                             ui.label(
                                 RichText::new(format!(
                                     "{summary}  Your query stays unchanged until you insert."
