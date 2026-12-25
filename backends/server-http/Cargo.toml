@@ -24,7 +24,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net"] }
 tower-http = { version = "0.7", default-features = false, features = ["fs", "compression-gzip", "compression-br"] }
 # The WebSocket itself: upgraded here rather than by axum, so that the first message is read
 # under its own small limit before the large one applies. axum already depends on all three.
-tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 hyper = "1"
 hyper-util = { version = "0.1", features = ["tokio"] }
 # Reading and writing one WebSocket beside each other.
@@ -36,6 +36,6 @@ sha2 = "0.11"
 test-support = { path = "../../testing/test-support" }
 tempfile = "3"
 # A WebSocket client for the tests.
-tokio-tungstenite = { version = "0.29", features = ["connect"] }
+tokio-tungstenite = { version = "0.30", features = ["connect"] }
 futures = "0.3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "net", "test-util"] }
