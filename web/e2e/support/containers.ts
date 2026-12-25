@@ -26,6 +26,7 @@ async function postgres(): Promise<StartedTestContainer> {
     .withExposedPorts(5432)
     // Over TCP, which the server only listens on once it has finished initialising.
     .withWaitStrategy(Wait.forSuccessfulCommand("pg_isready -h 127.0.0.1 -U postgres"))
+    .withStartupTimeout(180_000)
     .start();
   const psql = (database: string) => ["psql", "-v", "ON_ERROR_STOP=1", "-q", "-U", "postgres", "-d", database];
   await run(c, psql("postgres"), postgresSeed(LIMITED_PASSWORD));

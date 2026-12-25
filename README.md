@@ -8,8 +8,8 @@
 [![Rust edition](https://img.shields.io/badge/rust-edition%202024-orange?logo=rust)](https://doc.rust-lang.org/edition-guide/rust-2024/)
 [![Last commit](https://img.shields.io/github/last-commit/merkio/fathom)](https://github.com/merkio/fathom/commits/main)
 
-A desktop database client written in Rust ([egui](https://github.com/emilk/egui)), with
-optional LLM assistance. It connects to PostgreSQL, MySQL/MariaDB, ClickHouse and SQLite. New databases and LLM providers plug in as separate crates.
+A database client written in Rust: a desktop app ([egui](https://github.com/emilk/egui)) and a
+server with a web UI, with optional LLM assistance. It connects to PostgreSQL, MySQL/MariaDB, ClickHouse and SQLite. New databases and LLM providers plug in as separate crates.
 
 > **Status:** under development. See `PROGRESS.md` for which milestones are done and what has
 > been verified (and against what).
@@ -355,6 +355,20 @@ Completion has a timed test (under 5 ms per keystroke with 100,000 columns and a
 script, asserted in release builds):
 `cargo test --release -p sql-tools --test speed -- --nocapture`.
 
+The web UI's tests are in `web/` (after `apps/sql-wasm/build.sh` and `pnpm install`):
+
+```sh
+pnpm lint && pnpm typecheck && pnpm test       # no server or database needed
+cargo build -p server && pnpm build && pnpm e2e    # Playwright against the real server
+```
+
+The end-to-end tests start PostgreSQL 18, MySQL 8.4 and ClickHouse with testcontainers and give
+every test a `fathom-server` with a fresh data directory. They need Chromium for the pinned
+Playwright (`pnpm exec playwright install chromium`). With Podman set
+`DOCKER_HOST=unix:///run/user/$UID/podman/podman.sock` (and `TESTCONTAINERS_RYUK_DISABLED=true` if
+Ryuk does not start). Traces and screenshots of failed tests are in `web/test-results/`.
+`FATHOM_SCREENSHOTS=1 pnpm e2e screens` photographs every screen in both themes.
+
 TLS tests additionally need `FATHOM_TEST_PG_TLS_CA` and `FATHOM_TEST_PG_TLS_OTHER_CA` (paths to a
 CA that signed the server certificate, and to an unrelated CA); without them they skip.
 
@@ -369,6 +383,7 @@ core/ports         traits integrations implement, registries
 core/sql-tools     pure SQL lexer, completion, signatures, diagnostics, edit statements (also wasm)
 apps/sql-wasm      sql-tools for JavaScript editors
 core/application   use cases, prompt building
+web/               the Vue web UI: speaks the protocol; not part of the Cargo workspace
 integrations/      db-*, llm-*, export-*, storage-sqlite, secrets-* (each implements ports; never each other)
 db-*          database adapters (postgres, mysql/mariadb, sqlite)   -> implement DatabaseDriver
 llm-*         LLM adapters (anthropic, openai, ollama) -> implement LlmProvider
@@ -393,15 +408,21 @@ was added exactly this way). **Adding an LLM provider** is the same with `LlmPro
 cargo run -p server            # http://127.0.0.1:8787/#token=<printed once on stderr>
 ```
 
-To use it from a browser, build the web front end (WebAssembly) and let the server serve it:
+To use it from a browser, build the web UI and let the server serve it:
 
 ```sh
-(cd apps/web && trunk build --release)       # needs `trunk` and the wasm32-unknown-unknown target
-FATHOM_WEB_DIR=apps/web/dist cargo run -p server
+apps/sql-wasm/build.sh                       # needs the wasm32-unknown-unknown target and wasm-bindgen 0.2.130
+(cd web && pnpm install --frozen-lockfile && pnpm build)   # Node 22.22+; without pnpm: npx pnpm@10.34.10
+FATHOM_WEB_DIR=web/dist cargo run -p server
 ```
 
-Open the printed address; the page reads the token from `#token=` and connects back to the server.
-(A Vue web UI that replaces this build is being written; see `PROGRESS.md`.)
+Open the printed address. The page takes the token from `#token=`, removes it from the address bar
+and keeps it for that browser tab only (`sessionStorage`); opened without one, it asks. See
+[The web UI](#the-web-ui).
+
+The older browser build of the egui app (`cd apps/web && trunk build --release`, then
+`FATHOM_WEB_DIR=apps/web/dist`) still works and has the features the web UI does not have yet; it
+is removed once the web UI has them all.
 
 It listens on localhost only and refuses other addresses unless `FATHOM_SERVER_ALLOW_REMOTE=1`
 (the connection is plain text and carries database passwords: put TLS in front). Every front end
@@ -412,6 +433,40 @@ one message of at most 16 KiB, and only 64 such connections (16 from one address
 once. `GET /healthz` answers `ok` without a token, for
 containers. Files are served with a strict Content-Security-Policy, `nosniff`, no framing,
 compression, and caching by name (hashed assets for good, pages never).
+
+### The web UI
+
+A Vue app in [`web/`](web). It has connections (also declared ones), the explorer (lazy, for
+thousands of tables), databases per tab, tabs that come back, the editor with the same completion,
+signature help, snippets and underlines as the desktop (`sql-tools` compiled to WebAssembly, so
+nothing is sent while you type), the result grid with row editing and review, history, saved
+queries, and light, dark and system themes. **Not in it yet:** exports, `.sql` scripts, backup and
+restore, storage connections, the AI assistant and inline suggestions, the command palette, and
+configurable shortcuts ([`docs/PARITY.md`](docs/PARITY.md)).
+
+It follows the desktop's rules: SQL only runs in the database its tab shows, staged edits are
+dropped only after you agree, and Refresh repeats plain reads only. When the connection to the
+server is lost it says so, reconnects, and opens again what was open. **Nothing is run again**: a
+statement that was running is shown as of unknown outcome. Passwords typed in a browser are lost
+when the server restarts, so those connections wait until you enter them again.
+
+| Keys | |
+|---|---|
+| Ctrl/Cmd+Enter, Ctrl/Cmd+S | run, save the query |
+| Ctrl+Space, Tab, Enter, Esc | suggestions, as on the desktop (above). Esc then Tab leaves the editor |
+| Ctrl/Cmd+Shift+Enter | review staged row changes |
+| Explorer | arrows, Enter, a letter to jump, Shift+F10 for the menu |
+| Results | arrows, Space ticks, Enter edits or shows a value, Alt+Enter shows it, Ctrl/Cmd+C copies, Delete marks ticked rows, Alt+Left/Right resizes the column |
+| Query tabs | arrows, Delete closes |
+
+Panel sizes are kept by the browser; the theme and which panels show are kept on the server, like
+the desktop's. Every browser tab keeps its own editor tabs in memory and writes them to the server,
+so with two tabs on the same connection the one that wrote last is restored.
+
+To work on it, run a server and `pnpm dev` in `web/` (it passes `/ws` on to
+`http://127.0.0.1:8787`, or `FATHOM_DEV_SERVER`). `src/protocol` is the connection (no Vue),
+`src/stores` holds the state and rules (a port of `ui/client-core`'s presenter, with its tests),
+`src/views` only draws.
 
 ### What a server does not allow
 
@@ -483,6 +538,8 @@ Every push to any branch and every pull request runs the `CI` workflow; the badg
 | Coverage | `cargo llvm-cov` over the unit **and** database integration tests; uploaded to Codecov. egui drawing code and `main()` are excluded (not testable without a display) |
 | Integration | One job per integration, started with testcontainers: the shared driver contract (and, for PostgreSQL and MySQL/MariaDB, whole exports from a session with state) against PostgreSQL 18 and 16, MySQL 8.4 and 9, MariaDB 11, ClickHouse latest and 25.8, S3 (moto) and S3 (SeaweedFS). On pull requests only the integrations whose crate changed run (changes to `core/`, `testing/` or the build files run all) |
 | sql-wasm | The WebAssembly module built with the pinned `wasm-bindgen` and tested in Node (size and time per call), and the protocol fixtures type-checked against the generated TypeScript |
+| Web UI | ESLint, `vue-tsc`, Vitest and the production build |
+| Web UI (end to end) | Playwright in Chromium against the real server with PostgreSQL, MySQL and ClickHouse; traces and screenshots are uploaded when a test fails |
 | Dependencies | `cargo-deny`: security advisories, licences, banned and unknown sources (also weekly) |
 | Build (macOS, Windows) | Informational until proven green |
 

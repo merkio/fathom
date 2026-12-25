@@ -273,6 +273,83 @@ jobs:
       - run: npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/tsc" typescript@5.9.3
       - run: node backends/protocol/typescript/check-fixtures.mjs "$RUNNER_TEMP/tsc/node_modules/.bin/tsc"
 
+  # The Vue web UI: lint, type check, unit tests (against the real sql-wasm module) and build.
+  web:
+    name: Web UI (lint, types, unit tests, build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          # Exactly the version of the `wasm-bindgen` crate in apps/sql-wasm/Cargo.toml.
+          tool: wasm-bindgen@0.2.130
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.11.1"
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: apps/sql-wasm/build.sh
+      - run: pnpm install --frozen-lockfile
+        working-directory: web
+      - run: pnpm lint
+        working-directory: web
+      - run: pnpm typecheck
+        working-directory: web
+      - run: pnpm test
+        working-directory: web
+      - run: pnpm build
+        working-directory: web
+
+  # Playwright in Chromium against the real fathom-server serving the built app, with
+  # PostgreSQL, MySQL and ClickHouse started by testcontainers (Docker on the runner).
+  web-e2e:
+    name: Web UI (end to end)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@0.2.130
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.11.1"
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: cargo build -p server --locked
+      - run: apps/sql-wasm/build.sh
+      - run: pnpm install --frozen-lockfile
+        working-directory: web
+      - run: pnpm build
+        working-directory: web
+      - run: pnpm exec playwright install --with-deps chromium
+        working-directory: web
+      - run: pnpm e2e
+        working-directory: web
+      # Traces and screenshots of failed tests.
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: playwright-results
+          path: |
+            web/test-results/
+            web/playwright-report/
+          retention-days: 14
+
   audit:
     name: Dependencies (cargo-deny)
     runs-on: ubuntu-latest
