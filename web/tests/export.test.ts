@@ -318,6 +318,13 @@ describe("storage connections", () => {
     expect(storage.form).toBeNull();
     expect(storage.dialog?.selected).toBe("Mine");
 
+    // Esc leaves the form first, then the dialog.
+    storage.newForm("s3");
+    expect(storage.back()).toBe(true);
+    expect(storage.form).toBeNull();
+    expect(storage.dialog).not.toBeNull();
+    expect(storage.back()).toBe(false);
+
     storage.edit("Local exports");
     expect(storage.form).toBeNull();
     storage.edit("Analytics archive");
@@ -424,6 +431,11 @@ describe("scripts", () => {
     h.handle({ Scripts: { destination: "Local exports", result: { Ok: listing("a.sql", "b.sql") } } });
     h.take();
     scripts.confirmDeletion();
+    expect(scripts.back()).toBe(false);
+    scripts.requestDelete("a.sql");
+    // Esc takes back the question, not the dialog.
+    expect(scripts.back()).toBe(true);
+    expect(scripts.dialog).not.toBeNull();
     scripts.requestDelete("a.sql");
     scripts.cancelDelete();
     scripts.confirmDeletion();

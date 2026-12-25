@@ -138,6 +138,13 @@ export const useScripts = defineStore("scripts", () => {
     if (dialog.value) dialog.value.confirmDelete = null;
   }
 
+  /** Esc inside the dialog: takes back the question, if one is asked. */
+  function back(): boolean {
+    if (!dialog.value?.confirmDelete) return false;
+    cancelDelete();
+    return true;
+  }
+
   function confirmDeletion(): void {
     const d = dialog.value;
     if (!d) return;
@@ -225,6 +232,7 @@ export const useScripts = defineStore("scripts", () => {
     open,
     requestDelete,
     cancelDelete,
+    back,
     confirmDeletion,
     onSaved,
     onScripts,

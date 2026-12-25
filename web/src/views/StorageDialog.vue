@@ -26,7 +26,7 @@ function add(kind: string): void {
 </script>
 
 <template>
-  <AppDialog title="Storage connections" width="860px" @close="storage.close()">
+  <AppDialog title="Storage connections" width="860px" :back="storage.back" @close="storage.close()">
     <template #subtitle>
       <p class="muted">
         Destinations for exports, SQL scripts and backups. Separate from your database connections.

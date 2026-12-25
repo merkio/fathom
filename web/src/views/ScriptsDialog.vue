@@ -22,7 +22,7 @@ const note = computed((): [string, string] | null => {
 </script>
 
 <template>
-  <AppDialog :title="saving ? 'Save to storage' : 'Open from storage'" width="600px" @close="scripts.close()">
+  <AppDialog :title="saving ? 'Save to storage' : 'Open from storage'" width="600px" :back="scripts.back" @close="scripts.close()">
     <template #subtitle>
       <p class="muted">
         {{

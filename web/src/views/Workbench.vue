@@ -66,11 +66,10 @@ const selected = computed(() => workspace.tab(workspace.selected));
 const waiting = computed(() => (server.link.kind === "waiting" ? server.link : null));
 const dialogOpen = () => !!document.querySelector("dialog[open]");
 
-const actions: Record<Exclude<Action, "autocomplete" | "stage_deletion">, () => void> = {
+const actions: Record<Exclude<Action, "autocomplete" | "stage_deletion" | "command_palette">, () => void> = {
   run_query: () => workspace.selected !== null && workspace.run(workspace.selected),
   review_changes: () => workspace.selected !== null && grid.openReview(workspace.selected),
   save_query: () => saved.saveCurrent(),
-  command_palette: () => palette.open(),
   export_data: () => ex.openDialog(),
   focus_mode: () => layout.focusMode(),
   toggle_explorer: () => layout.toggle("explorer"),
@@ -88,11 +87,15 @@ const actions: Record<Exclude<Action, "autocomplete" | "stage_deletion">, () => 
 function onKey(event: KeyboardEvent): void {
   const action = keys.actionOf(event);
   if (action === null || action === "autocomplete" || action === "stage_deletion") return;
+  // The palette comes over any dialog, as in the presenter.
+  if (action === "command_palette") {
+    event.preventDefault();
+    event.stopPropagation();
+    if (palette.state) palette.close();
+    else palette.open();
+    return;
+  }
   if (dialogOpen()) {
-    if (action === "command_palette" && palette.state) {
-      event.preventDefault();
-      palette.close();
-    }
     // The browser's own meaning (saving the page) is never wanted.
     if (action === "save_query") event.preventDefault();
     return;

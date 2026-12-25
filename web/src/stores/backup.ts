@@ -481,6 +481,13 @@ export const useBackup = defineStore("backup", () => {
     if (restore.value) restore.value.confirmDelete = false;
   }
 
+  /** Esc inside the restore dialog: takes back the question, if one is asked. */
+  function backRestore(): boolean {
+    if (!restore.value?.confirmDelete) return false;
+    cancelDelete();
+    return true;
+  }
+
   function confirmDeletion(): void {
     const d = restore.value;
     if (!d?.confirmDelete) return;
@@ -569,6 +576,7 @@ export const useBackup = defineStore("backup", () => {
     onSessionsReopened,
     requestDelete,
     cancelDelete,
+    backRestore,
     confirmDeletion,
     onBackups,
     onBackupDeleted,

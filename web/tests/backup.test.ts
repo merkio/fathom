@@ -203,6 +203,13 @@ describe("restore", () => {
     const c = restoring();
     c.backup.confirmDeletion();
     expect(c.h.take()).toEqual([]);
+    // Esc takes back the question, not the dialog.
+    expect(c.backup.backRestore()).toBe(false);
+    c.backup.requestDelete();
+    expect(c.backup.backRestore()).toBe(true);
+    expect(c.backup.restore).not.toBeNull();
+    c.backup.confirmDeletion();
+    expect(c.h.take()).toEqual([]);
     c.backup.requestDelete();
     c.backup.confirmDeletion();
     expect(c.h.take()).toEqual([{ DeleteBackup: { destination: "Backups", path: "p" } }]);
