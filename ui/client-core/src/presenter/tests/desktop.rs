@@ -129,6 +129,19 @@ fn a_shortcut_does_not_run_the_statement_behind_a_dialog() {
 }
 
 #[test]
+fn the_list_of_jobs_does_not_hold_back_the_run_shortcut() {
+    let (mut p, _, _, tab) = connected();
+    p.tab_mut(tab).expect("tab").text = "select 1".into();
+    p.jobs_open = true;
+    assert_eq!(p.top_dialog(), Some(Dialog::Jobs));
+    p.perform(Action::RunQuery);
+    assert!(matches!(
+        p.take_commands().as_slice(),
+        [Command::Execute { .. }]
+    ));
+}
+
+#[test]
 fn parts_a_front_end_does_not_draw_are_not_offered() {
     let mut p = presenter();
     p.features = Features {

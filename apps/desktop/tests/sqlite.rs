@@ -7,8 +7,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use application::ports::SystemClock;
 use application::export::Encoders;
+use application::ports::SystemClock;
 use application::registry::{BackupRegistry, DestinationRegistry, DriverRegistry, LlmRegistry};
 use application::usecases::{ExecuteOptions, Ports, StorageConnections, UseCases};
 use client_core::{Keymap, Presenter};
@@ -274,9 +274,7 @@ fn rows_of(file: &Path, sql: &str) -> Vec<Vec<domain::Value>> {
 }
 
 #[gpui_kit::test]
-fn a_table_is_exported_backed_up_to_a_folder_and_restored_into_a_new_file(
-    cx: &mut TestAppContext,
-) {
+fn a_table_is_exported_backed_up_to_a_folder_and_restored_into_a_new_file(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().expect("data directory");
     let original = dir.path().join("notes.db");
     let restored = dir.path().join("restored.db");

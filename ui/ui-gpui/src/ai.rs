@@ -36,6 +36,7 @@ fn watch<V: 'static>(model: &Entity<Model>, cx: &mut Context<V>) -> Subscription
 }
 
 /// The provider and model pickers for one use of the AI.
+#[allow(clippy::too_many_arguments)] // what one of the two uses of the pickers differs in
 fn model_pickers(
     id: &'static str,
     what: &str,

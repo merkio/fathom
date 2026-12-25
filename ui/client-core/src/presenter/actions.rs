@@ -91,8 +91,12 @@ impl Presenter {
             }
             Action::RunQuery => {
                 // A dialog is in front of the editor: its statement is not run unseen. The
-                // list of jobs only reports, and a front end may draw it beside the editor.
-                if self.dialogs().iter().all(|d| *d == Dialog::Jobs)
+                // list of jobs and the preview of an AI request only report, and a front end
+                // may draw them beside the editor.
+                if self
+                    .dialogs()
+                    .iter()
+                    .all(|d| matches!(d, Dialog::Jobs | Dialog::AiPreview))
                     && let Some(tab) = self.selected
                 {
                     self.run(tab);

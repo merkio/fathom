@@ -266,8 +266,8 @@ impl Workbench {
                     act(&self.model, cx, Presenter::open_ai_panel);
                 }
             }
-            // The list of jobs is a dialog here: nothing runs behind it.
-            Action::RunQuery if presenter.top_dialog() == Some(Dialog::Jobs) => {}
+            // Every dialog is in front of the editor here, the lists that only report too.
+            Action::RunQuery if presenter.top_dialog().is_some() => {}
             _ => act(&self.model, cx, |p| p.perform(action)),
         }
         cx.stop_propagation();

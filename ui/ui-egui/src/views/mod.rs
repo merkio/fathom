@@ -537,6 +537,27 @@ mod dialog_tests {
     }
 
     #[test]
+    fn escape_closes_the_preview_of_an_ai_request() {
+        let ctx = context();
+        let mut p = Presenter::new(Vec::new(), Vec::new());
+        p.prefs.side_panel = true;
+        p.right_panel = client_core::presenter::RightPanel::Ai;
+        p.ai.preview = Some(application::usecases::PromptPreview {
+            provider: domain::ProviderId::new("ollama"),
+            model: domain::ModelId::new("small"),
+            template: "explain/1".into(),
+            system: "You explain SQL.".into(),
+            messages: Vec::new(),
+            includes_sample_rows: false,
+            schema_tables_sent: 0,
+            schema_tables_total: 0,
+        });
+        assert!(shown(&draw(&ctx, &mut p), "You explain SQL."));
+        frame(&ctx, &mut p, vec![escape()]);
+        assert!(p.ai.preview.is_none());
+    }
+
+    #[test]
     fn a_table_unfolds_to_its_columns_also_among_thousands() {
         let ctx = context();
         let mut p = Presenter::new(
