@@ -72,10 +72,10 @@ fn model_pickers(
         };
     let shown_provider = provider
         .as_ref()
-        .map_or_else(|| "none".to_owned(), |p| p.as_str().to_owned());
+        .map_or_else(|| "Choose provider".to_owned(), |p| p.as_str().to_owned());
     let shown_model = model
         .as_ref()
-        .map_or_else(|| "none".to_owned(), |m| m.as_str().to_owned());
+        .map_or_else(|| "Choose model".to_owned(), |m| m.as_str().to_owned());
     div()
         .flex()
         .flex_wrap()
@@ -187,39 +187,38 @@ impl Render for AiProvider {
                     .text_color(p.danger)
             }))
             .when_some(key, |d, set| {
-                d.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(div().flex_1().child(self.key.input("API key")))
-                        .child(
-                            Button::new("save-key")
-                                .outline()
-                                .small()
-                                .label("Save key")
-                                .on_click(telling(&self.model, Presenter::ai_save_key)),
-                        )
-                        .when(set, |d| {
-                            d.child(
-                                Button::new("remove-key")
+                d.child(self.key.input("API key"))
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(
+                                Button::new("save-key")
                                     .outline()
                                     .small()
-                                    .label("Remove")
-                                    .accessibility_label("Remove the API key")
-                                    .on_click(telling(&self.model, Presenter::ai_clear_key)),
+                                    .label("Save key")
+                                    .on_click(telling(&self.model, Presenter::ai_save_key)),
                             )
-                        }),
-                )
-                .child(note(
-                    if set {
-                        "An API key is saved; enter a new one to replace it."
-                    } else {
-                        "No API key yet."
-                    },
-                    cx,
-                ))
-                .children(secrets.map(|s| note(s, cx)))
+                            .when(set, |d| {
+                                d.child(
+                                    Button::new("remove-key")
+                                        .outline()
+                                        .small()
+                                        .label("Remove")
+                                        .accessibility_label("Remove the API key")
+                                        .on_click(telling(&self.model, Presenter::ai_clear_key)),
+                                )
+                            }),
+                    )
+                    .child(note(
+                        if set {
+                            "An API key is saved; enter a new one to replace it."
+                        } else {
+                            "No API key yet."
+                        },
+                        cx,
+                    ))
+                    .children(secrets.map(|s| note(s, cx)))
             })
     }
 }
@@ -256,6 +255,7 @@ impl Render for InlineSettings {
             .gap_2()
             .child(
                 Checkbox::new("inline-enabled")
+                    .small()
                     .checked(settings.enabled)
                     .label("Suggest completions as I type (off by default)")
                     .accessibility_label("Suggest completions as I type (off by default)")
@@ -558,6 +558,7 @@ impl Render for AiPanel {
             })
             .child(
                 Checkbox::new("share-rows")
+                    .small()
                     .checked(include)
                     .label(SHARE_ROWS)
                     .accessibility_label(SHARE_ROWS)

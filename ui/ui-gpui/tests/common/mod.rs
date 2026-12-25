@@ -326,6 +326,20 @@ impl<'a, C: Context> Harness<'a, C> {
         self.pointer(label, MouseButton::Left, 1);
     }
 
+    /// Clicks the leftmost element with this label: an entry of the explorer's menu, where a
+    /// button of the results is called the same.
+    pub fn press_on_leftmost(&mut self, label: &str) {
+        let at = self
+            .labelled(label)
+            .iter()
+            .map(|e| e.bounds().center())
+            .min_by(|a, b| f32::from(a.x).total_cmp(&f32::from(b.x)));
+        match at {
+            Some(at) => self.click_point(at, MouseButton::Left, 1),
+            None => panic!("nothing is labelled `{label}`"),
+        }
+    }
+
     pub fn right_click_on(&mut self, label: &str) {
         self.pointer(label, MouseButton::Right, 1);
     }
@@ -426,6 +440,25 @@ impl<'a, C: Context> Harness<'a, C> {
                     position: at,
                     pressed_button: None,
                     modifiers: Modifiers::default(),
+                }),
+                cx,
+            );
+        });
+        self.draw();
+    }
+
+    /// Turns the wheel over an element: a negative `dy` shows what is further down.
+    pub fn scroll_on(&mut self, label: &str, dy: f32) {
+        let at = self.point_of(label);
+        self.window_update(|window, cx| {
+            window.dispatch_event(
+                PlatformInput::Scroll(gpui_kit::ScrollEvent {
+                    position: at,
+                    delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
+                        gpui_kit::px(0.),
+                        gpui_kit::px(dy),
+                    )),
+                    ..Default::default()
                 }),
                 cx,
             );

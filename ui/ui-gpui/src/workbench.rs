@@ -362,6 +362,7 @@ impl Workbench {
                 .child(
                     div()
                         .id("dialog-body")
+                        .text_size(px(theme::BODY))
                         .max_h(window.viewport_size().height - px(110.))
                         .overflow_y_scroll()
                         .child(built.view.clone()),
@@ -861,6 +862,7 @@ impl Render for Workbench {
             .flex_col()
             .bg(p.bg)
             .text_color(p.text)
+            .text_size(px(theme::BODY))
             // Where the window system draws no title bar (some Wayland desktops), the window
             // draws its own, with the buttons to minimise, maximise and close it.
             .when(

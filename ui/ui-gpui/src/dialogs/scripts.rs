@@ -85,10 +85,12 @@ impl Scripts {
             row.child(
                 div().flex_1().min_w_0().child(
                     Button::new(("open-script", ix))
-                        .link()
+                        .ghost()
                         .small()
-                        .label(f.path.clone())
+                        .w_full()
+                        .justify_start()
                         .accessibility_label(f.path.clone())
+                        .child(div().w_full().truncate().child(f.path.clone()))
                         .disabled(working)
                         .on_click(telling(&self.model, move |p| p.open_script(&open))),
                 ),

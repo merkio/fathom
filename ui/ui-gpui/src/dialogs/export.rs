@@ -201,6 +201,7 @@ impl Export {
                 let model = self.model.clone();
                 out.push(
                     Checkbox::new("confirm-rerun")
+                        .small()
                         .checked(confirm)
                         .label("Execute this statement again")
                         .accessibility_label("Execute this statement again")

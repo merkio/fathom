@@ -435,29 +435,6 @@ fn row(
                 ),
         );
     }
-    if let ExplorerKey::Table(session, schema, table) = &item.key {
-        let (model, session, schema, table) =
-            (model.clone(), *session, schema.clone(), table.clone());
-        line = line.tooltip(move |window, cx| {
-            let columns: Vec<String> = model
-                .read(cx)
-                .presenter()
-                .table_columns(session, &schema, &table)
-                .iter()
-                .map(client_core::presenter::ColumnRow::spoken)
-                .collect();
-            let title = table.clone();
-            Tooltip::element(move |_, _| {
-                div()
-                    .child(div().font_semibold().child(title.clone()))
-                    .children(columns.iter().take(40).cloned().map(|c| div().child(c)))
-                    .when(columns.len() > 40, |d| {
-                        d.child(format!("and {} more", columns.len() - 40))
-                    })
-            })
-            .build(window, cx)
-        });
-    }
     if matches!(item.kind, ExplorerKind::Note { .. }) {
         let message = item.label.clone();
         line = line.tooltip(move |window, cx| Tooltip::new(message.clone()).build(window, cx));
@@ -469,6 +446,7 @@ fn row(
         });
     }
     ListItem::new(("explorer-item", ix))
+        .text_size(px(theme::BODY))
         .py_0()
         .px_1()
         .rounded(px(6.))

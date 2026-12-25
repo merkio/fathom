@@ -32,6 +32,7 @@ impl Render for Settings {
         let switch = |id: &'static str, label: &'static str, on: bool, f: fn(&mut Presenter)| {
             let model = self.model.clone();
             Checkbox::new(id)
+                .small()
                 .checked(on)
                 .label(label)
                 .accessibility_label(label)

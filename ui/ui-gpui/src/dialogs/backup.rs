@@ -43,6 +43,7 @@ fn ticks(
                 let (model, toggle) = (model.clone(), toggle.clone());
                 div().h(px(ROW)).flex().items_center().child(
                     Checkbox::new((id, ix))
+                        .small()
                         .checked(on)
                         .label(label.clone())
                         .accessibility_label(label)
@@ -147,6 +148,7 @@ impl Render for Backup {
                     let model = self.model.clone();
                     options_views.push(
                         Checkbox::new("choose-tables")
+                            .small()
                             .checked(dialog.choose_tables)
                             .label("Only chosen tables")
                             .accessibility_label("Only chosen tables")
@@ -360,6 +362,7 @@ impl Restore {
             let model = self.model.clone();
             out.push(
                 Checkbox::new("restore-owners")
+                    .small()
                     .checked(owners)
                     .label("Also restore owners and privileges")
                     .accessibility_label("Also restore owners and privileges")

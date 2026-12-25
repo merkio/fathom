@@ -239,7 +239,7 @@ fn a_key_is_saved_and_never_shown_again(cx: &mut TestAppContext) {
     let mut h = Harness::start(cx, start());
     h.connected();
     panel(&mut h);
-    h.press_on("Assistant provider: none");
+    h.press_on("Assistant provider: Choose provider");
     h.press_on("openai");
     assert!(
         h.asked()

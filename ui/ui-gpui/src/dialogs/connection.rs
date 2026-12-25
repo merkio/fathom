@@ -209,6 +209,7 @@ impl Render for Form {
                 .child(note(secrets, cx))
                 .child(
                     Checkbox::new("read-only")
+                        .small()
                         .checked(read_only)
                         .label("Read-only: only allow plain reads (blocks writes and DDL)")
                         .on_change(cx.listener(|this, checked: &bool, _, cx| {
