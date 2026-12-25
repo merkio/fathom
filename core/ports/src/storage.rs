@@ -70,7 +70,16 @@ pub struct StoredFile {
     pub path: String,
     #[serde(with = "domain::wire::text")]
     pub size: u64,
+    #[serde(serialize_with = "since_epoch_only")]
     pub modified: Option<SystemTime>,
+}
+
+/// A time before 1970 cannot be written; it is left out rather than failing the whole message.
+fn since_epoch_only<S: serde::Serializer>(
+    time: &Option<SystemTime>,
+    s: S,
+) -> Result<S::Ok, S::Error> {
+    time.filter(|t| *t >= SystemTime::UNIX_EPOCH).serialize(s)
 }
 
 /// The files under a folder.

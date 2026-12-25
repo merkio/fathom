@@ -19,6 +19,7 @@ use crate::backup::{
 };
 use crate::error::UseCaseError;
 use crate::error_text::describe;
+use crate::gate::Gate;
 use crate::ports::registry::BackupRegistry;
 use crate::ports::storage::write_file;
 use crate::ports::{
@@ -182,7 +183,7 @@ impl BackupHistoryRepository for NoBackupHistory {
 pub struct Backups {
     engines: Arc<BackupRegistry>,
     connections: Arc<dyn ConnectionRepository>,
-    secrets: Arc<dyn SecretStore>,
+    gate: Gate,
     history: Arc<dyn BackupHistoryRepository>,
     clock: Arc<dyn Clock>,
 }
@@ -220,10 +221,15 @@ impl Backups {
         Self {
             engines,
             connections,
-            secrets,
+            gate: Gate::open(secrets),
             history,
             clock,
         }
+    }
+
+    pub(crate) fn with_gate(mut self, gate: Gate) -> Self {
+        self.gate = gate;
+        self
     }
 
     async fn target(&self, id: ConnectionId) -> Result<Target, UseCaseError> {
@@ -238,10 +244,8 @@ impl Backups {
                 profile.driver_kind.as_str()
             ))
         })?;
-        let password = match &profile.secret_ref {
-            Some(key) => self.secrets.get(key).await?,
-            None => None,
-        };
+        self.gate.allow(&profile)?;
+        let password = self.gate.password(&profile, None).await?;
         Ok(Target {
             engine,
             access: ServerAccess { profile, password },

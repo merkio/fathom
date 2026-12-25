@@ -5,7 +5,10 @@ use std::sync::Arc;
 
 use domain::{DriverKind, ProviderId};
 
+use crate::declared::{DeclaredConnections, WithDeclared};
 use crate::export::Encoders;
+use crate::gate::Gate;
+use crate::policy::Policy;
 use crate::ports::{
     BackupHistoryRepository, Clock, ConnectionRepository, QueryHistoryRepository,
     SavedQueryRepository, SecretStore, SettingsRepository,
@@ -15,7 +18,7 @@ use crate::usecases::{
     AiSettingsStore, ApiKeys, ApplyChanges, Assistant, Backups, BrowseSchema, CloseSession,
     DeleteConnection, ExecuteOptions, ExecuteQuery, ExplorerVisibilityStore, ListConnections,
     ListModels, NoBackupHistory, OpenSession, QueryHistory, SaveConnection, SavedQueries,
-    SetDefaultDatabase, StorageConnections, SuggestInline, TabsStore, TestConnection, UiPrefsStore,
+    SetDefaultDatabase, StorageConnections, StorageKindForm, SuggestInline, TabsStore, TestConnection, UiPrefsStore,
 };
 
 /// The adapters (as ports) the use cases need.
@@ -28,6 +31,25 @@ pub struct Ports {
     pub providers: Arc<LlmRegistry>,
     pub settings: Arc<dyn SettingsRepository>,
     pub saved_queries: Arc<dyn SavedQueryRepository>,
+}
+
+/// Which machine the use cases run on, and what its configuration declares.
+#[derive(Default)]
+pub struct HostRules {
+    pub policy: Policy,
+    pub declared: Arc<DeclaredConnections>,
+}
+
+/// What a front end has to know about the machine to offer only what works there.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct HostInfo {
+    /// A server that front ends reach over the network: no SQLite connections, no options
+    /// that name files, socket paths or AWS profiles from a front end.
+    pub hosted: bool,
+    /// Typed passwords and keys are still there after a restart.
+    pub secrets_persist: bool,
+    /// The storage kinds a front end may add, each with its form.
+    pub storage_kinds: Vec<StorageKindForm>,
 }
 
 /// Token budget for the schema part of a prompt.
@@ -68,7 +90,7 @@ pub struct UseCases {
     pub explorer_visibility: ExplorerVisibilityStore,
     pub backups: Backups,
     connections: Arc<dyn ConnectionRepository>,
-    secrets: Arc<dyn SecretStore>,
+    gate: Gate,
     clock: Arc<dyn Clock>,
     drivers: Arc<DriverRegistry>,
     providers: Arc<LlmRegistry>,
@@ -76,6 +98,11 @@ pub struct UseCases {
 
 impl UseCases {
     pub fn new(ports: Ports, options: ExecuteOptions) -> Self {
+        Self::hosted_on(HostRules::default(), ports, options)
+    }
+
+    /// [`Self::new`] under the rules of a machine, with the connections declared there.
+    pub fn hosted_on(host: HostRules, ports: Ports, options: ExecuteOptions) -> Self {
         let Ports {
             connections,
             history,
@@ -86,6 +113,15 @@ impl UseCases {
             settings,
             saved_queries,
         } = ports;
+        let gate = Gate {
+            policy: host.policy,
+            declared: host.declared.clone(),
+            secrets: secrets.clone(),
+        };
+        let connections: Arc<dyn ConnectionRepository> = Arc::new(WithDeclared {
+            declared: host.declared,
+            saved: connections,
+        });
         Self {
             backups: Backups::new(
                 Arc::new(BackupRegistry::new()),
@@ -93,17 +129,23 @@ impl UseCases {
                 secrets.clone(),
                 Arc::new(NoBackupHistory),
                 clock.clone(),
-            ),
+            )
+            .with_gate(gate.clone()),
             connections: connections.clone(),
-            secrets: secrets.clone(),
+            gate: gate.clone(),
             clock: clock.clone(),
             list_connections: ListConnections::new(connections.clone()),
-            save_connection: SaveConnection::new(connections.clone(), secrets.clone()),
-            delete_connection: DeleteConnection::new(connections.clone(), secrets.clone()),
-            test_connection: TestConnection::new(drivers.clone(), secrets.clone()),
-            set_default_database: SetDefaultDatabase::new(connections.clone()),
+            save_connection: SaveConnection::new(connections.clone(), secrets.clone())
+                .with_gate(gate.clone()),
+            delete_connection: DeleteConnection::new(connections.clone(), secrets.clone())
+                .with_gate(gate.clone()),
+            test_connection: TestConnection::new(drivers.clone(), secrets.clone())
+                .with_gate(gate.clone()),
+            set_default_database: SetDefaultDatabase::new(connections.clone())
+                .with_gate(gate.clone()),
             tabs: TabsStore::new(settings.clone()),
-            open_session: OpenSession::new(connections, drivers.clone(), secrets.clone()),
+            open_session: OpenSession::new(connections, drivers.clone(), secrets.clone())
+                .with_gate(gate),
             close_session: CloseSession,
             browse_schema: BrowseSchema,
             execute_query: ExecuteQuery::new(history.clone(), clock.clone(), options),
@@ -131,9 +173,35 @@ impl UseCases {
         }
     }
 
+    /// What a front end is told about this machine.
+    pub fn host_info(&self) -> HostInfo {
+        HostInfo {
+            hosted: self.gate.policy.is_hosted(),
+            secrets_persist: self.secrets_persist(),
+            storage_kinds: self.destinations.forms(),
+        }
+    }
+
+    /// The rules of the machine these use cases run on.
+    pub fn policy(&self) -> Policy {
+        self.gate.policy
+    }
+
+    /// Whether typed passwords and keys survive a restart.
+    pub fn secrets_persist(&self) -> bool {
+        self.gate.secrets.persistent()
+    }
+
+    /// What was wrong with connections declared in the configuration.
+    pub fn connection_problems(&self) -> Vec<String> {
+        self.gate.declared.problems().to_vec()
+    }
+
     /// Each connectable database kind with its dialect (keywords, quoting) for the editor.
     pub fn dialects(&self) -> Vec<(DriverKind, domain::Dialect)> {
-        self.drivers.dialects()
+        let mut dialects = self.drivers.dialects();
+        dialects.retain(|(kind, _)| self.gate.policy.driver(kind).is_ok());
+        dialects
     }
 
     /// Sets the backup engines and where the history of backups is kept.
@@ -145,10 +213,11 @@ impl UseCases {
         self.backups = Backups::new(
             Arc::new(engines),
             self.connections.clone(),
-            self.secrets.clone(),
+            self.gate.secrets.clone(),
             history,
             self.clock.clone(),
-        );
+        )
+        .with_gate(self.gate.clone());
         self
     }
 
@@ -193,6 +262,6 @@ impl UseCases {
 
     /// Database kinds that can currently be connected to.
     pub fn driver_kinds(&self) -> Vec<DriverKind> {
-        self.drivers.kinds()
+        self.dialects().into_iter().map(|(kind, _)| kind).collect()
     }
 }

@@ -16,4 +16,8 @@ pub trait SecretStore: Send + Sync {
     async fn set(&self, key: &SecretRef, value: SecretString) -> Result<(), SecretError>;
     /// Deleting a missing key is not an error.
     async fn delete(&self, key: &SecretRef) -> Result<(), SecretError>;
+    /// Whether what is stored is still there after the program restarts.
+    fn persistent(&self) -> bool {
+        false
+    }
 }

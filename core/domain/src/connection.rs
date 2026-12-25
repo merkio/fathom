@@ -60,6 +60,8 @@ impl SecretRef {
 const READ_ONLY_OPTION: &str = "read_only";
 /// Option key for the per-connection inline-suggestion override.
 const INLINE_AI_OPTION: &str = "inline_ai";
+/// Option key marking a connection declared in the configuration file.
+const DECLARED_OPTION: &str = "declared";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConnectionProfile {
@@ -104,6 +106,23 @@ impl ConnectionProfile {
                 .insert(READ_ONLY_OPTION.to_owned(), "true".to_owned());
         } else {
             self.options.remove(READ_ONLY_OPTION);
+        }
+    }
+
+    /// Declared in `fathom.toml`: it cannot be edited or deleted in the app. Set by the
+    /// backend; what a front end sends is ignored.
+    pub fn declared(&self) -> bool {
+        self.options
+            .get(DECLARED_OPTION)
+            .is_some_and(|v| v == "true")
+    }
+
+    pub fn set_declared(&mut self, declared: bool) {
+        if declared {
+            self.options
+                .insert(DECLARED_OPTION.to_owned(), "true".to_owned());
+        } else {
+            self.options.remove(DECLARED_OPTION);
         }
     }
 
