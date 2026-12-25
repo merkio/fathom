@@ -317,3 +317,44 @@ fn tab_moves_between_the_fields_of_a_form(cx: &mut TestAppContext) {
         ("Shop", "db.internal")
     );
 }
+
+/// Every control assistive technology can reach says what it is.
+#[gpui_kit::test]
+fn every_control_has_a_name(cx: &mut TestAppContext) {
+    use gpui_kit::Role;
+    use gpui_kit::test::TestQueryExt as _;
+
+    let mut h = Harness::new(cx);
+    let server = h.connected();
+    h.run(&server, "select * from customers", customers());
+    let unnamed = |h: &mut Harness<'_>| -> Vec<String> {
+        h.window_update(|window, _| {
+            [
+                Role::Button,
+                Role::CheckBox,
+                Role::TextInput,
+                Role::MultilineTextInput,
+                Role::Tab,
+                Role::TreeItem,
+                Role::ListBoxOption,
+                Role::MenuItem,
+            ]
+            .into_iter()
+            .flat_map(|role| window.find_all_by_role(role))
+            .filter(|e| e.visible() && e.label().is_none_or(str::is_empty))
+            .map(|e| format!("{e:?}"))
+            .collect()
+        })
+    };
+    let mut found = unnamed(&mut h);
+    h.press_on("Select row 1");
+    h.click("delete-rows");
+    for open in ["review-changes", "open-palette", "manage-instances"] {
+        h.click(open);
+        found.extend(unnamed(&mut h));
+        h.key("escape");
+    }
+    h.click("add-instance");
+    found.extend(unnamed(&mut h));
+    assert!(found.is_empty(), "{found:#?}");
+}

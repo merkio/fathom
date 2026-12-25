@@ -269,22 +269,25 @@ fn row(
             } else {
                 p.text_muted
             };
-            line.child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .gap_1p5()
-                    .items_center()
-                    .child(
-                        text(&item.label)
-                            .text_color(color)
-                            .when(*current, |d| d.font_bold()),
-                    )
-                    .when_some(item.detail.as_deref(), |d, detail| d.child(small(detail))),
-            )
+            line.child(icon("database").small().text_color(p.text_muted))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .gap_1p5()
+                        .items_center()
+                        .child(
+                            text(&item.label)
+                                .text_color(color)
+                                .when(*current, |d| d.font_bold()),
+                        )
+                        .when_some(item.detail.as_deref(), |d, detail| d.child(small(detail))),
+                )
         }
-        ExplorerKind::Schema => line.child(text(&item.label).flex_1()),
+        ExplorerKind::Schema => line
+            .child(icon("folder").small().text_color(p.text_muted))
+            .child(text(&item.label).flex_1()),
         ExplorerKind::Group { count } => line
             .child(text(&item.label).flex_1().text_color(p.text_muted))
             .child(small(&count.to_string()).pr_1()),

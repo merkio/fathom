@@ -54,6 +54,7 @@ if ! kill -0 "$app" 2>/dev/null; then
     exit 1
 fi
 if command -v import >/dev/null && [ -n "$shot" ]; then
+    mkdir -p "$(dirname "$shot")"
     DISPLAY="$display" import -window root "$shot"
 fi
 cat "$work/app.log"
