@@ -12,7 +12,16 @@ path = "src/main.rs"
 [lints]
 workspace = true
 
+[features]
+# For test builds only: lets `GPUI_KIT_DRIVER` drive the window in-process (pointer, keyboard,
+# screenshots). `src/main.rs` refuses to compile it without debug assertions.
+ui-driver = ["gpui-kit/driver"]
+# The journey of `tests/journey.rs`: the built binary, driven, against servers in containers.
+journey = ["ui-driver"]
+
 [dependencies]
+# Only so that the `ui-driver` feature can switch its driver on; the shell uses `ui-gpui`.
+gpui-kit = { version = "1.1", default-features = false }
 application = { path = "../../core/application" }
 wiring = { path = "../wiring" }
 ui-gpui = { path = "../../ui/ui-gpui" }
@@ -32,6 +41,9 @@ export-parquet = { path = "../../integrations/export/export-parquet" }
 storage-sqlite = { path = "../../integrations/storage/storage-sqlite" }
 secrets-memory = { path = "../../integrations/secrets/secrets-memory" }
 tempfile = "3"
+# The journey: its servers, and the driver's replies.
+testcontainers-modules = { version = "0.15", features = ["blocking"] }
+serde_json = "1"
 # To read the restored file with the driver itself.
 tokio = { version = "1", features = ["rt"] }
 gpui-kit = { version = "1.1", default-features = false, features = ["test-support"] }

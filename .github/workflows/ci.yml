@@ -118,6 +118,42 @@ jobs:
           path: screens/
           retention-days: 14
 
+  # One whole journey through the built fathom-desktop binary per server engine, with pointer
+  # and keyboard input through gpui-kit's driver (a test build: a release build refuses the
+  # feature), on a virtual X display with software Vulkan and servers in containers.
+  gpui-journey:
+    name: GPUI desktop (journey against real servers)
+    needs: gpui
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends
+          libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
+          libfontconfig-dev libfreetype-dev
+          xvfb libvulkan1 mesa-vulkan-drivers imagemagick fonts-dejavu-core
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: gpui
+          save-if: false
+      # Pulled before the clock of a test starts.
+      - run: >-
+          for image in postgres:18 mysql:8.4 clickhouse/clickhouse-server:latest
+          chrislusf/seaweedfs:latest; do docker pull -q "$image"; done
+      - run: cargo test -p desktop --features journey --test journey --locked -- --test-threads=1
+        env:
+          FATHOM_JOURNEY_OUTPUT: ${{ github.workspace }}/journey
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: gpui-journey
+          path: journey/
+          retention-days: 14
+
   coverage:
     name: Coverage
     runs-on: ubuntu-latest
