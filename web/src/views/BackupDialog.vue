@@ -84,7 +84,7 @@ const contents = computed(() =>
       </div>
       <div class="field">
         <label for="backup-folder">Folder path</label>
-        <input id="backup-folder" v-model="dialog.folder" autocomplete="off" placeholder="backups/" />
+        <input id="backup-folder" v-model="dialog.folder" autocomplete="off" placeholder="Optional, e.g. backups/" />
         <p class="small muted">Each database goes to &lt;folder&gt;/&lt;connection&gt;/&lt;database&gt;/&lt;UTC time&gt;/.</p>
       </div>
       <p class="small warn">

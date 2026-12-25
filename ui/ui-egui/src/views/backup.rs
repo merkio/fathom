@@ -35,12 +35,6 @@ fn window<'a>(ctx: &egui::Context, id: &'a str, width: f32) -> egui::Window<'a> 
         )
 }
 
-fn escaped(ctx: &egui::Context, p: &Presenter) -> bool {
-    p.palette.is_none()
-        && p.storage_dialog.is_none()
-        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-}
-
 fn small(ui: &mut egui::Ui, text: impl Into<String>, color: egui::Color32) {
     ui.label(RichText::new(text).size(11.0).color(color));
 }
@@ -83,7 +77,6 @@ fn backup_dialog(ctx: &egui::Context, p: &mut Presenter) {
         return;
     };
     let pal = *theme::palette_for(ctx.theme());
-    let escape = escaped(ctx, p);
     let server = p
         .connections
         .iter()
@@ -179,7 +172,7 @@ fn backup_dialog(ctx: &egui::Context, p: &mut Presenter) {
         );
         ui.add(
             egui::TextEdit::singleline(&mut folder)
-                .hint_text("backups/")
+                .hint_text("Optional, e.g. backups/")
                 .desired_width(360.0),
         );
         small(ui, BACKUP_LAYOUT, pal.text_muted);
@@ -225,7 +218,7 @@ fn backup_dialog(ctx: &egui::Context, p: &mut Presenter) {
     }
     if start {
         p.start_backup();
-    } else if close || escape {
+    } else if close {
         p.close_backup_dialog();
     }
 }
@@ -288,7 +281,6 @@ fn restore_dialog(ctx: &egui::Context, p: &mut Presenter) {
         return;
     };
     let pal = *theme::palette_for(ctx.theme());
-    let escape = escaped(ctx, p);
     let mut act = Act::default();
 
     window(ctx, "restore_backup", 680.0).show(ctx, |ui| {
@@ -481,7 +473,7 @@ fn restore_dialog(ctx: &egui::Context, p: &mut Presenter) {
     if act.start {
         p.start_restore();
     }
-    if act.close || escape {
+    if act.close {
         p.close_restore_dialog();
     }
 }
@@ -491,7 +483,6 @@ fn history(ctx: &egui::Context, p: &mut Presenter) {
         return;
     };
     let pal = *theme::palette_for(ctx.theme());
-    let escape = escaped(ctx, p);
     let mut close = false;
     window(ctx, "backup_history", 680.0).show(ctx, |ui| {
         ui.label(RichText::new("Backup history").size(20.0).strong());
@@ -549,7 +540,7 @@ fn history(ctx: &egui::Context, p: &mut Presenter) {
             });
         });
     });
-    if close || escape {
+    if close {
         p.close_backup_history();
     }
 }

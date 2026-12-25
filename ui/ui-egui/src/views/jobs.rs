@@ -35,8 +35,6 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
         return;
     }
     let pal = *theme::palette_for(ctx.theme());
-    let escape = p.palette.is_none()
-        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
     let (mut close, mut clear) = (false, false);
     let mut cancel = None;
 
@@ -84,7 +82,7 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
     if clear {
         p.clear_finished_jobs();
     }
-    if close || escape {
+    if close {
         p.jobs_open = false;
     }
 }

@@ -3,3 +3,4 @@
 *.profraw
 docker/secrets/
 docker/.env
+/dist

@@ -24,10 +24,11 @@ use eframe::egui::{self, Frame, Margin, Panel, RichText, Stroke};
 
 use crate::theme;
 use client_core::keymap::Action;
-use client_core::presenter::{Dialog, Presenter, RightPanel, Status};
+use client_core::presenter::{Presenter, RightPanel, Status};
 
 pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
     shortcuts(ui, p);
+    escape(ui.ctx(), p);
     let pal = *theme::palette(ui);
     let chrome = Frame::NONE
         .fill(pal.chrome)
@@ -88,10 +89,14 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
     palette::show(ui.ctx(), p);
 }
 
-/// Whether Escape was pressed for this dialog: only the one on top takes it.
-fn escaped(ctx: &egui::Context, p: &Presenter, dialog: Dialog) -> bool {
-    p.top_dialog() == Some(dialog)
+/// Escape closes the dialog on top, or takes back the question or form in it: which and how is
+/// the presenter's to say, so no dialog looks for the key itself.
+fn escape(ctx: &egui::Context, p: &mut Presenter) {
+    if let Some(dialog) = p.top_dialog()
         && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+    {
+        p.close_dialog(dialog);
+    }
 }
 
 /// Asks before a database switch drops staged row edits.
@@ -99,7 +104,6 @@ fn switch_dialog(ctx: &egui::Context, p: &mut Presenter) {
     let Some(question) = p.switch_question() else {
         return;
     };
-    let escape = escaped(ctx, p, Dialog::SwitchDatabase);
     let (mut switch, mut keep) = (false, false);
     egui::Window::new("Switch database?")
         .collapsible(false)
@@ -115,7 +119,7 @@ fn switch_dialog(ctx: &egui::Context, p: &mut Presenter) {
         });
     if switch {
         p.confirm_database_switch();
-    } else if keep || escape {
+    } else if keep {
         p.cancel_database_switch();
     }
 }
@@ -125,7 +129,6 @@ fn delete_connection_dialog(ctx: &egui::Context, p: &mut Presenter) {
     let Some(question) = p.delete_connection_question() else {
         return;
     };
-    let escape = escaped(ctx, p, Dialog::DeleteConnection);
     let (mut delete, mut keep) = (false, false);
     egui::Window::new("Delete connection?")
         .collapsible(false)
@@ -141,7 +144,7 @@ fn delete_connection_dialog(ctx: &egui::Context, p: &mut Presenter) {
         });
     if delete {
         p.confirm_delete_connection();
-    } else if keep || escape {
+    } else if keep {
         p.cancel_delete_connection();
     }
 }
@@ -151,7 +154,6 @@ fn delete_storage_dialog(ctx: &egui::Context, p: &mut Presenter) {
     let Some(question) = p.delete_storage_question() else {
         return;
     };
-    let escape = escaped(ctx, p, Dialog::DeleteStorage);
     let (mut delete, mut keep) = (false, false);
     egui::Window::new("Delete storage connection?")
         .collapsible(false)
@@ -168,7 +170,7 @@ fn delete_storage_dialog(ctx: &egui::Context, p: &mut Presenter) {
         });
     if delete {
         p.confirm_delete_storage();
-    } else if keep || escape {
+    } else if keep {
         p.cancel_delete_storage();
     }
 }
@@ -292,301 +294,6 @@ fn status_bar(ui: &mut egui::Ui, p: &Presenter) {
     });
 }
 
-/// The dialogs drawn headless: real frames, with the pointer clicking where a label was drawn.
+/// The views drawn headless: real frames, with pointer and keyboard input.
 #[cfg(test)]
-mod dialog_tests {
-    use client_core::Command;
-    use client_core::presenter::{CellView, Presenter};
-    use domain::{ConnectionProfile, DriverKind};
-    use eframe::egui::{self, Event, PointerButton, Pos2, RawInput, Rect, Shape, vec2};
-
-    fn texts(shape: &Shape, out: &mut Vec<(String, Rect)>) {
-        match shape {
-            Shape::Text(t) => out.push((
-                t.galley.text().to_owned(),
-                Rect::from_min_size(t.pos, t.galley.size()),
-            )),
-            Shape::Vec(shapes) => shapes.iter().for_each(|s| texts(s, out)),
-            _ => {}
-        }
-    }
-
-    fn frame(ctx: &egui::Context, p: &mut Presenter, events: Vec<Event>) -> Vec<(String, Rect)> {
-        let input = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0))),
-            events,
-            ..RawInput::default()
-        };
-        let mut found = Vec::new();
-        let mut output = ctx.run_ui(input, |ui| super::show(ui, p));
-        for clipped in &output.shapes {
-            texts(&clipped.shape, &mut found);
-        }
-        // Nothing is painted: the font textures are not wanted.
-        output.textures_delta.clear();
-        found
-    }
-
-    /// Settles the layout, then returns everything written on the screen.
-    fn draw(ctx: &egui::Context, p: &mut Presenter) -> Vec<(String, Rect)> {
-        frame(ctx, p, Vec::new());
-        frame(ctx, p, Vec::new())
-    }
-
-    fn shown(drawn: &[(String, Rect)], text: &str) -> bool {
-        drawn.iter().any(|(t, _)| t.contains(text))
-    }
-
-    fn click(ctx: &egui::Context, p: &mut Presenter, label: &str) {
-        let drawn = draw(ctx, p);
-        let at = drawn
-            .iter()
-            .find(|(t, _)| t == label)
-            .unwrap_or_else(|| panic!("no `{label}` on the screen"))
-            .1
-            .center();
-        press(ctx, p, at);
-    }
-
-    fn press(ctx: &egui::Context, p: &mut Presenter, at: Pos2) {
-        let button = |pressed| Event::PointerButton {
-            pos: at,
-            button: PointerButton::Primary,
-            pressed,
-            modifiers: Default::default(),
-        };
-        frame(ctx, p, vec![Event::PointerMoved(at), button(true)]);
-        frame(ctx, p, vec![button(false)]);
-    }
-
-    fn context() -> egui::Context {
-        let ctx = egui::Context::default();
-        crate::theme::apply(&ctx, application::usecases::ThemePreference::Light);
-        ctx
-    }
-
-    #[test]
-    fn deleting_a_connection_is_asked_about_and_only_yes_deletes() {
-        let ctx = context();
-        let mut p = Presenter::new(Vec::new(), Vec::new());
-        let profile = ConnectionProfile::new("Warehouse", DriverKind::new("postgres"), "db");
-        let id = profile.id;
-        p.connections = vec![profile];
-        p.take_commands();
-
-        p.request_delete_connection(id);
-        assert!(shown(&draw(&ctx, &mut p), "Delete `Warehouse`"));
-        click(&ctx, &mut p, "Keep it");
-        assert_eq!(p.deleting_connection, None);
-        assert!(p.take_commands().is_empty());
-
-        p.request_delete_connection(id);
-        click(&ctx, &mut p, "Delete connection");
-        assert!(matches!(
-            p.take_commands().as_slice(),
-            [Command::DeleteConnection(deleted)] if *deleted == id
-        ));
-    }
-
-    #[test]
-    fn the_viewer_shows_the_value_and_copies_it() {
-        let ctx = context();
-        let mut p = Presenter::new(Vec::new(), Vec::new());
-        p.viewer = Some(CellView {
-            column: "payload".into(),
-            data_type: "bytea".into(),
-            size: "3 bytes".into(),
-            text: "00000000  41 42 00".into(),
-            null: false,
-            binary: true,
-        });
-        let drawn = draw(&ctx, &mut p);
-        for text in ["payload", "bytea, 3 bytes", "41 42 00"] {
-            assert!(shown(&drawn, text), "{text}");
-        }
-        click(&ctx, &mut p, "Copy");
-        click(&ctx, &mut p, "Done");
-        assert!(p.viewer.is_none());
-    }
-
-    #[test]
-    fn deleting_a_storage_connection_is_asked_about_and_only_yes_deletes() {
-        let ctx = context();
-        let mut p = Presenter::new(Vec::new(), Vec::new());
-        p.handle(client_core::Event::Destinations {
-            items: vec![application::registry::DestinationInfo {
-                name: "Archive".into(),
-                kind: "s3".into(),
-                location: "s3://archive".into(),
-                editable: true,
-                settings: Default::default(),
-            }],
-            problems: Vec::new(),
-            kinds: vec!["s3".into()],
-        });
-        p.take_commands();
-        p.open_storage_dialog();
-
-        click(&ctx, &mut p, "Delete");
-        assert!(p.take_commands().is_empty(), "asked first");
-        assert!(shown(
-            &draw(&ctx, &mut p),
-            "Delete the storage connection `Archive`"
-        ));
-        click(&ctx, &mut p, "Keep it");
-        assert_eq!(p.deleting_storage, None);
-        assert!(p.take_commands().is_empty());
-
-        click(&ctx, &mut p, "Delete");
-        // Escape takes back the question, not the dialog under it.
-        frame(&ctx, &mut p, vec![escape()]);
-        assert_eq!(p.deleting_storage, None);
-        assert!(p.storage_dialog.is_some());
-        assert!(p.take_commands().is_empty());
-
-        click(&ctx, &mut p, "Delete");
-        click(&ctx, &mut p, "Delete storage connection");
-        assert!(matches!(
-            p.take_commands().as_slice(),
-            [Command::DeleteStorage(name)] if name == "Archive"
-        ));
-    }
-
-    fn escape() -> Event {
-        Event::Key {
-            key: egui::Key::Escape,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: Default::default(),
-        }
-    }
-
-    fn host(secrets_persist: bool) -> application::usecases::HostInfo {
-        application::usecases::HostInfo {
-            secrets_persist,
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn where_secrets_are_kept_in_memory_every_place_that_takes_one_says_so() {
-        use client_core::presenter::{RightPanel, SECRETS_IN_MEMORY};
-        let said = |drawn: &[(String, Rect)]| shown(drawn, SECRETS_IN_MEMORY);
-        for persist in [false, true] {
-            let ctx = context();
-            let mut p = Presenter::new(Vec::new(), vec![(domain::ProviderId::new("openai"), true)]);
-            p.set_host(host(persist));
-            p.new_connection_form();
-            assert_eq!(said(&draw(&ctx, &mut p)), !persist, "connection form");
-            p.cancel_form();
-
-            p.open_storage_dialog();
-            assert_eq!(said(&draw(&ctx, &mut p)), !persist, "storage dialog");
-            p.close_storage_dialog();
-
-            p.ai_select_provider(domain::ProviderId::new("openai"));
-            p.right_panel = RightPanel::Ai;
-            p.prefs.side_panel = true;
-            assert_eq!(said(&draw(&ctx, &mut p)), !persist, "AI key");
-        }
-    }
-
-    /// A connected SQLite server with one table of two columns.
-    fn with_table(p: &mut Presenter, tables: usize) {
-        use client_core::{Event as Backend, SessionId};
-        let profile = ConnectionProfile::new("Notes", DriverKind::new("sqlite"), "local");
-        let id = profile.id;
-        p.handle(Backend::Connections(Ok(vec![profile])));
-        p.connect(id);
-        p.handle(Backend::Connected {
-            connection: id,
-            result: Ok(SessionId(1)),
-        });
-        let column = |name: &str, data_type: &str, nullable| domain::Column {
-            name: name.into(),
-            data_type: domain::DataType::new(data_type),
-            nullable,
-            default: None,
-        };
-        let tables = (0..tables)
-            .map(|n| {
-                let mut table = domain::Table::new(format!("t{n:05}"), domain::TableKind::Table);
-                table.columns = vec![
-                    column("ident", "integer", false),
-                    column("body", "text", true),
-                ];
-                table.primary_key = vec!["ident".into()];
-                table
-            })
-            .collect();
-        p.handle(Backend::Schema {
-            session: SessionId(1),
-            result: Ok(domain::SchemaTree {
-                search_path: vec!["main".into()],
-                catalogs: vec![domain::Catalog {
-                    name: "main".into(),
-                    schemas: vec![domain::Schema {
-                        name: "main".into(),
-                        tables,
-                    }],
-                }],
-            }),
-        });
-        p.take_commands();
-    }
-
-    #[test]
-    fn escape_closes_the_preview_of_an_ai_request() {
-        let ctx = context();
-        let mut p = Presenter::new(Vec::new(), Vec::new());
-        p.prefs.side_panel = true;
-        p.right_panel = client_core::presenter::RightPanel::Ai;
-        p.ai.preview = Some(application::usecases::PromptPreview {
-            provider: domain::ProviderId::new("ollama"),
-            model: domain::ModelId::new("small"),
-            template: "explain/1".into(),
-            system: "You explain SQL.".into(),
-            messages: Vec::new(),
-            includes_sample_rows: false,
-            schema_tables_sent: 0,
-            schema_tables_total: 0,
-        });
-        assert!(shown(&draw(&ctx, &mut p), "You explain SQL."));
-        frame(&ctx, &mut p, vec![escape()]);
-        assert!(p.ai.preview.is_none());
-    }
-
-    #[test]
-    fn a_table_unfolds_to_its_columns_also_among_thousands() {
-        let ctx = context();
-        let mut p = Presenter::new(
-            vec![(DriverKind::new("sqlite"), domain::Dialect::ANSI)],
-            Vec::new(),
-        );
-        with_table(&mut p, 3000);
-        let drawn = draw(&ctx, &mut p);
-        assert!(shown(&drawn, "t00000"));
-        assert!(!shown(&drawn, "ident"), "folded");
-        assert!(
-            drawn.iter().filter(|(t, _)| t.starts_with("t0")).count() < 100,
-            "only the rows in view are drawn"
-        );
-
-        // The arrow unfolds; it does not open the table in the editor.
-        let text = p.selected_tab().map(|t| t.text.clone());
-        let arrow = drawn
-            .iter()
-            .filter(|(t, _)| t == "\u{23F5}")
-            .map(|(_, r)| r.center())
-            .max_by(|a, b| a.x.total_cmp(&b.x).then(b.y.total_cmp(&a.y)))
-            .expect("an arrow");
-        press(&ctx, &mut p, arrow);
-        assert!(p.is_table_expanded(client_core::SessionId(1), "main", "t00000"));
-        let drawn = draw(&ctx, &mut p);
-        for text in ["ident", "integer not null", "PK", "body", "text"] {
-            assert!(shown(&drawn, text), "{text}");
-        }
-        assert_eq!(p.selected_tab().map(|t| t.text.clone()), text);
-    }
-}
+mod tests;

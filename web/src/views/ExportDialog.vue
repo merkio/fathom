@@ -91,7 +91,7 @@ function manage(): void {
       <div class="pair">
         <div class="field">
           <label for="export-folder">Folder path</label>
-          <input id="export-folder" v-model="ex.folder" autocomplete="off" placeholder="exports/customers/" />
+          <input id="export-folder" v-model="ex.folder" autocomplete="off" placeholder="Optional, e.g. exports/customers/" />
         </div>
         <div v-if="!tables" class="field">
           <label for="export-name">File name</label>

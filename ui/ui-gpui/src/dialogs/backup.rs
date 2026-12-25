@@ -289,7 +289,7 @@ pub(super) fn backup(model: Entity<Model>, window: &mut Window, cx: &mut App) ->
         let folder = Bound::new(
             &model,
             BoundSpec::new(folder)
-                .placeholder("backups/")
+                .placeholder("Optional, e.g. backups/")
                 .enter(Presenter::start_backup),
             |p, text| {
                 if let Some(d) = p.backup_dialog.as_mut() {

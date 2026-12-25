@@ -9,7 +9,7 @@ use client_core::ai::{
     AiMode, AiRunState, ModelsState, ROWS_WILL_BE_SENT, SHARE_ROWS, WHAT_IS_SENT, statement_label,
 };
 use client_core::inline::inline_warning;
-use client_core::presenter::{Dialog, Presenter};
+use client_core::presenter::Presenter;
 
 pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
     egui::ScrollArea::vertical()
@@ -319,8 +319,7 @@ fn preview_window(ctx: &egui::Context, p: &mut Presenter) {
     let Some(preview) = p.ai.preview.clone() else {
         return;
     };
-    let mut open = !(p.top_dialog() == Some(Dialog::AiPreview)
-        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)));
+    let mut open = true;
     egui::Window::new("What will be sent")
         .open(&mut open)
         .default_width(520.0)

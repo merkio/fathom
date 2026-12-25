@@ -29,8 +29,9 @@ COPY apps apps
 COPY testing testing
 COPY vendor vendor
 RUN cargo build --release --locked -p server && apps/sql-wasm/build.sh
-COPY docker/collect-licences.sh docker/
-RUN docker/collect-licences.sh /licences
+COPY LICENSE ./
+COPY packaging packaging
+RUN packaging/collect-licences.sh /licences "-p server" "-p sql-wasm --target wasm32-unknown-unknown"
 
 # ---- the web app ----------------------------------------------------------------------------
 FROM ${NODE_IMAGE} AS web

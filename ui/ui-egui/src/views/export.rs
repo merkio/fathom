@@ -59,9 +59,6 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
         return;
     }
     let pal = *theme::palette_for(ctx.theme());
-    let escape = p.palette.is_none()
-        && p.storage_dialog.is_none()
-        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
     let (mut export, mut cancel, mut manage) = (false, false, false);
     let mut choose: Option<String> = None;
     let mut name = p.export.name.clone();
@@ -153,7 +150,7 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
             if p.destinations.is_empty() {
                 ui.label(
                     RichText::new(
-                        "No destinations are configured. Add them to fathom.toml (see the README).",
+                        "No destinations are configured. Add one under Storage connections.",
                     )
                     .color(pal.danger),
                 );
@@ -209,7 +206,7 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
                     );
                     ui.add(
                         egui::TextEdit::singleline(&mut folder)
-                            .hint_text("exports/customers/2026-11-27/")
+                            .hint_text("Optional, e.g. exports/customers/")
                             .desired_width(330.0),
                     );
                 });
@@ -398,7 +395,7 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
     }
     if export {
         p.start_export();
-    } else if cancel || escape {
+    } else if cancel {
         p.close_export_dialog();
     }
 }

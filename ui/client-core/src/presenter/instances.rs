@@ -221,6 +221,29 @@ impl Presenter {
         });
     }
 
+    /// A database Fathom has just made (a restore into a new one) joins the saved choice, or
+    /// the explorer would hide what the user asked for. Called while the list is still the one
+    /// from before, so a database that was there keeps the choice made about it. An explicitly
+    /// empty choice hides everything and stays.
+    pub(super) fn show_new_database(&mut self, connection: ConnectionId, database: &str) {
+        let is_new = self
+            .databases
+            .get(&connection)
+            .is_some_and(|listed| !listed.iter().any(|d| d.name == database));
+        let Some(mut visible) = self.visibility.get(&connection).cloned() else {
+            return;
+        };
+        if !is_new || visible.is_empty() || visible.iter().any(|n| n == database) {
+            return;
+        }
+        visible.push(database.to_owned());
+        self.visibility.insert(connection, visible.clone());
+        self.outbox.push(Command::SaveVisibility {
+            connection,
+            visible,
+        });
+    }
+
     /// Whether the explorer shows `database` of `connection`.
     pub fn is_database_visible(&self, connection: ConnectionId, database: &str) -> bool {
         self.choice(connection)

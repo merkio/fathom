@@ -427,6 +427,7 @@ export const useBackup = defineStore("backup", () => {
     const done = "Done" in outcome;
     let failed: string | null = null;
     if ("Done" in outcome) {
+      useLayout().showNewDatabase(connection, database);
       if (job) {
         const bytes = job.total ?? job.bytes;
         job.bytes = bytes;
@@ -479,6 +480,13 @@ export const useBackup = defineStore("backup", () => {
 
   function cancelDelete(): void {
     if (restore.value) restore.value.confirmDelete = false;
+  }
+
+  /** Esc inside the restore dialog: takes back the question, if one is asked. */
+  function backRestore(): boolean {
+    if (!restore.value?.confirmDelete) return false;
+    cancelDelete();
+    return true;
   }
 
   function confirmDeletion(): void {
@@ -569,6 +577,7 @@ export const useBackup = defineStore("backup", () => {
     onSessionsReopened,
     requestDelete,
     cancelDelete,
+    backRestore,
     confirmDeletion,
     onBackups,
     onBackupDeleted,

@@ -14,6 +14,3 @@ application = { path = "../../core/application" }
 sql-tools = { path = "../../core/sql-tools" }
 secrecy = "0.10"
 serde = { version = "1", features = ["derive"] }
-
-[dev-dependencies]
-test-support = { path = "../../testing/test-support" }

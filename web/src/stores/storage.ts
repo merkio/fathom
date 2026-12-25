@@ -64,6 +64,13 @@ export const useStorage = defineStore("storage", () => {
     deleting.value = null;
   }
 
+  /** Esc inside the dialog: leaves the form, if one is open. */
+  function back(): boolean {
+    if (!form.value) return false;
+    cancelForm();
+    return true;
+  }
+
   function select(name: string): void {
     if (find(name)) {
       dialog.value = { selected: name };
@@ -212,6 +219,7 @@ export const useStorage = defineStore("storage", () => {
     newForm,
     edit,
     cancelForm,
+    back,
     submit,
     testForm,
     requestDelete,

@@ -3,6 +3,7 @@ import type { BackupOptions, Manifest, RestoreRequest } from "@protocol";
 import { describe, expect, it } from "vitest";
 import { canChooseTables, restoreReady, useBackup } from "@/stores/backup";
 import { useJobs } from "@/stores/jobs";
+import { useLayout } from "@/stores/layout";
 import { usePalette } from "@/stores/palette";
 import { connected, dialect, named, names, profile, setup } from "./harness";
 
@@ -199,8 +200,32 @@ describe("restore", () => {
     expect(c.h.server.status).toEqual({ kind: "error", text: "left behind" });
   });
 
+  it("shows a database a restore made, unless everything is hidden", () => {
+    const { h, id } = ready();
+    const layout = useLayout();
+    const restored = (database: string) => {
+      h.take();
+      h.handle({ RestoreFinished: { job: 99, connection: id, database, outcome: { Done: { warnings: [] } } } });
+      return named(h.take(), "SaveVisibility").map((c) => c.visible);
+    };
+    expect(restored("copy")).toEqual([]);
+    layout.visibility.set(id, ["shop"]);
+    expect(restored("copy")).toEqual([["shop", "copy"]]);
+    // One that was there keeps what was chosen about it.
+    expect(restored("app")).toEqual([]);
+    layout.visibility.set(id, []);
+    expect(restored("other")).toEqual([]);
+  });
+
   it("deletes a backup only after a confirmation", () => {
     const c = restoring();
+    c.backup.confirmDeletion();
+    expect(c.h.take()).toEqual([]);
+    // Esc takes back the question, not the dialog.
+    expect(c.backup.backRestore()).toBe(false);
+    c.backup.requestDelete();
+    expect(c.backup.backRestore()).toBe(true);
+    expect(c.backup.restore).not.toBeNull();
     c.backup.confirmDeletion();
     expect(c.h.take()).toEqual([]);
     c.backup.requestDelete();

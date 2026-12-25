@@ -442,7 +442,6 @@ name = "application"
 version = "0.2.0"
 dependencies = [
  "async-trait",
- "bytes",
  "domain",
  "flate2",
  "futures",
@@ -453,7 +452,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "sql-tools",
- "sqlparser",
  "test-support",
  "thiserror 2.0.21",
  "tokio",
@@ -1426,7 +1424,6 @@ dependencies = [
  "futures",
  "secrecy",
  "sql-tools",
- "tempfile",
  "test-support",
  "tokio",
  "tracing",
@@ -2123,7 +2120,6 @@ dependencies = [
  "secrecy",
  "serde",
  "sql-tools",
- "test-support",
 ]
 
 [[package]]
@@ -2766,8 +2762,10 @@ dependencies = [
  "futures",
  "gpui-kit",
  "secrets-memory",
+ "serde_json",
  "storage-sqlite",
  "tempfile",
+ "testcontainers-modules",
  "tokio",
  "tracing",
  "ui-gpui",
@@ -4683,6 +4681,7 @@ version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "431e4389c1a6e6b03f0b0f594c23e414071e800cf7a4b0c5c9ae44de20ac2ce7"
 dependencies = [
+ "anyhow",
  "gpui",
  "gpui-base",
  "gpui-component",
@@ -4692,6 +4691,12 @@ dependencies = [
  "gpui-pre-macros",
  "gpui_platform",
  "gpui_platform_web",
+ "image",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "serde_json",
+ "smol",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -10114,9 +10119,7 @@ dependencies = [
  "futures",
  "ports",
  "rusqlite",
- "secrecy",
  "tempfile",
- "test-support",
  "uuid",
 ]
 

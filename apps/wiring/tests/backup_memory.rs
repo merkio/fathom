@@ -8,7 +8,7 @@ mod backup_support;
 use std::alloc::System;
 use std::sync::Arc;
 
-use application::ports::{DatabaseDriver, Tools};
+use application::ports::Tools;
 use backup_support::{Admin, Harness};
 use cap::Cap;
 use db_sqlite::SqliteDriver;
@@ -99,6 +99,7 @@ async fn sqlite() {
 #[cfg(feature = "containers")]
 mod servers {
     use super::backup_support::{in_container, no_containers_left, tools};
+    use application::ports::DatabaseDriver;
     use db_clickhouse::ClickHouseDriver;
     use db_postgres::PostgresDriver;
     use testcontainers_modules::clickhouse::ClickHouse;

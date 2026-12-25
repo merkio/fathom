@@ -54,7 +54,8 @@ pub use instances::{DatabaseRow, InstanceTab, InstancesState};
 pub use labels::{
     BACKUP_LAYOUT, BACKUP_NOT_ENCRYPTED, HOLDS_SESSION, OPTIONS_HELP, RESTORE_WARNING,
     ResultsFooter, ReviewSummary, SECRETS_SAVED, StatusLine, Tone, age_label, cursor_position,
-    database_label, engine_name, kind_label, manifest_label, place_label, size_label,
+    database_label, destinations_heading, engine_name, instances_heading, kind_label,
+    manifest_label, place_label, size_label,
 };
 pub use palette::{PaletteAction, PaletteItem, PaletteState};
 pub use saved::SaveDialog;

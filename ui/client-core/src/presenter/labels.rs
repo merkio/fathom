@@ -101,6 +101,16 @@ pub struct ReviewSummary {
     pub apply: String,
 }
 
+/// The heading over the list of storage connections.
+pub fn destinations_heading(count: usize) -> String {
+    plural(count, "destination")
+}
+
+/// The heading over the list of saved connections in the instances dialog.
+pub fn instances_heading(count: usize) -> String {
+    plural(count, "instance")
+}
+
 impl Presenter {
     /// `connection / database / tab`, for the header.
     pub fn breadcrumb(&self) -> Option<String> {
@@ -304,6 +314,13 @@ impl Presenter {
     pub fn copy_ticked(&mut self, tab: TabId) -> Option<String> {
         let text = self.copy_selected_text(tab)?;
         self.status_info("Copied the ticked rows");
+        Some(text)
+    }
+
+    /// "Copy row", ticked or not, saying so in the status bar.
+    pub fn copy_row(&mut self, tab: TabId, row: usize) -> Option<String> {
+        let text = self.rows_text(tab, &[row].into())?;
+        self.status_info("Copied the row");
         Some(text)
     }
 

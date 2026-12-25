@@ -272,7 +272,9 @@ impl Presenter {
             .collect()
     }
 
-    fn is_expanded(&self, key: &ExplorerKey, default: bool) -> bool {
+    /// Whether a row is unfolded: what the user last did to it, else its default, which may
+    /// change (the database the selected tab is in starts open).
+    pub fn is_explorer_expanded(&self, key: &ExplorerKey, default: bool) -> bool {
         self.explorer_expansion.get(key).copied().unwrap_or(default)
     }
 
@@ -285,7 +287,7 @@ impl Presenter {
         children: Vec<ExplorerItem>,
     ) -> ExplorerItem {
         ExplorerItem {
-            expanded: self.is_expanded(&key, default_open),
+            expanded: self.is_explorer_expanded(&key, default_open),
             key,
             label,
             detail: None,
@@ -465,7 +467,7 @@ impl Presenter {
             .is_some_and(|(s, sc, t)| *s == session && sc == schema && *t == table.name);
         let key = ExplorerKey::Table(session, schema.to_owned(), table.name.clone());
         let expandable = !table.columns.is_empty();
-        let expanded = expandable && self.is_expanded(&key, false);
+        let expanded = expandable && self.is_explorer_expanded(&key, false);
         let children = if expanded {
             column_rows(table)
                 .into_iter()
@@ -521,7 +523,7 @@ impl Presenter {
     /// Whether a table is unfolded to its columns.
     pub fn is_table_expanded(&self, session: SessionId, schema: &str, table: &str) -> bool {
         let key = ExplorerKey::Table(session, schema.to_owned(), table.to_owned());
-        self.is_expanded(&key, false)
+        self.is_explorer_expanded(&key, false)
     }
 
     /// The user folded or unfolded a row.

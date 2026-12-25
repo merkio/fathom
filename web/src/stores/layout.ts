@@ -181,6 +181,21 @@ export const useLayout = defineStore("layout", () => {
     return [all.filter((d) => isDatabaseVisible(connection, d.name)).length, all.length];
   }
 
+  /**
+   * A database Fathom has just made (a restore into a new one) joins the saved choice, or the
+   * explorer would hide what the user asked for. Called while the list is still the one from
+   * before. An explicitly empty choice hides everything and stays.
+   */
+  function showNewDatabase(connection: string, database: string): void {
+    const listed = useWorkspace().databases.get(connection);
+    const saved = visibility.value.get(connection);
+    if (!listed || listed.some((d) => d.name === database)) return;
+    if (!saved?.length || saved.includes(database)) return;
+    const visible = [...saved, database];
+    visibility.value.set(connection, visible);
+    useServer().send({ SaveVisibility: { connection, visible } });
+  }
+
   function openInstances(select: string | null): void {
     const first = select ?? useConnections().list[0]?.id ?? null;
     instances.value = { selected: null, tab: "databases", search: "", checked: new Set() };
@@ -284,6 +299,7 @@ export const useLayout = defineStore("layout", () => {
     onPrefs,
     onVisibility,
     isDatabaseVisible,
+    showNewDatabase,
     databasesOf,
     explorerDatabases,
     shownDatabases,

@@ -3,7 +3,7 @@ use egui_extras::{Column, TableBuilder};
 
 use crate::theme;
 use client_core::keymap::Action;
-use client_core::presenter::{Dialog, NULL_TEXT, Presenter, ReviewKind, TabState};
+use client_core::presenter::{NULL_TEXT, Presenter, ReviewKind, TabState};
 
 const ROW_HEIGHT: f32 = 30.0;
 
@@ -15,6 +15,7 @@ enum GridAction {
     Open(usize, usize),
     View(usize, usize),
     CopyCell(usize, usize),
+    CopyRow(usize),
     CommitEdit,
     CancelEdit,
     ToggleRow(usize),
@@ -114,7 +115,7 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
                         .on_hover_text(if editable {
                             "Mark the ticked rows for deletion; nothing is deleted until you apply"
                         } else {
-                            "These results cannot be edited (see the README)"
+                            "Only a plain SELECT from one table with a primary key can be edited, on a connection that is not read-only"
                         })
                         .clicked()
                     {
@@ -172,6 +173,9 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
                     .striped(false)
                     .resizable(true)
                     .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+                    // Only the room that is left: the default minimum would draw the rows over
+                    // the footer in a low panel.
+                    .min_scrolled_height(0.0)
                     .max_scroll_height(f32::INFINITY)
                     .column(Column::exact(36.0))
                     .columns(Column::initial(150.0).at_least(40.0).clip(true), last)
@@ -283,6 +287,10 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
                                             actions.push(GridAction::CopyCell(r, c));
                                             ui.close();
                                         }
+                                        if ui.button("Copy row").clicked() {
+                                            actions.push(GridAction::CopyRow(r));
+                                            ui.close();
+                                        }
                                         let can_edit = editable && !key_columns[c] && !deleted;
                                         if ui
                                             .add_enabled(can_edit, egui::Button::new("Edit cell"))
@@ -329,6 +337,11 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
                     ui.ctx().copy_text(text);
                 }
             }
+            GridAction::CopyRow(r) => {
+                if let Some(text) = p.copy_row(tab_id, r) {
+                    ui.ctx().copy_text(text);
+                }
+            }
             GridAction::CommitEdit => p.commit_cell_edit(tab_id),
             GridAction::CancelEdit => p.cancel_cell_edit(tab_id),
             GridAction::ToggleRow(r) => p.toggle_row_selected(tab_id, r),
@@ -354,8 +367,6 @@ pub fn cell_viewer(ctx: &egui::Context, p: &mut Presenter) {
         return;
     };
     let pal = *theme::palette_for(ctx.theme());
-    let escape = p.top_dialog() == Some(Dialog::CellViewer)
-        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
     let (mut copy, mut done) = (false, false);
     egui::Window::new("cell_viewer")
         .title_bar(false)
@@ -409,7 +420,7 @@ pub fn cell_viewer(ctx: &egui::Context, p: &mut Presenter) {
         ctx.copy_text(view.text.clone());
         p.status_info("Copied the value");
     }
-    if done || escape {
+    if done {
         p.close_viewer();
     }
 }
@@ -496,8 +507,6 @@ pub fn review_dialog(ctx: &egui::Context, p: &mut Presenter) {
     let summary = p.review_summary(tab);
     let (mut apply, mut cancel) = (false, false);
     let mut unstage_pick: Option<usize> = None;
-    let escape = p.top_dialog() == Some(Dialog::Review)
-        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
 
     egui::Window::new("review_changes")
         .title_bar(false)
@@ -636,7 +645,7 @@ pub fn review_dialog(ctx: &egui::Context, p: &mut Presenter) {
     }
     if apply {
         p.apply_staged(tab);
-    } else if cancel || escape {
+    } else if cancel {
         p.close_review(tab);
     }
 }

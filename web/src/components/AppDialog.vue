@@ -2,14 +2,17 @@
 // A modal dialog on the native `<dialog>`: the rest of the page is inert, Esc closes, and focus
 // returns to where it was. Focus is placed once, when it opens (on the `autofocus` element):
 // a library that moves it again later would send what is being typed into another field.
+//
+// Esc first takes back what `back` says is on top inside the dialog (a question, a form), as the
+// presenter's `close_dialog` does; the close button always closes.
 import { onBeforeUnmount, onMounted, ref, useId } from "vue";
 import Icon from "./Icon.vue";
 
 // An absent boolean prop is `false` in Vue, hence the default.
-const props = withDefaults(defineProps<{ title: string; width?: string; closable?: boolean }>(), {
-  width: "440px",
-  closable: true,
-});
+const props = withDefaults(
+  defineProps<{ title: string; width?: string; closable?: boolean; back?: () => boolean }>(),
+  { width: "440px", closable: true, back: undefined },
+);
 const emit = defineEmits<{ close: [] }>();
 const titleId = useId();
 const dialog = ref<HTMLDialogElement | null>(null);
@@ -29,6 +32,10 @@ function request(): void {
   if (props.closable) emit("close");
 }
 
+function escape(): void {
+  if (!props.back?.()) request();
+}
+
 /** A browser may close a dialog over our heads (Esc twice). */
 function closed(): void {
   if (leaving) return;
@@ -43,7 +50,7 @@ function closed(): void {
     class="app-dialog"
     :style="{ width }"
     :aria-labelledby="titleId"
-    @cancel.prevent="request"
+    @cancel.prevent="escape"
     @close="closed"
   >
     <header>

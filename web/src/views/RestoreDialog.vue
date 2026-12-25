@@ -33,7 +33,7 @@ function submit(): void {
 </script>
 
 <template>
-  <AppDialog title="Restore a backup" width="760px" @close="backup.closeRestore()">
+  <AppDialog title="Restore a backup" width="760px" :back="backup.backRestore" @close="backup.closeRestore()">
     <template #subtitle>
       <p class="muted">Backups are found by their manifests in the storage.</p>
     </template>

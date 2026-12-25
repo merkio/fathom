@@ -49,6 +49,19 @@ fn copying_gives_a_header_and_the_ticked_rows_as_tab_separated_text() {
 }
 
 #[test]
+fn one_row_is_copied_with_the_header_whether_ticked_or_not() {
+    let (mut p, tab) = grid_ready();
+    assert_eq!(
+        p.copy_row(tab, 1).as_deref(),
+        Some("id\tname\tplan\n1041\tLiam\t")
+    );
+    assert!(
+        p.grid_snapshot(tab).selected.is_empty(),
+        "nothing gets ticked"
+    );
+}
+
+#[test]
 fn copy_keeps_the_table_rectangular_when_values_contain_tabs_and_line_breaks() {
     let (mut p, tab) = grid_ready();
     if let TabState::Done(r) = &mut p.tabs[0].state {

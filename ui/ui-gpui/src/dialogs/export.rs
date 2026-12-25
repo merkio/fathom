@@ -351,7 +351,7 @@ pub(super) fn build(model: Entity<Model>, window: &mut Window, cx: &mut App) -> 
         let folder = Bound::new(
             &model,
             BoundSpec::new(export.folder)
-                .placeholder("exports/customers/")
+                .placeholder("Optional, e.g. exports/customers/")
                 .enter(Presenter::start_export),
             |p, text| p.export.folder = text,
             window,
