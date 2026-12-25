@@ -109,6 +109,9 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
                     p.new_connection_form();
                 }
             }
+            for problem in &p.connection_problems {
+                ui.label(RichText::new(problem).size(11.0).color(pal.danger));
+            }
             for c in &p.connections {
                 instance(ui, p, c.id, &filter, &mut act);
                 ui.add_space(4.0);
@@ -139,6 +142,9 @@ pub fn show(ui: &mut egui::Ui, p: &mut Presenter) {
     }
 }
 
+/// Said where a connection from the configuration file would have its edit actions.
+const DECLARED: &str = "Declared in fathom.toml";
+
 fn instance(
     ui: &mut egui::Ui,
     p: &Presenter,
@@ -164,6 +170,7 @@ fn instance(
     } else {
         format!("{} \u{00B7} Disconnected", c.driver_kind.as_str())
     };
+    let declared = c.declared();
     let title = if c.read_only() {
         format!("{} (read-only)", c.name)
     } else {
@@ -223,6 +230,10 @@ fn instance(
                     ui.close();
                 }
                 ui.separator();
+                if declared {
+                    ui.label(RichText::new(DECLARED).color(pal.text_muted));
+                    return;
+                }
                 if ui.button("Edit...").clicked() {
                     *act = Some(Act::Edit(id));
                     ui.close();

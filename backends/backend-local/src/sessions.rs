@@ -98,6 +98,13 @@ impl Tabs {
         }
     }
 
+    /// The front end has gone: nothing that waits starts any more.
+    pub(super) fn cancel_all(&self) {
+        for statement in lock(&self.statements).values() {
+            statement.cancel.cancel();
+        }
+    }
+
     pub(super) fn is_running(&self, tab: TabId) -> bool {
         lock(&self.statements).get(&tab).is_some_and(|s| s.running)
     }

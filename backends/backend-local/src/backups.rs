@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use application::error::UseCaseError;
 use application::ports::FileStorage;
@@ -12,14 +12,14 @@ use application::usecases::{
     BackupRequest, CancelSignal, PROGRESS_INTERVAL, RestoreHooks, RestorePhase, RestoreRequest,
 };
 use async_trait::async_trait;
-use client_core::{BackupOutcome, Event, JobId, RestoreOutcome, SessionId};
+use client_core::{
+    BackupOutcome, Event, JobId, JobInfo, JobKind, JobStatus, RestoreOutcome, SessionId,
+};
 use domain::ConnectionId;
 
-use super::{Shared, text};
+use super::jobs_log::ClientId;
+use super::{SESSION_WAIT, Shared, close_busy, text};
 
-/// How long a running statement of a session has to end before the restore goes on without
-/// having closed it.
-const SESSION_WAIT: Duration = Duration::from_secs(10);
 const HISTORY_LIMIT: usize = 200;
 
 pub(super) fn being_restored(database: &str) -> String {
@@ -30,8 +30,8 @@ pub(super) fn being_restored(database: &str) -> String {
 struct State {
     /// Databases being restored into.
     databases: Vec<(ConnectionId, String)>,
-    /// Sessions closed for a restore, with their database.
-    sessions: HashMap<SessionId, String>,
+    /// Sessions closed for a restore, with their database and front end.
+    sessions: HashMap<SessionId, (String, ClientId)>,
 }
 
 #[derive(Default)]
@@ -42,13 +42,25 @@ impl Restoring {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(super) fn session(&self, id: SessionId) -> Option<String> {
-        self.lock().sessions.get(&id).cloned()
+    pub(super) fn session(&self, id: SessionId, client: ClientId) -> Option<String> {
+        self.lock()
+            .sessions
+            .get(&id)
+            .filter(|(_, owner)| *owner == client)
+            .map(|(database, _)| database.clone())
     }
 
     /// The front end disconnected a session that is closed for a restore: it stays closed.
-    pub(super) fn forget(&self, id: SessionId) {
-        self.lock().sessions.remove(&id);
+    pub(super) fn forget(&self, id: SessionId, client: ClientId) {
+        self.lock()
+            .sessions
+            .retain(|s, (_, owner)| *s != id || *owner != client);
+    }
+
+    pub(super) fn forget_client(&self, client: ClientId) {
+        self.lock()
+            .sessions
+            .retain(|_, (_, owner)| *owner != client);
     }
 
     pub(super) fn database(
@@ -68,7 +80,7 @@ impl Restoring {
 /// Closes the sessions on the database about to be changed.
 struct CloseSessions<'a> {
     sh: &'a Shared,
-    closed: tokio::sync::Mutex<Vec<SessionId>>,
+    closed: tokio::sync::Mutex<Vec<(SessionId, ClientId)>>,
 }
 
 #[async_trait]
@@ -101,60 +113,61 @@ impl RestoreHooks for CloseSessions<'_> {
             if current.as_deref() != Some(database) {
                 continue;
             }
-            sh.restoring.lock().sessions.insert(id, database.to_owned());
+            sh.restoring
+                .lock()
+                .sessions
+                .insert(id, (database.to_owned(), open.client));
             sh.sessions.lock().await.remove(&id);
-            let _ = open.session.cancel().await;
-            self.closed.lock().await.push(id);
-            let mut open = open;
-            let deadline = Instant::now() + SESSION_WAIT;
-            loop {
-                match Arc::try_unwrap(open) {
-                    Ok(open) => {
-                        sh.use_cases.close_session.execute(open.session).await;
-                        break;
-                    }
-                    Err(shared) if Instant::now() < deadline => {
-                        open = shared;
-                        tokio::time::sleep(Duration::from_millis(50)).await;
-                    }
-                    // Its connection closes when the last user lets go.
-                    Err(_) => break,
-                }
-            }
+            self.closed.lock().await.push((id, open.client));
+            close_busy(sh, open).await;
         }
     }
 }
 
-/// Opens again, under the same ids, the sessions a restore closed.
-async fn reopen(sh: &Arc<Shared>, connection: ConnectionId, database: &str, ids: Vec<SessionId>) {
+/// Opens again, under the same ids, the sessions a restore closed, for the front ends that are
+/// still there.
+async fn reopen(
+    sh: &Arc<Shared>,
+    connection: ConnectionId,
+    database: &str,
+    closed: Vec<(SessionId, ClientId)>,
+) {
     {
         let mut state = sh.restoring.lock();
         state
             .databases
             .retain(|(c, d)| !(*c == connection && d == database));
     }
-    let mut reopened = Vec::new();
-    for id in ids {
-        if sh.restoring.session(id).is_none() {
+    let mut reopened: HashMap<ClientId, Vec<SessionId>> = HashMap::new();
+    for (id, client) in closed {
+        if sh.restoring.session(id, client).is_none() {
             continue; // disconnected meanwhile
         }
-        let open = super::new_session(sh, connection, Some(database.to_owned())).await;
+        let open = super::new_session(sh, client, connection, Some(database.to_owned())).await;
+        // Looked at under the sessions' lock, which a front end that goes takes too.
+        let mut sessions = sh.sessions.lock().await;
         let wanted = sh.restoring.lock().sessions.remove(&id).is_some();
         match open {
             Ok(open) if wanted => {
-                sh.sessions.lock().await.insert(id, Arc::new(open));
-                reopened.push(id);
+                sessions.insert(id, Arc::new(open));
+                reopened.entry(client).or_default().push(id);
             }
-            Ok(open) => sh.use_cases.close_session.execute(open.session).await,
-            Err(_) if wanted => sh.emit(Event::SessionClosed(id)),
+            Ok(open) => {
+                drop(sessions);
+                sh.use_cases.close_session.execute(open.session).await;
+            }
+            Err(_) if wanted => sh.board.send_to(client, Event::SessionClosed(id)),
             Err(_) => {}
         }
     }
-    if !reopened.is_empty() {
-        sh.emit(Event::SessionsReopened {
-            database: database.to_owned(),
-            sessions: reopened,
-        });
+    for (client, sessions) in reopened {
+        sh.board.send_to(
+            client,
+            Event::SessionsReopened {
+                database: database.to_owned(),
+                sessions,
+            },
+        );
     }
 }
 
@@ -219,16 +232,56 @@ async fn in_slot<T>(
     Some(work.await)
 }
 
+/// A backup or restore that waits for its slot.
+fn queued(
+    job: JobId,
+    kind: JobKind,
+    connection: ConnectionId,
+    database: &str,
+    destination: &str,
+) -> JobInfo {
+    JobInfo {
+        job,
+        kind,
+        connection,
+        database: Some(database.to_owned()),
+        destination: destination.to_owned(),
+        label: database.to_owned(),
+        status: JobStatus::Queued,
+        rows: 0,
+        bytes: 0,
+        total: None,
+        phase: None,
+    }
+}
+
 pub(super) fn start_backup(sh: &Arc<Shared>, job: JobId, request: BackupRequest) {
     let registered = sh.jobs.register(
+        sh.client,
         job,
         request.connection,
         Some(request.database.clone()),
         false,
     );
-    let Ok(Some(cancel)) = registered else {
-        return;
+    let cancel = match registered {
+        Ok(Some(cancel)) => cancel,
+        Ok(None) => return,
+        Err(why) => {
+            let outcome = BackupOutcome::Failed(why);
+            sh.reply(Event::BackupFinished { job, outcome });
+            return;
+        }
     };
+    sh.board.add(
+        queued(
+            job,
+            JobKind::Backup,
+            request.connection,
+            &request.database,
+            &request.destination,
+        ),
+        sh.client,
+    );
     let sh = sh.clone();
     tokio::spawn(async move {
         let started = Instant::now();
@@ -274,12 +327,12 @@ pub(super) fn start_restore(sh: &Arc<Shared>, job: JobId, request: RestoreReques
     let (connection, database) = (request.connection, request.database.clone());
     let registered = sh
         .jobs
-        .register(job, connection, Some(database.clone()), true);
+        .register(sh.client, job, connection, Some(database.clone()), true);
     let cancel = match registered {
         Ok(Some(cancel)) => cancel,
         Ok(None) => return,
         Err(why) => {
-            sh.emit(Event::RestoreFinished {
+            sh.reply(Event::RestoreFinished {
                 job,
                 connection,
                 database,
@@ -288,6 +341,16 @@ pub(super) fn start_restore(sh: &Arc<Shared>, job: JobId, request: RestoreReques
             return;
         }
     };
+    sh.board.add(
+        queued(
+            job,
+            JobKind::Restore,
+            connection,
+            &database,
+            &request.destination,
+        ),
+        sh.client,
+    );
     let sh = sh.clone();
     tokio::spawn(async move {
         let started = Instant::now();

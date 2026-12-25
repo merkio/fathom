@@ -13,7 +13,7 @@ pub mod presenter;
 
 pub use bridge::{
     AiAsk, AiId, AiTask, BackupOutcome, Command, Event, ExportDone, ExportOutcome, ExportSource,
-    JobId, RestoreOutcome, SessionId, TabId,
+    JobId, JobInfo, JobKind, JobStatus, RestoreOutcome, SessionId, TabId,
 };
 pub use client::{Client, Gateway, Notify};
 pub use keymap::{Action, Key, Keymap, Shortcut};

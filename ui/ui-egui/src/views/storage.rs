@@ -82,8 +82,13 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
                 });
                 ui.separator();
                 ui.vertical(|ui| {
+                    let fields = p
+                        .storage_form
+                        .as_ref()
+                        .map(|f| p.storage_fields(&f.kind))
+                        .unwrap_or_default();
                     if let Some(form) = p.storage_form.as_mut() {
-                        form_ui(ui, form, &pal, &mut actions);
+                        form_ui(ui, form, &fields, &pal, &mut actions);
                         return;
                     }
                     let Some(d) = selected
@@ -156,7 +161,7 @@ pub fn show(ctx: &egui::Context, p: &mut Presenter) {
             ui.separator();
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new("Secrets are kept in your system keychain and never shown. Connections from fathom.toml are read-only.")
+                    RichText::new(p.secrets_note().unwrap_or("Secrets are kept in your system keychain and never shown. Connections from fathom.toml are read-only."))
                         .size(11.0)
                         .color(pal.text_muted),
                 );
@@ -210,10 +215,11 @@ struct FormActions {
 fn form_ui(
     ui: &mut egui::Ui,
     form: &mut StorageForm,
+    fields: &[application::usecases::FormField],
     pal: &theme::Palette,
     actions: &mut FormActions,
 ) {
-    let (kind_title, fields) = application::usecases::form_for(&form.kind);
+    let kind_title = application::usecases::form_for(&form.kind).0;
     ui.label(
         RichText::new(if form.original.is_some() {
             "Edit connection"
@@ -236,18 +242,18 @@ fn form_ui(
                     .hint_text("Analytics archive"),
             );
             ui.end_row();
-            for f in &fields {
+            for f in fields {
                 ui.label(if f.required {
                     format!("{} *", f.label)
                 } else {
-                    f.label.to_owned()
+                    f.label.clone()
                 });
                 if f.secret {
-                    let value = form.secrets.entry(f.key.to_owned()).or_default();
+                    let value = form.secrets.entry(f.key.clone()).or_default();
                     let hint = if form.stored_secrets {
                         "unchanged (type to replace)"
                     } else {
-                        f.hint
+                        f.hint.as_str()
                     };
                     ui.add(
                         egui::TextEdit::singleline(value)
@@ -256,7 +262,7 @@ fn form_ui(
                             .hint_text(hint),
                     );
                 } else if !f.choices.is_empty() {
-                    let value = form.settings.entry(f.key.to_owned()).or_default();
+                    let value = form.settings.entry(f.key.clone()).or_default();
                     let shown = |v: &str| {
                         if v.is_empty() {
                             "None".to_owned()
@@ -264,19 +270,19 @@ fn form_ui(
                             v.to_owned()
                         }
                     };
-                    egui::ComboBox::from_id_salt(f.key)
+                    egui::ComboBox::from_id_salt(&f.key)
                         .selected_text(shown(value))
                         .show_ui(ui, |ui| {
-                            for c in f.choices {
-                                ui.selectable_value(value, (*c).to_owned(), shown(c));
+                            for c in &f.choices {
+                                ui.selectable_value(value, c.clone(), shown(c));
                             }
                         });
                 } else {
-                    let value = form.settings.entry(f.key.to_owned()).or_default();
+                    let value = form.settings.entry(f.key.clone()).or_default();
                     ui.add(
                         egui::TextEdit::singleline(value)
                             .desired_width(360.0)
-                            .hint_text(f.hint),
+                            .hint_text(f.hint.as_str()),
                     );
                 }
                 ui.end_row();

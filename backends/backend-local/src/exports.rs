@@ -11,17 +11,30 @@ use application::redact::redact;
 use application::usecases::{
     CancelSignal, ExportData, ExportResult, ExportTarget, Exported, export_key,
 };
-use client_core::{Event, ExportDone, ExportOutcome, ExportSource, JobId, SessionId, TabId};
+use client_core::{
+    Event, ExportDone, ExportOutcome, ExportSource, JobId, JobInfo, JobKind, JobStatus, SessionId,
+    TabId,
+};
 use domain::ConnectionId;
 use futures::future::{Either, select};
 
+use super::jobs_log::ClientId;
 use super::{OpenSession, PoisonError, Shared, text};
 use application::error::UseCaseError;
+
+/// Why an export ended with the front end that started it.
+const ENDED_WITH_SESSION: &str = "The page or connection that started this export closed. It ran \
+    in that tab's session, to give the data the tab showed, so it ended with it.";
+const TAKEN: &str = "Another job has this id.";
 
 /// How often a job that does not stop is asked again.
 const CANCEL_AGAIN: Duration = Duration::from_secs(1);
 
 struct Job {
+    /// The front end that started it.
+    owner: ClientId,
+    /// It was stopped because its tab's session went away with its front end.
+    abandoned: bool,
     connection: ConnectionId,
     /// The database it works on, when it is known.
     database: Option<String>,
@@ -70,18 +83,23 @@ impl Jobs {
         });
     }
 
-    /// Registers a job and returns its cancel signal; `None` when the id is taken, or when a
-    /// restore into the same database is already running.
+    /// Registers a job and returns its cancel signal; `None` when the same command arrived
+    /// twice. Fails when another front end's job has the id, or when a restore into the same
+    /// database is already running.
     pub(super) fn register(
         &self,
+        owner: ClientId,
         id: JobId,
         connection: ConnectionId,
         database: Option<String>,
         restore: bool,
     ) -> Result<Option<CancelSignal>, String> {
         let mut running = self.lock();
-        if running.contains_key(&id) {
-            return Ok(None); // the same command twice
+        match running.get(&id) {
+            // The same command twice.
+            Some(job) if job.owner == owner => return Ok(None),
+            Some(_) => return Err(TAKEN.into()),
+            None => {}
         }
         if restore
             && running
@@ -94,6 +112,8 @@ impl Jobs {
         running.insert(
             id,
             Job {
+                owner,
+                abandoned: false,
                 connection,
                 database,
                 cancel: cancel.clone(),
@@ -114,6 +134,20 @@ impl Jobs {
 
     pub(super) fn cancel_borrowers(&self, session: SessionId) {
         self.cancel_where(|job| job.borrows == Some(session));
+    }
+
+    /// The front end has gone: its exports that run in one of its sessions stop with it.
+    pub(super) fn abandon(&self, owner: ClientId) {
+        for job in self.lock().values_mut() {
+            if job.owner == owner && job.borrows.is_some() {
+                job.abandoned = true;
+                job.cancel.cancel();
+            }
+        }
+    }
+
+    fn is_abandoned(&self, id: JobId) -> bool {
+        self.lock().get(&id).is_some_and(|job| job.abandoned)
     }
 
     pub(super) fn cancel_all(&self) {
@@ -155,12 +189,40 @@ pub(super) struct Request {
 
 /// Registers the job and starts it. Returns at once.
 pub(super) fn start(sh: &Arc<Shared>, job: JobId, request: Request) {
-    let registered = sh
-        .jobs
-        .register(job, request.connection, request.database.clone(), false);
-    let Ok(Some(cancel)) = registered else {
-        return;
+    let registered = sh.jobs.register(
+        sh.client,
+        job,
+        request.connection,
+        request.database.clone(),
+        false,
+    );
+    let cancel = match registered {
+        Ok(Some(cancel)) => cancel,
+        Ok(None) => return,
+        Err(why) => {
+            let outcome = ExportOutcome::Failed(why);
+            sh.reply(Event::ExportFinished { job, outcome });
+            return;
+        }
     };
+    let label = export_key(&request.folder, &request.name, request.format)
+        .unwrap_or_else(|_| request.name.clone());
+    sh.board.add(
+        JobInfo {
+            job,
+            kind: JobKind::Export,
+            connection: request.connection,
+            database: request.database.clone(),
+            destination: request.destination.clone(),
+            label,
+            status: JobStatus::Queued,
+            rows: 0,
+            bytes: 0,
+            total: None,
+            phase: None,
+        },
+        sh.client,
+    );
     let sh = sh.clone();
     tokio::spawn(async move {
         let started = Instant::now();
@@ -171,6 +233,9 @@ pub(super) fn start(sh: &Arc<Shared>, job: JobId, request: Request) {
                 bytes: done.bytes,
                 truncated: done.truncated,
             }),
+            Err(_) if sh.jobs.is_abandoned(job) => {
+                ExportOutcome::Failed(ENDED_WITH_SESSION.into())
+            }
             Err(UseCaseError::Cancelled) => ExportOutcome::Cancelled,
             // The message of an error that the cancel caused is noise.
             Err(_) if cancel.is_cancelled() => ExportOutcome::Cancelled,
@@ -238,11 +303,13 @@ fn needs_tab_session(
     differed: bool,
 ) -> Result<bool, UseCaseError> {
     let gone = || {
-        UseCaseError::Blocked(
+        UseCaseError::Blocked(if sh.is_gone() {
+            ENDED_WITH_SESSION.into()
+        } else {
             "The session settings or uncommitted changes these results came with have changed \
              or are gone. Run the query again, or export the rows on screen."
-                .into(),
-        )
+                .into()
+        })
     };
     match &request.source {
         ExportSource::Rows(_) => Ok(false),

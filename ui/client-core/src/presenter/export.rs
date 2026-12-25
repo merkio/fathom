@@ -14,7 +14,10 @@ use application::usecases::{Rerun, RestorePhase, rerun_of};
 use domain::QueryResult;
 
 use super::{Presenter, Status, TabState};
-use crate::bridge::{Command, ExportDone, ExportOutcome, ExportSource, JobId, SessionId, TabId};
+use crate::bridge::{
+    BackupOutcome, Command, ExportDone, ExportOutcome, ExportSource, JobId, JobInfo, JobKind, JobStatus,
+    RestoreOutcome, SessionId, TabId,
+};
 use domain::ConnectionId;
 
 /// Finished jobs kept in the list.
@@ -45,13 +48,6 @@ impl JobState {
     pub fn is_active(&self) -> bool {
         matches!(self, Self::Queued | Self::Running | Self::Cancelling)
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum JobKind {
-    Export,
-    Backup,
-    Restore,
 }
 
 /// One job (an export, a backup or a restore), running or finished.
@@ -254,6 +250,68 @@ impl Presenter {
             self.destination_tests.remove(name);
             self.storage_dialog = Some(None);
         }
+    }
+
+    /// Jobs started elsewhere: by a page that has since been reloaded, or another one. The
+    /// ones already listed are kept up to date by their own events.
+    pub(super) fn on_jobs(&mut self, jobs: Vec<JobInfo>) {
+        for info in jobs {
+            if self.jobs.iter().any(|j| j.id == info.job) {
+                continue;
+            }
+            let mut note = None;
+            let mut holds_session = false;
+            let done = |location: String, rows, bytes, truncated| {
+                JobState::Done(ExportDone {
+                    location,
+                    rows,
+                    bytes,
+                    truncated,
+                })
+            };
+            let state = match info.status {
+                JobStatus::Queued => JobState::Queued,
+                JobStatus::Running { holds_session: h } => {
+                    holds_session = h;
+                    JobState::Running
+                }
+                JobStatus::Exported(ExportOutcome::Done(d)) => JobState::Done(d),
+                JobStatus::BackedUp(BackupOutcome::Done(d)) => {
+                    note = (!d.warnings.is_empty()).then(|| d.warnings.join("\n"));
+                    done(d.location, 0, d.size, false)
+                }
+                JobStatus::Restored(RestoreOutcome::Done(d)) => {
+                    note = (!d.warnings.is_empty()).then(|| d.warnings.join("\n"));
+                    done(info.label.clone(), 0, info.bytes, false)
+                }
+                JobStatus::Exported(ExportOutcome::Cancelled)
+                | JobStatus::BackedUp(BackupOutcome::Cancelled) => JobState::Cancelled,
+                JobStatus::Restored(RestoreOutcome::Cancelled(message)) => {
+                    note = Some(message);
+                    JobState::Cancelled
+                }
+                JobStatus::Exported(ExportOutcome::Failed(message))
+                | JobStatus::BackedUp(BackupOutcome::Failed(message))
+                | JobStatus::Restored(RestoreOutcome::Failed(message)) => JobState::Failed(message),
+            };
+            self.jobs.push(ExportJob {
+                id: info.job,
+                kind: info.kind,
+                connection: info.connection,
+                file: info.label,
+                destination: info.destination,
+                rows: info.rows,
+                bytes: info.bytes,
+                total: info.total,
+                phase: info.phase,
+                note,
+                state,
+                // Not a session of this front end.
+                session: SessionId(0),
+                holds_session,
+            });
+        }
+        self.drop_old_jobs();
     }
 
     pub(super) fn on_storage_saved(&mut self, result: Result<(), String>) {

@@ -7,6 +7,13 @@ impl Presenter {
         // Any event may change what completion knows (schema, database, history, ...).
         self.completion_generation += 1;
         match event {
+            Event::Jobs(jobs) => self.on_jobs(jobs),
+            Event::ConnectionProblems(problems) => {
+                if problems != self.connection_problems {
+                    self.status = Some(Status::Error(problems.join("\n")));
+                }
+                self.connection_problems = problems;
+            }
             Event::ExportStarted { job, holds_session } => {
                 self.on_export_started(job, holds_session);
             }
